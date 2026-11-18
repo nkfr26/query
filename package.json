@@ -30,10 +30,13 @@
     "check": "vp check",
     "prepublishOnly": "vp run build",
     "prepare": "vp config",
-    "fix": "ultracite fix"
+    "fix": "ultracite fix",
+    "fallow": "fallow",
+    "mutation": "fallow mutation src"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
+    "fallow": "^3.43.2",
     "oxfmt": "^0.75.0",
     "oxlint": "^1.94.0",
     "oxlint-plugin-react-doctor": "^0.9.23",
