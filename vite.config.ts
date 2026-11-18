@@ -26,7 +26,7 @@ export default defineConfig({
     ignorePatterns: core.ignorePatterns,
     jsPlugins: jsPlugins.jsPlugins,
     options: { typeAware: true, typeCheck: true },
-    rules: { "func-style": "off" },
+    rules: { "func-style": "off", "arrow-body-style": ["error", "always"] },
     settings: jsPluginSettings,
   },
   fmt: { ...oxfmt, objectWrap: "collapse" },
