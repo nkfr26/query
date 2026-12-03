@@ -97,24 +97,24 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 
 ## Q2 定義とスコープ
 
-- [ ] 依存: なし
-- [ ] 触るファイル: `src/core/define.ts`、`src/core/key.ts`、`src/core/scope.ts`、`src/core/types.ts`、`src/core/index.ts`、`src/react/index.ts`、`src/index.ts`、`tests/**`、`examples/todos/queries.ts`
-- [ ] 変更: 仮置きの `core` と `react` の export とそのテストを消す。`defineQueries`、エントリ、`key` の文字列、`describeScope`、`QueryScope` と `QueryEntry` の型を作る (SPEC「スコープ」「関数の引数と名前」)。`defineQueries` に `#__NO_SIDE_EFFECTS__` を付ける
-- [ ] 見える結果: SPEC の「クエリの定義」の例 (`infinite` を除く) がそのまま型検査を通る
-- [ ] 単体: プロパティの順序が違う `input` が同じ `key` になる。`undefined` のプロパティは「ない」とみなす。`list()` と `list(undefined)` が同じエントリになる。`describeScope` が SPEC の表どおりの値を返す。スプレッドしたエントリが symbol のキーを保つ
-- [ ] 型: `({ signal }) => ...` の定義で `list()` がエラーになる。`(_, { signal }) => ...` は通る。エントリに `gcTime` を足すとエラーになる
-- [ ] 実ブラウザ: n/a。描画するものがない
-- [ ] 性能: n/a。バンドルの道具は Q3 で作る
+- [x] 依存: なし
+- [x] 触るファイル: `src/core/define.ts`、`src/core/key.ts`、`src/core/scope.ts`、`src/core/types.ts`、`src/core/index.ts`、`src/react/index.ts`、`src/index.ts`、`tests/**`、`examples/todos/queries.ts`
+- [x] 変更: 仮置きの `core` と `react` の export とそのテストを消す。`defineQueries`、エントリ、`key` の文字列、`describeScope`、`QueryScope` と `QueryEntry` の型を作る (SPEC「スコープ」「関数の引数と名前」)。`defineQueries` に `#__NO_SIDE_EFFECTS__` を付ける
+- [x] 見える結果: SPEC の「クエリの定義」の例 (`infinite` を除く) がそのまま型検査を通る
+- [x] 単体: プロパティの順序が違う `input` が同じ `key` になる。`undefined` のプロパティは「ない」とみなす。`list()` と `list(undefined)` が同じエントリになる。`describeScope` が SPEC の表どおりの値を返す。スプレッドしたエントリが symbol のキーを保つ
+- [x] 型: `({ signal }) => ...` の定義で `list()` がエラーになる。`(_, { signal }) => ...` は通る。エントリに `gcTime` を足すとエラーになる
+- [x] 実ブラウザ: n/a。描画するものがない
+- [x] 性能: n/a。バンドルの道具は Q3 で作る
 
 ## Q3 キャッシュの核
 
-- [ ] 依存: Q2
-- [ ] 触るファイル: `src/core/client.ts`、`src/core/record.ts`、`src/core/notify.ts`、`src/core/share.ts`、`src/index.ts`、`tests/core/**`、`tests/bundle/**`
-- [ ] 変更: `createQueryClient` と、`query`、`get`、`set`、`invalidate`、`clear` を作る (SPEC「取得」「オプションを書く場所」「再描画を減らす仕組み」の構造共有、「既定値」)。取得を1つにする規則、中断の3つの場合 (invalidate、`set`、`clear()`)、`fn` が `undefined` を返したときの失敗、`queries.onError` を1回だけ呼ぶこと、`gcTime` (1秒より短くしない、サーバーでは定義の値を使わない) を含む。React 側が使う内部 API (観測の登録と、`urgent` 付きの通知) もここで作る
-- [ ] 見える結果: React なしで、SPEC の「クライアントのメソッド」の例がそのまま動く
-- [ ] 単体: 同じエントリへの同時の `query()` が1回だけ `fn` を呼ぶ。invalidate は実行中の取得を中断して取り直し、待っている側に新しい結果を返す。`set` は実行中の取得を中断し、待っている側に書いた値を返す。`clear()` は待っている側を reject する。`invalidate()` の promise は再取得が失敗しても resolve する。定義を渡した `get` は `[entry, T][]` を返す。updater はデータのないエントリに当たらない
-- [ ] 実ブラウザ: n/a。描画するものがない
-- [ ] 性能: `tests/bundle/` のテストで `tests/bundle/fixtures/query-only.ts` (`defineQueries` と `createQueryClient` だけを使う入口) の min+gzip を測り、基準値として記録する
+- [x] 依存: Q2
+- [x] 触るファイル: `src/core/client.ts`、`src/core/record.ts`、`src/core/notify.ts`、`src/core/share.ts`、`src/index.ts`、`tests/core/**`、`tests/bundle/**`
+- [x] 変更: `createQueryClient` と、`query`、`get`、`set`、`invalidate`、`clear` を作る (SPEC「取得」「オプションを書く場所」「再描画を減らす仕組み」の構造共有、「既定値」)。取得を1つにする規則、中断の3つの場合 (invalidate、`set`、`clear()`)、`fn` が `undefined` を返したときの失敗、`queries.onError` を1回だけ呼ぶこと、`gcTime` (1秒より短くしない、サーバーでは定義の値を使わない) を含む。React 側が使う内部 API (観測の登録と、`urgent` 付きの通知) もここで作る
+- [x] 見える結果: React なしで、SPEC の「クライアントのメソッド」の例がそのまま動く
+- [x] 単体: 同じエントリへの同時の `query()` が1回だけ `fn` を呼ぶ。invalidate は実行中の取得を中断して取り直し、待っている側に新しい結果を返す。`set` は実行中の取得を中断し、待っている側に書いた値を返す。`clear()` は待っている側を reject する。`invalidate()` の promise は再取得が失敗しても resolve する。定義を渡した `get` は `[entry, T][]` を返す。updater はデータのないエントリに当たらない
+- [x] 実ブラウザ: n/a。描画するものがない
+- [x] 性能: `tests/bundle/` のテストで `tests/bundle/fixtures/query-only.ts` (`defineQueries` と `createQueryClient` だけを使う入口) の min+gzip を測り、基準値として記録する。基準値は 2091 bytes (`f08a4d6` の時点)
 
 ## Q4 React の読み取り (書き手のレビュー待ち)
 
