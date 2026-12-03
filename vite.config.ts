@@ -23,6 +23,7 @@ export default defineConfig({
           name: "dom",
           include: ["tests/react/**/*.test.{ts,tsx}"],
           environment: "happy-dom",
+          setupFiles: ["tests/support/setup.ts", "tests/react/vitest.setup.ts"],
         },
       },
       {

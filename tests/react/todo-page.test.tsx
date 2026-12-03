@@ -1,9 +1,8 @@
 import { act, render, screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { setupServer } from "msw/node";
 import { Profiler, Suspense } from "react";
 import type { ReactNode } from "react";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { makeQueryClient } from "../../examples/todos/api.ts";
 import { todoQueries } from "../../examples/todos/queries.ts";
@@ -11,20 +10,8 @@ import { EditTodoPage, TodoPage, TodoTitle } from "../../examples/todos/todo-pag
 import { QueryProvider } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
 import { mount } from "../support/mount.tsx";
-import "../support/setup.ts";
 import { sleep } from "../support/sleep.ts";
-
-vi.mock(import("../../examples/todos/api.ts"), async (importOriginal) => {
-  const mod = await importOriginal();
-
-  return { ...mod, api: mod.api.extend({ retry: 0 }) };
-});
-
-const server = setupServer(
-  http.get("*/todos/:id", ({ params }) => {
-    return HttpResponse.json({ id: Number(params["id"]), title: "Buy Milk", done: false });
-  })
-);
+import { server } from "./vitest.setup.ts";
 
 async function renderWith(client: QueryClient, ui: ReactNode) {
   return await act(() => {
@@ -33,16 +20,12 @@ async function renderWith(client: QueryClient, ui: ReactNode) {
 }
 
 describe("the detail screens", () => {
-  beforeAll(() => {
-    server.listen();
-  });
-
-  afterEach(() => {
-    server.resetHandlers();
-  });
-
-  afterAll(() => {
-    server.close();
+  beforeEach(() => {
+    server.use(
+      http.get("*/todos/:id", ({ params }) => {
+        return HttpResponse.json({ id: Number(params["id"]), title: "Buy Milk", done: false });
+      })
+    );
   });
 
   it("shows the todo in TodoPage, TodoTitle, and EditTodoPage", async () => {

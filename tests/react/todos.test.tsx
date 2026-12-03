@@ -1,35 +1,13 @@
-/* oxlint-disable vitest/consistent-test-it, vitest/require-hook, vitest/require-top-level-describe, vitest/padding-around-after-all-blocks, vitest/prefer-expect-resolves, require-unicode-regexp, anti-slop/require-readable-spacing -- kept as written in SPEC.md */
+/* oxlint-disable vitest/consistent-test-it, vitest/require-top-level-describe, vitest/prefer-expect-resolves, require-unicode-regexp, anti-slop/require-readable-spacing -- kept as written in SPEC.md */
 import { act, render, screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { setupServer } from "msw/node";
 import type { ReactElement } from "react";
-import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 
 import { makeQueryClient } from "../../examples/todos/api.ts";
 import { TodoListPage } from "../../examples/todos/todo-list-page.tsx";
 import { QueryProvider } from "../../src/index.ts";
-import "../support/setup.ts";
-
-vi.mock(import("../../examples/todos/api.ts"), async (importOriginal) => {
-  const mod = await importOriginal();
-  return { ...mod, api: mod.api.extend({ retry: 0 }) };
-});
-
-export const server = setupServer(
-  http.get("*/todos", () => {
-    return HttpResponse.json([{ id: 1, title: "Do Laundry", done: false }]);
-  })
-);
-
-beforeAll(() => {
-  server.listen();
-});
-afterEach(() => {
-  server.resetHandlers();
-});
-afterAll(() => {
-  server.close();
-});
+import { server } from "./vitest.setup.ts";
 
 async function renderWithClient(ui: ReactElement) {
   const client = makeQueryClient();
