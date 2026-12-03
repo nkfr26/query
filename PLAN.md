@@ -87,13 +87,13 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 
 ## Q1 設定 (書き手が当てる)
 
-- [ ] 依存: なし
-- [ ] 触るファイル: `tsconfig.json` と `vite.config.ts` (書き手が当てる)、`package.json`、`pnpm-lock.yaml`
-- [ ] 変更: devDependencies に `react`、`react-dom`、`@types/react`、`@types/react-dom`、`@testing-library/react`、`happy-dom`、Playwright、`msw`、`ky` を足す。tsconfig に `jsx: "react-jsx"` を足す。vite.config.ts に、単体 (happy-dom) とブラウザ (`tests/browser/**`) の2つのテストの設定を書く。tsconfig と vite.config.ts の差分は、リポジトリの写しで動くことを確かめてから書き手に渡す
-- [ ] 見える結果: `vp test` が単体とブラウザの両方で、React の部品を1つ描画するテストを通す
-- [ ] 単体: `vp check` と `vp test` が通る
-- [ ] 実ブラウザ: Chromium で `<p>hello</p>` を描画し、テキストを読める
-- [ ] 性能: n/a。実行時のコードがない
+- [x] 依存: なし
+- [x] 触るファイル: `tsconfig.json` と `vite.config.ts` (書き手が当てる)、`package.json`、`pnpm-lock.yaml`
+- [x] 変更: devDependencies に `react`、`react-dom`、`@types/react`、`@types/react-dom`、`@testing-library/react`、`happy-dom`、Playwright、`msw`、`ky` を足す。tsconfig に `jsx: "react-jsx"` を足す。vite.config.ts に、単体 (happy-dom) とブラウザ (`tests/browser/**`) の2つのテストの設定を書く。tsconfig と vite.config.ts の差分は、リポジトリの写しで動くことを確かめてから書き手に渡す
+- [x] 見える結果: `vp test` が単体とブラウザの両方で、React の部品を1つ描画するテストを通す
+- [x] 単体: `vp check` と `vp test` が通る
+- [x] 実ブラウザ: Chromium で `<p>hello</p>` を描画し、テキストを読める
+- [x] 性能: n/a。実行時のコードがない
 
 ## Q2 定義とスコープ
 
@@ -118,13 +118,13 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 
 ## Q4 React の読み取り (書き手のレビュー待ち)
 
-- [ ] 依存: Q1、Q3
-- [ ] 触るファイル: `src/react/provider.tsx`、`src/react/use-query.ts`、`src/react/use-queries.ts`、`src/core/focus.ts`、`src/index.ts`、`tests/react/**`、`tests/browser/**`、`examples/todos/**`
-- [ ] 変更: `QueryProvider` (関数とインスタンス。ブラウザでは関数ごとに1回だけ作る)、`useQueryClient`、`useQuery`、`useQueries` を作る (SPEC「データを読む」「キャッシュの変更の届け方」「Suspense 前提」「クエリのエラー」)。`use()` に同じ promise を渡す、変更を transition の中で届ける、取得の開始と `clear()` は transition の外で届ける、使われたプロパティの追跡、`select`、1秒の規則、データがないときだけ Error Boundary に投げる、を含む。フォーカスと再接続の監視は `QueryProvider` のマウントで始め、モジュールを読み込んだだけでは始めない
-- [ ] 見える結果: SPEC の `TodoPage`、`TodoTitle`、`EditTodoPage`、`TodoListPage` と「テスト」の節の2つのテストが動く
-- [ ] 単体: 実験の「無関係な Action の実行中の変更」と「Action がないときの変更」の commit の並びを、テストで再現する。マウントされないまま suspend した部品が、取得の後に再取得しない。データのない失敗の後、1秒以内の表示は再取得せずに throw する。`onReset` の `client.invalidate()` で再取得する
-- [ ] 実ブラウザ: `TodoListPage` を開き、一覧が出る。取得を失敗させると「There was an error!」が出て、「Try again」を押すと一覧が出る
-- [ ] 性能: `data` だけを読む部品は、`isFetching` が変わっても描画されない (描画回数 0)。`TodoTitle` は title が変わったときだけ描画される。バンドルは Q3 の基準値からの増分を記録し、理由を書く
+- [x] 依存: Q1、Q3
+- [x] 触るファイル: `src/react/provider.tsx`、`src/react/use-query.ts`、`src/react/use-queries.ts`、`src/core/focus.ts`、`src/index.ts`、`tests/react/**`、`tests/browser/**`、`examples/todos/**`
+- [x] 変更: `QueryProvider` (関数とインスタンス。ブラウザでは関数ごとに1回だけ作る)、`useQueryClient`、`useQuery`、`useQueries` を作る (SPEC「データを読む」「キャッシュの変更の届け方」「Suspense 前提」「クエリのエラー」)。`use()` に同じ promise を渡す、変更を transition の中で届ける、取得の開始と `clear()` は transition の外で届ける、使われたプロパティの追跡、`select`、1秒の規則、データがないときだけ Error Boundary に投げる、を含む。フォーカスと再接続の監視は `QueryProvider` のマウントで始め、モジュールを読み込んだだけでは始めない
+- [x] 見える結果: SPEC の `TodoPage`、`TodoTitle`、`EditTodoPage`、`TodoListPage` と「テスト」の節の2つのテストが動く
+- [x] 単体: 実験の「無関係な Action の実行中の変更」と「Action がないときの変更」の commit の並びを、テストで再現する。マウントされないまま suspend した部品が、取得の後に再取得しない。データのない失敗の後、1秒以内の表示は再取得せずに throw する。`onReset` の `client.invalidate()` で再取得する
+- [x] 実ブラウザ: `TodoListPage` を開き、一覧が出る。取得を失敗させると「There was an error!」が出て、「Try again」を押すと一覧が出る
+- [x] 性能: `data` だけを読む部品は、`isFetching` が変わっても描画されない (描画回数 0)。`TodoTitle` は title が変わったときだけ描画される。バンドルは Q3 の基準値からの増分を記録し、理由を書く。`query-only.ts` は 2242 bytes (Q4 の直前は 2126 bytes。差は React 側が使う内部 API の分)。`useQuery` を描画する入口は 5988 bytes
 
 ## Q5 ミューテーション
 
