@@ -1,3 +1,5 @@
+import type { QueryClient } from "./client.ts";
+
 export const NAMESPACE: unique symbol =
   /* @__PURE__ */
   Symbol("namespace");
@@ -10,9 +12,9 @@ export const ENTRY: unique symbol =
   /* @__PURE__ */
   Symbol("entry");
 
-interface QueryClient {
-  readonly set: <T>(entry: QueryEntry<T>, data: T) => void;
-}
+export const INTERNAL: unique symbol =
+  /* @__PURE__ */
+  Symbol("internal");
 
 interface QueryContext {
   readonly signal: AbortSignal;
@@ -54,7 +56,7 @@ export interface QueryEntry<T = unknown, I = unknown> {
   readonly staleTime?: number;
 }
 
-interface QueryDefinition<T, I> {
+export interface QueryDefinition<T = unknown, I = unknown> {
   (...input: undefined extends I ? [input?: I] : [input: I]): QueryEntry<T, I>;
   readonly [DEFINITION]: DefinitionState<T, I>;
 }

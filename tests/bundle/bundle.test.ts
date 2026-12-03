@@ -1,0 +1,44 @@
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
+
+import { build } from "vite-plus";
+import { describe, expect, it } from "vite-plus/test";
+
+async function bundle(fixture: string): Promise<string> {
+  const result = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: {
+      write: false,
+      minify: true,
+      rolldownOptions: { input: fileURLToPath(new URL(`fixtures/${fixture}`, import.meta.url)) },
+    },
+  });
+
+  const outputs = Array.isArray(result) ? result : [result];
+
+  return outputs
+    .flatMap((output) => {
+      return "output" in output ? output.output : [];
+    })
+    .flatMap((file) => {
+      return file.type === "chunk" ? [file.code] : [];
+    })
+    .join("");
+}
+
+describe("bundle", () => {
+  it("measures an app that uses only defineQueries and createQueryClient", async () => {
+    const bytes = gzipSync(await bundle("query-only.ts")).length;
+
+    console.log(`query-only.ts: ${bytes} bytes min+gzip`);
+    expect(bytes).toBeGreaterThan(0);
+  });
+
+  it("drops a defineQueries call whose result is unused", async () => {
+    const code = await bundle("unused-definition.ts");
+
+    expect(code).toContain("used-marker");
+    expect(code).not.toContain("unused-marker");
+  });
+});

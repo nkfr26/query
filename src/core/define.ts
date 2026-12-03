@@ -14,7 +14,7 @@ type OnlyDefinitionOptions<D> = {
     : D[K];
 };
 
-function createEntry<T, I>(definition: DefinitionState<T, I>, input: I): QueryEntry<T, I> {
+export function createEntry<T, I>(definition: DefinitionState<T, I>, input: I): QueryEntry<T, I> {
   const entry = { [ENTRY]: { definition, input, key: hashEntry(definition, input) } };
 
   return definition.staleTime === undefined ? entry : { ...entry, staleTime: definition.staleTime };

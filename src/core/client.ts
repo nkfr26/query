@@ -1,0 +1,377 @@
+import { createEntry } from "./define.ts";
+import { createNotifier } from "./notify.ts";
+import { snapshotOf } from "./record.ts";
+import type { CacheRecord, Fetch, Observer, Snapshot } from "./record.ts";
+import { describeScope } from "./scope.ts";
+import { share } from "./share.ts";
+import { ENTRY, INTERNAL } from "./types.ts";
+import type { QueryDefinition, QueryEntry, QueryScope } from "./types.ts";
+
+type Updater<T, I> = (old: T, context: { readonly input: I }) => T;
+
+interface QueryErrorContext {
+  readonly entry: QueryEntry;
+  readonly hasData: boolean;
+}
+
+export interface QueryClientOptions {
+  readonly queries?: {
+    readonly staleTime?: number;
+    readonly gcTime?: number;
+    readonly refetchOnWindowFocus?: boolean;
+    readonly refetchOnReconnect?: boolean;
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- query errors reach onError as thrown
+    readonly onError?: (error: unknown, context: QueryErrorContext) => void;
+  };
+}
+
+export interface QueryClientInternals {
+  readonly observe: <T>(entry: QueryEntry<T>, observer: Observer<T>) => () => void;
+  readonly read: <T>(entry: QueryEntry<T>) => Snapshot<T>;
+  readonly fetch: (entry: QueryEntry) => void;
+  readonly staleTime: number;
+  readonly refetchOnWindowFocus: boolean;
+  readonly refetchOnReconnect: boolean;
+}
+
+export interface QueryClient {
+  readonly query: <T, I>(entry: QueryEntry<T, I>) => Promise<T>;
+  readonly get: {
+    <T, I>(entry: QueryEntry<T, I>): T | undefined;
+    <T, I>(definition: QueryDefinition<T, I>): [QueryEntry<T, I>, T][];
+  };
+  readonly set: {
+    <T, I>(entry: QueryEntry<T, I>, value: T | Updater<T, I>): void;
+    <T, I>(definition: QueryDefinition<T, I>, updater: Updater<T, I>): void;
+  };
+  readonly invalidate: {
+    (scope?: QueryScope): Promise<void>;
+    <T, I>(
+      definition: QueryDefinition<T, I>,
+      options: { readonly predicate: (entry: { readonly input: I }) => boolean }
+    ): Promise<void>;
+  };
+  readonly clear: () => void;
+  readonly [INTERNAL]: QueryClientInternals;
+}
+
+function isUpdater<T, I>(value: T | Updater<T, I>): value is Updater<T, I> {
+  return typeof value === "function";
+}
+
+function abort(record: CacheRecord<unknown, unknown>) {
+  const { fetch } = record;
+  record.fetch = null;
+  fetch?.controller.abort();
+}
+
+async function settle(record: CacheRecord<unknown, unknown>): Promise<void> {
+  const { fetch } = record;
+
+  if (fetch !== null) {
+    await fetch.promise;
+    await settle(record);
+  }
+}
+
+export function createQueryClient({ queries = {} }: QueryClientOptions = {}): QueryClient {
+  const server = typeof window === "undefined";
+
+  const {
+    staleTime = 0,
+    gcTime = server ? Infinity : 5 * 60 * 1000,
+    refetchOnWindowFocus = true,
+    refetchOnReconnect = true,
+    onError,
+  } = queries;
+
+  const records = new Map<string, CacheRecord<unknown, unknown>>();
+  let lifetime = new AbortController();
+
+  const notify = createNotifier((record: CacheRecord<unknown, unknown>, urgent) => {
+    const snapshot = snapshotOf(record);
+
+    for (const observer of record.observers) {
+      observer(snapshot, urgent);
+    }
+  });
+
+  function recordsIn<T, I>(
+    scope?: QueryScope | QueryEntry<T, I> | QueryDefinition<T, I>
+  ): CacheRecord<T, I>[] {
+    let found: CacheRecord<unknown, unknown>[];
+
+    if (scope === undefined) {
+      found = [...records.values()];
+    } else if (ENTRY in scope) {
+      const record = records.get(scope[ENTRY].key);
+      found = record === undefined ? [] : [record];
+    } else {
+      const { namespace, definition } = describeScope(scope);
+      found = [...records.values()].filter(({ entry }) => {
+        const { namespace: recordNamespace, name } = entry[ENTRY].definition;
+
+        return recordNamespace === namespace && (definition === undefined || name === definition);
+      });
+    }
+
+    // SAFETY: a record's key names its definition and input, so the records in the scope of a
+    // definition or an entry hold that definition's data and input types.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    return found as CacheRecord<T, I>[];
+  }
+
+  function ensureRecord<T, I>(entry: QueryEntry<T, I>): CacheRecord<T, I> {
+    const [existing] = recordsIn(entry);
+
+    if (existing !== undefined) {
+      return existing;
+    }
+
+    const { definition, input, key } = entry[ENTRY];
+
+    const record: CacheRecord<T, I> = {
+      entry: createEntry(definition, input),
+      settled: { kind: "empty" },
+      invalidated: false,
+      fetch: null,
+      observers: new Set(),
+      gc: undefined,
+    };
+
+    records.set(key, record);
+
+    return record;
+  }
+
+  function scheduleGc(record: CacheRecord<unknown, unknown>) {
+    clearTimeout(record.gc);
+
+    const { definition, key } = record.entry[ENTRY];
+    const time = Math.max(1000, (server ? undefined : definition.gcTime) ?? gcTime);
+
+    if (record.observers.size === 0 && record.fetch === null && time !== Infinity) {
+      record.gc = setTimeout(() => {
+        records.delete(key);
+      }, time);
+    }
+  }
+
+  function write<T, I>(record: CacheRecord<T, I>, data: T) {
+    if (data === undefined) {
+      return;
+    }
+
+    abort(record);
+
+    const previous = record.settled.kind === "data" ? record.settled.data : undefined;
+    record.settled = { kind: "data", data: share(previous, data), at: Date.now() };
+    record.invalidated = false;
+    notify(record, false);
+    scheduleGc(record);
+  }
+
+  function set<T, I>(
+    scope: QueryEntry<T, I> | QueryDefinition<T, I>,
+    value: T | Updater<T, I>
+  ): void {
+    if (!isUpdater(value) && ENTRY in scope) {
+      write(ensureRecord(scope), value);
+
+      return;
+    }
+
+    for (const record of recordsIn(scope)) {
+      const { entry, settled } = record;
+
+      if (settled.kind === "data") {
+        write(
+          record,
+          isUpdater(value) ? value(settled.data, { input: entry[ENTRY].input }) : value
+        );
+      }
+    }
+  }
+
+  async function run<T, I>(record: CacheRecord<T, I>, fetch: Fetch) {
+    const { definition, input, key } = record.entry[ENTRY];
+    const { signal } = lifetime;
+    let outcome: { readonly data: T } | { readonly error: unknown };
+
+    try {
+      const data = await definition.fn(input, {
+        signal: fetch.controller.signal,
+        client: {
+          ...client,
+          set: (scope, value) => {
+            if (!signal.aborted) {
+              set(scope, value);
+            }
+          },
+        },
+      });
+
+      outcome = data === undefined ? { error: new Error(`${key} returned undefined`) } : { data };
+    } catch (error) {
+      outcome = { error };
+    }
+
+    if (record.fetch !== fetch) {
+      return;
+    }
+
+    record.fetch = null;
+
+    if ("data" in outcome) {
+      write(record, outcome.data);
+
+      return;
+    }
+
+    const { settled } = record;
+    const { error } = outcome;
+    record.settled =
+      settled.kind === "data" ? { ...settled, error } : { kind: "failed", error, at: Date.now() };
+    notify(record, false);
+    scheduleGc(record);
+    onError?.(error, { entry: record.entry, hasData: settled.kind === "data" });
+  }
+
+  function startFetch(record: CacheRecord<unknown, unknown>) {
+    abort(record);
+
+    const controller = new AbortController();
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    const fetch = { promise, controller };
+
+    const done = () => {
+      resolve(undefined);
+    };
+
+    controller.signal.addEventListener("abort", done);
+    record.fetch = fetch;
+    record.invalidated = false;
+    clearTimeout(record.gc);
+    notify(record, true);
+    void run(record, fetch).finally(done);
+  }
+
+  async function query<T, I>(entry: QueryEntry<T, I>): Promise<T> {
+    const record = ensureRecord(entry);
+    const { signal } = lifetime;
+
+    if (record.fetch === null) {
+      const { settled } = record;
+
+      if (
+        settled.kind === "data" &&
+        !record.invalidated &&
+        Date.now() - settled.at < (entry.staleTime ?? staleTime)
+      ) {
+        return settled.data;
+      }
+
+      startFetch(record);
+    }
+
+    await settle(record);
+    signal.throwIfAborted();
+
+    const { settled } = record;
+
+    if (settled.kind === "data" && !("error" in settled)) {
+      return settled.data;
+    }
+
+    throw settled.kind === "empty" ? signal.reason : settled.error;
+  }
+
+  function get<T, I>(entry: QueryEntry<T, I>): T | undefined;
+  function get<T, I>(definition: QueryDefinition<T, I>): [QueryEntry<T, I>, T][];
+  function get<T, I>(
+    scope: QueryEntry<T, I> | QueryDefinition<T, I>
+  ): T | undefined | [QueryEntry<T, I>, T][] {
+    const found = recordsIn(scope).flatMap(({ entry, settled }): [QueryEntry<T, I>, T][] => {
+      return settled.kind === "data" ? [[entry, settled.data]] : [];
+    });
+
+    return ENTRY in scope ? found[0]?.[1] : found;
+  }
+
+  async function invalidate<T, I>(
+    scope?: QueryScope | QueryDefinition<T, I>,
+    options?: { readonly predicate: (entry: { readonly input: I }) => boolean }
+  ): Promise<void> {
+    const refetches: Promise<void>[] = [];
+
+    for (const record of recordsIn(scope)) {
+      if (options === undefined || options.predicate({ input: record.entry[ENTRY].input })) {
+        if (record.observers.size > 0 || record.fetch !== null) {
+          startFetch(record);
+          refetches.push(settle(record));
+        } else {
+          record.invalidated = true;
+        }
+      }
+    }
+
+    await Promise.all(refetches);
+  }
+
+  function clear() {
+    lifetime.abort();
+    lifetime = new AbortController();
+
+    for (const [key, record] of records) {
+      abort(record);
+      clearTimeout(record.gc);
+
+      if (record.observers.size === 0) {
+        records.delete(key);
+      } else {
+        record.settled = { kind: "empty" };
+        record.invalidated = false;
+        notify(record, true);
+      }
+    }
+  }
+
+  const client: QueryClient = {
+    query,
+    get,
+    set,
+    invalidate,
+    clear,
+    [INTERNAL]: {
+      observe: (entry, observer) => {
+        const record = ensureRecord(entry);
+        record.observers.add(observer);
+        clearTimeout(record.gc);
+
+        return () => {
+          record.observers.delete(observer);
+          scheduleGc(record);
+        };
+      },
+      read: (entry) => {
+        const [record] = recordsIn(entry);
+
+        return record === undefined
+          ? { settled: { kind: "empty" }, invalidated: false, fetch: null }
+          : snapshotOf(record);
+      },
+      fetch: (entry) => {
+        const record = ensureRecord(entry);
+
+        if (record.fetch === null) {
+          startFetch(record);
+        }
+      },
+      staleTime,
+      refetchOnWindowFocus,
+      refetchOnReconnect,
+    },
+  };
+
+  return client;
+}
