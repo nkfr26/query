@@ -5,11 +5,41 @@ import { jsPluginSettings, selectJsPlugins } from "ultracite/oxlint/js-plugins";
 import react from "ultracite/oxlint/react";
 import vitest from "ultracite/oxlint/vitest";
 import { defineConfig } from "vite-plus";
+import { playwright } from "vite-plus/test/browser-playwright";
 
 const jsPlugins = selectJsPlugins(["react-doctor"]);
 
 export default defineConfig({
   staged: { "*": "vp check --fix" },
+  test: {
+    projects: [
+      {
+        extends: true,
+        test: { name: "node", include: ["tests/{core,bundle}/**/*.test.{ts,tsx}"] },
+      },
+      {
+        extends: true,
+        test: {
+          name: "dom",
+          include: ["tests/react/**/*.test.{ts,tsx}"],
+          environment: "happy-dom",
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "browser",
+          include: ["tests/browser/**/*.test.{ts,tsx}"],
+          browser: {
+            enabled: true,
+            headless: true,
+            provider: playwright(),
+            instances: [{ browser: "chromium" }],
+          },
+        },
+      },
+    ],
+  },
   pack: {
     deps: {
       // tsdown <0.23 compatibility: resolve external dependency subpaths.

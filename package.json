@@ -36,10 +36,19 @@
     "mutation": "fallow mutation src"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@tsconfig/strictest": "^2.0.9",
     "@types/node": "^26.6.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitest/browser-playwright": "5.1.0",
     "fallow": "^3.47.0",
+    "happy-dom": "^21.0.4",
     "oxlint-plugin-react-doctor": "^0.9.23",
+    "playwright": "^1.65.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
     "ultracite": "8.2.1",
     "vite-plus": "catalog:"
