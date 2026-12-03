@@ -1,0 +1,541 @@
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
+
+import { INTERNAL } from "../../src/core/types.ts";
+import { createQueryClient, defineMutation, defineQueries } from "../../src/index.ts";
+import type { MutationResult, QueryClient, QueryEntry } from "../../src/index.ts";
+import { sleep } from "../support/sleep.ts";
+
+interface Todo {
+  id: number;
+  title: string;
+  done: boolean;
+}
+
+function todo(id: number, title = "Do Laundry"): Todo {
+  return { id, title, done: false };
+}
+
+function show(client: QueryClient, entry: QueryEntry) {
+  client[INTERNAL].observe(entry, {
+    deliver: vi.fn<() => void>(),
+    staleTime: () => {
+      return 0;
+    },
+  });
+}
+
+function fetchedQueries() {
+  const list = vi.fn<(filters: string) => Todo[]>(() => {
+    return [todo(1)];
+  });
+
+  const detail = vi.fn<(id: number) => Todo>((id) => {
+    return todo(id);
+  });
+
+  const labels = vi.fn<() => string[]>(() => {
+    return ["home"];
+  });
+
+  return {
+    fns: { list, detail, labels },
+    todoQueries: defineQueries("todos", { list, detail }),
+    labelQueries: defineQueries("labels", { list: { fn: labels, staleTime: Infinity } }),
+  };
+}
+
+function clearCalls(...fns: { mockClear: () => void }[]) {
+  for (const fn of fns) {
+    fn.mockClear();
+  }
+}
+
+describe("client.mutate", () => {
+  it("resolves with the data of fn only after the refetch of a shown entry settles", async () => {
+    const refetch = Promise.withResolvers<Todo[]>();
+    let first = true;
+
+    const todoQueries = defineQueries("todos", {
+      list: async (_filters: string) => {
+        if (first) {
+          first = false;
+
+          return [];
+        }
+
+        return await refetch.promise;
+      },
+    });
+
+    const addTodo = defineMutation((newTodo: { title: string }) => {
+      return { id: 1, ...newTodo, done: false };
+    });
+
+    const client = createQueryClient();
+    await client.query(todoQueries.list("all"));
+    show(client, todoQueries.list("all"));
+    const ended = vi.fn<() => void>();
+    const result = client.mutate(addTodo, { input: { title: "Do Laundry" } }).finally(ended);
+    await sleep(20);
+
+    expect(ended).not.toHaveBeenCalled();
+
+    refetch.resolve([todo(1)]);
+
+    await expect(result).resolves.toStrictEqual({ success: true, data: todo(1) });
+    expect(client.get(todoQueries.list("all"))).toStrictEqual([todo(1)]);
+  });
+
+  it("invalidates every entry by default, except those of staleTime Infinity definitions", async () => {
+    const { fns, todoQueries, labelQueries } = fetchedQueries();
+
+    const clearCompletedTodos = defineMutation(() => {
+      return null;
+    });
+
+    const client = createQueryClient();
+    await client.query(todoQueries.list("all"));
+    await client.query(todoQueries.detail(1));
+    await client.query(labelQueries.list());
+    show(client, todoQueries.list("all"));
+    show(client, labelQueries.list());
+    clearCalls(fns.list, fns.detail, fns.labels);
+
+    await client.mutate(clearCompletedTodos);
+
+    expect(fns.list).toHaveBeenCalledOnce();
+    expect(fns.detail).not.toHaveBeenCalled();
+    expect(fns.labels).not.toHaveBeenCalled();
+
+    await client.query(todoQueries.detail(1));
+    await client.query({ ...labelQueries.list(), staleTime: 0 });
+
+    expect(fns.detail).toHaveBeenCalledOnce();
+    expect(fns.labels).toHaveBeenCalledOnce();
+  });
+
+  it("invalidates only the scopes invalidates names, staleTime Infinity included", async () => {
+    const { fns, todoQueries, labelQueries } = fetchedQueries();
+
+    const addLabel = defineMutation({
+      fn: (label: string) => {
+        return label;
+      },
+      invalidates: [labelQueries.list],
+    });
+
+    const client = createQueryClient();
+    await client.query(todoQueries.list("all"));
+    await client.query(labelQueries.list());
+    show(client, todoQueries.list("all"));
+    show(client, labelQueries.list());
+    clearCalls(fns.list, fns.labels);
+
+    await client.mutate(addLabel, { input: "work" });
+
+    expect(fns.list).not.toHaveBeenCalled();
+    expect(fns.labels).toHaveBeenCalledOnce();
+  });
+
+  it("invalidates the scopes that a function of input and data returns", async () => {
+    const { fns, todoQueries } = fetchedQueries();
+
+    const deleteTodo = defineMutation({
+      fn: (id: number) => {
+        return { deleted: id };
+      },
+      invalidates: ({ input, data }) => {
+        return [todoQueries.detail(input), todoQueries.detail(data.deleted + 1)];
+      },
+    });
+
+    const client = createQueryClient();
+
+    await Promise.all(
+      [1, 2, 3].map(async (id) => {
+        await client.query(todoQueries.detail(id));
+        show(client, todoQueries.detail(id));
+      })
+    );
+    await client.query(todoQueries.list("all"));
+    show(client, todoQueries.list("all"));
+    clearCalls(fns.list, fns.detail);
+
+    await client.mutate(deleteTodo, { input: 1 });
+
+    expect(fns.detail.mock.calls).toStrictEqual([
+      [1, expect.anything()],
+      [2, expect.anything()],
+    ]);
+    expect(fns.list).not.toHaveBeenCalled();
+  });
+
+  it("invalidates nothing with an empty invalidates", async () => {
+    const { fns, todoQueries } = fetchedQueries();
+
+    const saveDraft = defineMutation({
+      fn: () => {
+        return null;
+      },
+      invalidates: [],
+    });
+
+    const client = createQueryClient();
+    await client.query(todoQueries.list("all"));
+    show(client, todoQueries.list("all"));
+    clearCalls(fns.list);
+
+    await client.mutate(saveDraft);
+
+    expect(fns.list).not.toHaveBeenCalled();
+    await expect(client.query(todoQueries.list("all"))).resolves.toStrictEqual([todo(1)]);
+    expect(fns.list).toHaveBeenCalledOnce();
+  });
+
+  it("writes with updates and leaves the entries it wrote out of the invalidate", async () => {
+    const { fns, todoQueries } = fetchedQueries();
+
+    const updateTodo = defineMutation({
+      fn: (newTodo: Todo) => {
+        return newTodo;
+      },
+      updates: ({ data, set }) => {
+        set(todoQueries.detail(data.id), data);
+      },
+    });
+
+    const client = createQueryClient();
+    await client.query(todoQueries.detail(1));
+    await client.query(todoQueries.detail(2));
+    show(client, todoQueries.detail(1));
+    show(client, todoQueries.detail(2));
+    clearCalls(fns.detail);
+
+    await client.mutate(updateTodo, { input: { ...todo(1), done: true } });
+
+    expect(client.get(todoQueries.detail(1))).toStrictEqual({ ...todo(1), done: true });
+    expect(fns.detail.mock.calls).toStrictEqual([[2, expect.anything()]]);
+  });
+
+  it("aborts a running fetch of an entry that updates writes", async () => {
+    const late = Promise.withResolvers<Todo>();
+
+    const todoQueries = defineQueries("todos", {
+      detail: async (_id: number) => {
+        return await late.promise;
+      },
+    });
+
+    const updateTodo = defineMutation({
+      fn: (newTodo: Todo) => {
+        return newTodo;
+      },
+      updates: ({ data, set }) => {
+        set(todoQueries.detail(data.id), data);
+      },
+    });
+
+    const client = createQueryClient();
+    const waiting = client.query(todoQueries.detail(1));
+
+    await client.mutate(updateTodo, { input: { ...todo(1), done: true } });
+    late.resolve(todo(1));
+
+    await expect(waiting).resolves.toStrictEqual({ ...todo(1), done: true });
+    await sleep(0);
+    expect(client.get(todoQueries.detail(1))).toStrictEqual({ ...todo(1), done: true });
+  });
+
+  it("stays a success when a refetch fails", async () => {
+    const onError = vi.fn<() => void>();
+    let fail = false;
+
+    const todoQueries = defineQueries("todos", {
+      list: (_filters: string) => {
+        if (fail) {
+          throw new Error("500 Internal Server Error");
+        }
+
+        return [todo(1)];
+      },
+    });
+
+    const addTodo = defineMutation((newTodo: { title: string }) => {
+      return { id: 2, ...newTodo, done: false };
+    });
+
+    const client = createQueryClient({ queries: { onError } });
+    await client.query(todoQueries.list("all"));
+    show(client, todoQueries.list("all"));
+    fail = true;
+
+    await expect(client.mutate(addTodo, { input: { title: "Do Laundry" } })).resolves.toStrictEqual(
+      { success: true, data: todo(2) }
+    );
+    expect(onError).toHaveBeenCalledOnce();
+  });
+});
+
+describe("mutation errors", () => {
+  const failure = new Error("409 Conflict");
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("turns what fn throws into an error value with the client's toError", async () => {
+    const addTodo = defineMutation((_newTodo: { title: string }) => {
+      throw failure;
+    });
+
+    const client = createQueryClient({
+      mutations: {
+        toError: (error) => {
+          return new Error("conflict", { cause: error });
+        },
+      },
+    });
+
+    const result = await client.mutate(addTodo, { input: { title: "Do Laundry" } });
+
+    expect(result).toStrictEqual({ success: false, error: new Error("conflict") });
+    expect(result.error?.cause).toBe(failure);
+  });
+
+  it("uses the definition's toError in place of the client's, with its return type", async () => {
+    const clientToError = vi.fn<() => Error>(() => {
+      return new Error("client");
+    });
+
+    const deleteTodo = defineMutation({
+      fn: (_id: number) => {
+        throw failure;
+      },
+      toError: () => {
+        return { kind: "deleted" as const };
+      },
+    });
+
+    const client = createQueryClient({ mutations: { toError: clientToError } });
+    const result = await client.mutate(deleteTodo, { input: 1 });
+
+    expect(result).toStrictEqual({ success: false, error: { kind: "deleted" } });
+    expect(clientToError).not.toHaveBeenCalled();
+    expectTypeOf(result).toEqualTypeOf<MutationResult<never, { kind: "deleted" }>>();
+  });
+
+  it("without any toError, turns a thrown value into an Error that keeps it in cause", async () => {
+    const thrown = { status: 500 };
+
+    const addTodo = defineMutation(() => {
+      // oxlint-disable-next-line typescript/only-throw-error -- a mutation fn may throw any value
+      throw thrown;
+    });
+
+    const client = createQueryClient();
+    const result = await client.mutate(addTodo);
+
+    expect(result.error).toStrictEqual(new Error("[object Object]"));
+    expect(result.error?.cause).toBe(thrown);
+    await expect(
+      client.mutate(
+        defineMutation(() => {
+          throw failure;
+        })
+      )
+    ).resolves.toStrictEqual({ success: false, error: failure });
+  });
+
+  it("rejects with the error of fn when toError throws, and changes no cache", async () => {
+    const { fns, todoQueries } = fetchedQueries();
+
+    const addTodo = defineMutation({
+      fn: () => {
+        throw failure;
+      },
+      toError: (error) => {
+        throw error;
+      },
+    });
+
+    const client = createQueryClient();
+    await client.query(todoQueries.list("all"));
+    show(client, todoQueries.list("all"));
+    clearCalls(fns.list);
+
+    await expect(client.mutate(addTodo)).rejects.toBe(failure);
+    expect(fns.list).not.toHaveBeenCalled();
+  });
+
+  it("reports a throwing updates, stays a success, and invalidates everything by default", async () => {
+    const report = vi.fn<typeof globalThis.reportError>();
+    vi.stubGlobal("reportError", report);
+    const { fns, todoQueries, labelQueries } = fetchedQueries();
+    const bug = new TypeError("data.id is undefined");
+
+    const updateTodo = defineMutation({
+      fn: (newTodo: Todo) => {
+        return newTodo;
+      },
+      updates: () => {
+        throw bug;
+      },
+      invalidates: [],
+    });
+
+    const client = createQueryClient();
+    await client.query(todoQueries.list("all"));
+    await client.query(labelQueries.list());
+    show(client, todoQueries.list("all"));
+    show(client, labelQueries.list());
+    clearCalls(fns.list, fns.labels);
+
+    await expect(client.mutate(updateTodo, { input: todo(1) })).resolves.toStrictEqual({
+      success: true,
+      data: todo(1),
+    });
+    expect(report).toHaveBeenCalledExactlyOnceWith(bug);
+    expect(fns.list).toHaveBeenCalledOnce();
+    expect(fns.labels).not.toHaveBeenCalled();
+  });
+
+  it("reports a throwing invalidates function and invalidates everything by default", async () => {
+    const report = vi.fn<typeof globalThis.reportError>();
+    vi.stubGlobal("reportError", report);
+    const { fns, todoQueries } = fetchedQueries();
+    const bug = new TypeError("input is undefined");
+
+    const updateTodo = defineMutation({
+      fn: (newTodo: Todo) => {
+        return newTodo;
+      },
+      updates: ({ data, set }) => {
+        set(todoQueries.detail(data.id), data);
+      },
+      invalidates: () => {
+        throw bug;
+      },
+    });
+
+    const client = createQueryClient();
+    await client.query(todoQueries.list("all"));
+    await client.query(todoQueries.detail(1));
+    show(client, todoQueries.list("all"));
+    show(client, todoQueries.detail(1));
+    clearCalls(fns.list, fns.detail);
+
+    await expect(client.mutate(updateTodo, { input: todo(1) })).resolves.toMatchObject({
+      success: true,
+    });
+    expect(report).toHaveBeenCalledExactlyOnceWith(bug);
+    expect(fns.list).toHaveBeenCalledOnce();
+    expect(fns.detail).not.toHaveBeenCalled();
+  });
+});
+
+describe("a mutation and clear()", () => {
+  it("writes and invalidates nothing after clear(), and still returns the result", async () => {
+    const { fns, todoQueries } = fetchedQueries();
+    const sent = Promise.withResolvers<Todo>();
+    const updates = vi.fn<() => void>();
+
+    const addTodo = defineMutation({
+      fn: async (_newTodo: { title: string }) => {
+        return await sent.promise;
+      },
+      updates,
+    });
+
+    const client = createQueryClient();
+    const result = client.mutate(addTodo, { input: { title: "Do Laundry" } });
+    client.clear();
+    await client.query(todoQueries.list("all"));
+    show(client, todoQueries.list("all"));
+    clearCalls(fns.list);
+    sent.resolve(todo(1));
+
+    await expect(result).resolves.toStrictEqual({ success: true, data: todo(1) });
+    expect(updates).not.toHaveBeenCalled();
+    expect(fns.list).not.toHaveBeenCalled();
+  });
+
+  it("ends when clear() aborts the refetch it waits for", async () => {
+    const refetch = Promise.withResolvers<Todo[]>();
+    let first = true;
+
+    const todoQueries = defineQueries("todos", {
+      list: async (_filters: string) => {
+        if (first) {
+          first = false;
+
+          return [];
+        }
+
+        return await refetch.promise;
+      },
+    });
+
+    const clearCompletedTodos = defineMutation(() => {
+      return null;
+    });
+
+    const client = createQueryClient();
+    await client.query(todoQueries.list("all"));
+    show(client, todoQueries.list("all"));
+    const result = client.mutate(clearCompletedTodos);
+    await sleep(0);
+    client.clear();
+
+    await expect(result).resolves.toStrictEqual({ success: true, data: null });
+  });
+});
+
+describe("mutation types", () => {
+  it("lets a call leave out the call object only when fn takes no input", () => {
+    const addTodo = defineMutation((newTodo: { title: string }) => {
+      return { id: 1, ...newTodo, done: false };
+    });
+
+    const clearCompletedTodos = defineMutation(async () => {
+      await sleep(0);
+    });
+
+    const misuse = (client: QueryClient) => {
+      // @ts-expect-error addTodo needs its input
+      void client.mutate(addTodo);
+      // @ts-expect-error the input must be a new todo
+      void client.mutate(addTodo, { input: 1 });
+      void client.mutate(clearCompletedTodos);
+      void client.mutate(clearCompletedTodos, {});
+    };
+
+    expectTypeOf(misuse).toBeFunction();
+  });
+
+  it("gives updates and invalidates the input and the data of fn", () => {
+    const { todoQueries } = fetchedQueries();
+
+    const updateTodo = defineMutation({
+      fn: async (newTodo: Todo) => {
+        await sleep(0);
+
+        return { ...newTodo, updatedAt: 0 };
+      },
+      updates: ({ input, data, set }) => {
+        expectTypeOf(input).toEqualTypeOf<Todo>();
+        expectTypeOf(data).toEqualTypeOf<{
+          updatedAt: number;
+          id: number;
+          title: string;
+          done: boolean;
+        }>();
+        set(todoQueries.detail(data.id), data);
+      },
+      invalidates: ({ input }) => {
+        return [todoQueries.detail(input.id), todoQueries.list];
+      },
+    });
+
+    expectTypeOf(updateTodo).not.toBeAny();
+  });
+});

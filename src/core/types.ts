@@ -69,3 +69,27 @@ export type QueryScope =
   | { readonly [NAMESPACE]: string }
   | { readonly [DEFINITION]: DefinitionState }
   | QueryEntry;
+
+// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type -- apps add `mutationError` to it with declaration merging
+export interface Register {}
+
+export type MutationError = Register extends { readonly mutationError: infer E } ? E : Error;
+
+export type MutationResult<T, E = MutationError> =
+  | { success: true; data: T; error?: never }
+  | { success: false; error: E; data?: never };
+
+export interface MutationCall<I> {
+  readonly input: I;
+}
+
+export type MutationArgs<I> = undefined extends I
+  ? [call?: Partial<MutationCall<I>>]
+  : [call: MutationCall<I>];
+
+export interface MutationDefinition<I, T, E> {
+  readonly [INTERNAL]: (
+    client: QueryClient,
+    call: Partial<MutationCall<I>> | undefined
+  ) => Promise<MutationResult<T, E>>;
+}

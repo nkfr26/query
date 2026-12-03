@@ -5,7 +5,16 @@ import type { CacheRecord, Fetch, Observer, Snapshot } from "./record.ts";
 import { describeScope } from "./scope.ts";
 import { share } from "./share.ts";
 import { ENTRY, INTERNAL } from "./types.ts";
-import type { QueryDefinition, QueryEntry, QueryScope } from "./types.ts";
+import type {
+  MutationArgs,
+  MutationDefinition,
+  MutationError,
+  MutationResult,
+  QueryDefinition,
+  QueryEntry,
+  QueryScope,
+  Register,
+} from "./types.ts";
 
 type Updater<T, I> = (old: T, context: { readonly input: I }) => T;
 
@@ -14,7 +23,16 @@ interface QueryErrorContext {
   readonly hasData: boolean;
 }
 
-export interface QueryClientOptions {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- toError receives whatever the mutation's fn threw
+export type ToError<E> = (error: unknown) => E;
+
+interface MutationsOptions {
+  readonly toError: ToError<MutationError>;
+}
+
+type Registered = Register extends { readonly mutationError: unknown } ? true : false;
+
+export type QueryClientOptions = {
   readonly queries?: {
     readonly staleTime?: number;
     readonly gcTime?: number;
@@ -23,13 +41,25 @@ export interface QueryClientOptions {
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- query errors reach onError as thrown
     readonly onError?: (error: unknown, context: QueryErrorContext) => void;
   };
-}
+} & (Registered extends true
+  ? { readonly mutations: MutationsOptions }
+  : { readonly mutations?: MutationsOptions });
 
 export interface QueryClientInternals {
   readonly observe: <T>(entry: QueryEntry<T>, observer: Observer<T>) => () => void;
   readonly read: <T>(entry: QueryEntry<T>) => Snapshot<T>;
   readonly fetch: (entry: QueryEntry) => Fetch;
   readonly refetchStale: () => void;
+  readonly set: <T, I>(
+    scope: QueryEntry<T, I> | QueryDefinition<T, I>,
+    value: T | Updater<T, I>
+  ) => readonly string[];
+  readonly invalidate: (
+    scopes: readonly (QueryScope | undefined)[],
+    skip: (entry: QueryEntry) => boolean
+  ) => Promise<void>;
+  readonly clears: () => number;
+  readonly toError: ToError<MutationError> | undefined;
   readonly staleTime: number;
   readonly refetchOnWindowFocus: boolean;
   readonly refetchOnReconnect: boolean;
@@ -52,6 +82,10 @@ export interface QueryClient {
       options: { readonly predicate: (entry: { readonly input: I }) => boolean }
     ): Promise<void>;
   };
+  readonly mutate: <I, T, E>(
+    mutation: MutationDefinition<I, T, E>,
+    ...call: MutationArgs<I>
+  ) => Promise<MutationResult<T, E>>;
   readonly clear: () => void;
   readonly [INTERNAL]: QueryClientInternals;
 }
@@ -77,7 +111,10 @@ async function settle(record: CacheRecord<unknown, unknown>): Promise<void> {
   }
 }
 
-export function createQueryClient({ queries = {} }: QueryClientOptions = {}): QueryClient {
+export function createQueryClient(
+  ...args: Registered extends true ? [options: QueryClientOptions] : [options?: QueryClientOptions]
+): QueryClient {
+  const { queries = {}, mutations } = args[0] ?? {};
   const server = typeof window === "undefined";
 
   const {
@@ -90,6 +127,7 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
 
   const records = new Map<string, CacheRecord<unknown, unknown>>();
   let lifetime = new AbortController();
+  let clears = 0;
 
   const notify = createNotifier((record: CacheRecord<unknown, unknown>, urgent) => {
     const snapshot = snapshotOf(record);
@@ -163,9 +201,9 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
     }
   }
 
-  function write<T, I>(record: CacheRecord<T, I>, data: T) {
+  function write<T, I>(record: CacheRecord<T, I>, data: T): readonly string[] {
     if (data === undefined) {
-      return;
+      return [];
     }
 
     abort(record);
@@ -175,28 +213,28 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
     record.invalidated = false;
     notify(record, false);
     scheduleGc(record);
+
+    return [record.entry[ENTRY].key];
   }
 
   function set<T, I>(
     scope: QueryEntry<T, I> | QueryDefinition<T, I>,
     value: T | Updater<T, I>
-  ): void {
+  ): readonly string[] {
     if (!isUpdater(value) && ENTRY in scope) {
-      write(ensureRecord(scope), value);
-
-      return;
+      return write(ensureRecord(scope), value);
     }
 
-    for (const record of recordsIn(scope)) {
+    return recordsIn(scope).flatMap((record) => {
       const { entry, settled } = record;
 
-      if (settled.kind === "data") {
-        write(
-          record,
-          isUpdater(value) ? value(settled.data, { input: entry[ENTRY].input }) : value
-        );
-      }
-    }
+      return settled.kind === "data"
+        ? write(
+            record,
+            isUpdater(value) ? value(settled.data, { input: entry[ENTRY].input }) : value
+          )
+        : [];
+    });
   }
 
   async function run<T, I>(record: CacheRecord<T, I>, fetch: Fetch) {
@@ -305,14 +343,18 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
     return ENTRY in scope ? found[0]?.[1] : found;
   }
 
-  async function invalidate<T, I>(
-    scope?: QueryScope | QueryDefinition<T, I>,
-    options?: { readonly predicate: (entry: { readonly input: I }) => boolean }
+  async function invalidateIn<T, I>(
+    scopes: readonly (QueryScope | QueryDefinition<T, I> | undefined)[],
+    skip: (entry: QueryEntry<T, I>) => boolean
   ): Promise<void> {
     const refetches: Promise<void>[] = [];
 
-    for (const record of recordsIn(scope)) {
-      if (options === undefined || options.predicate({ input: record.entry[ENTRY].input })) {
+    const targets = scopes.flatMap((scope) => {
+      return recordsIn<T, I>(scope);
+    });
+
+    for (const record of new Set(targets)) {
+      if (!skip(record.entry)) {
         if (record.settled.kind === "data") {
           record.settled = { ...record.settled, invalidated: true };
         }
@@ -329,7 +371,17 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
     await Promise.all(refetches);
   }
 
+  async function invalidate<T, I>(
+    scope?: QueryScope | QueryDefinition<T, I>,
+    options?: { readonly predicate: (entry: { readonly input: I }) => boolean }
+  ): Promise<void> {
+    await invalidateIn([scope], (entry) => {
+      return options !== undefined && !options.predicate({ input: entry[ENTRY].input });
+    });
+  }
+
   function clear() {
+    clears += 1;
     lifetime.abort();
     lifetime = new AbortController();
 
@@ -350,8 +402,13 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
   const client: QueryClient = {
     query,
     get,
-    set,
+    set: (scope, value) => {
+      set(scope, value);
+    },
     invalidate,
+    mutate: async (mutation, ...[call]) => {
+      return await mutation[INTERNAL](client, call);
+    },
     clear,
     [INTERNAL]: {
       observe: (entry, observer) => {
@@ -389,6 +446,12 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
           }
         }
       },
+      set,
+      invalidate: invalidateIn,
+      clears: () => {
+        return clears;
+      },
+      toError: mutations?.toError,
       staleTime,
       refetchOnWindowFocus,
       refetchOnReconnect,
