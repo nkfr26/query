@@ -12,22 +12,28 @@ export type Settled<T> =
     };
 
 export interface Fetch {
-  readonly promise: Promise<void>;
+  readonly promise: Promise<undefined>;
   readonly controller: AbortController;
+  readonly resolve: (next: Promise<undefined>) => void;
 }
 
 export interface Snapshot<T> {
   readonly settled: Settled<T>;
   readonly invalidated: boolean;
-  readonly fetch: Promise<void> | null;
+  readonly fetch: Promise<undefined> | null;
 }
 
 // The method form makes `snapshot` bivariant, so a record of any data type fits
 // `CacheRecord<unknown, unknown>`.
-export type Observer<T> = {
+type Deliver<T> = {
   // oxlint-disable-next-line typescript/method-signature-style
   method(snapshot: Snapshot<T>, urgent: boolean): void;
 }["method"];
+
+export interface Observer<T> {
+  readonly deliver: Deliver<T>;
+  readonly staleTime: () => number;
+}
 
 export interface CacheRecord<T, I> {
   readonly entry: QueryEntry<T, I>;
@@ -40,4 +46,16 @@ export interface CacheRecord<T, I> {
 
 export function snapshotOf<T, I>({ settled, invalidated, fetch }: CacheRecord<T, I>): Snapshot<T> {
   return { settled, invalidated, fetch: fetch?.promise ?? null };
+}
+
+export function isStale<T>({ settled, invalidated }: Snapshot<T>, staleTime: number): boolean {
+  if (settled.kind === "empty" || invalidated) {
+    return true;
+  }
+
+  if (settled.kind === "failed") {
+    return Date.now() - settled.at >= 1000;
+  }
+
+  return settled.invalidated === true || Date.now() - settled.at >= Math.max(1000, staleTime);
 }

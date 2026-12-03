@@ -1,6 +1,6 @@
 import { createEntry } from "./define.ts";
 import { createNotifier } from "./notify.ts";
-import { snapshotOf } from "./record.ts";
+import { isStale, snapshotOf } from "./record.ts";
 import type { CacheRecord, Fetch, Observer, Snapshot } from "./record.ts";
 import { describeScope } from "./scope.ts";
 import { share } from "./share.ts";
@@ -28,7 +28,8 @@ export interface QueryClientOptions {
 export interface QueryClientInternals {
   readonly observe: <T>(entry: QueryEntry<T>, observer: Observer<T>) => () => void;
   readonly read: <T>(entry: QueryEntry<T>) => Snapshot<T>;
-  readonly fetch: (entry: QueryEntry) => void;
+  readonly fetch: (entry: QueryEntry) => Fetch;
+  readonly refetchStale: () => void;
   readonly staleTime: number;
   readonly refetchOnWindowFocus: boolean;
   readonly refetchOnReconnect: boolean;
@@ -94,7 +95,7 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
     const snapshot = snapshotOf(record);
 
     for (const observer of record.observers) {
-      observer(snapshot, urgent);
+      observer.deliver(snapshot, urgent);
     }
   });
 
@@ -242,23 +243,25 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
     onError?.(error, { entry: record.entry, hasData: settled.kind === "data" });
   }
 
-  function startFetch(record: CacheRecord<unknown, unknown>) {
-    abort(record);
-
+  function startFetch(record: CacheRecord<unknown, unknown>): Fetch {
     const controller = new AbortController();
     const { promise, resolve } = Promise.withResolvers<undefined>();
-    const fetch = { promise, controller };
+    const fetch = { promise, controller, resolve };
 
     const done = () => {
       resolve(undefined);
     };
 
+    record.fetch?.resolve(promise);
+    abort(record);
     controller.signal.addEventListener("abort", done);
     record.fetch = fetch;
     record.invalidated = false;
     clearTimeout(record.gc);
     notify(record, true);
     void run(record, fetch).finally(done);
+
+    return fetch;
   }
 
   async function query<T, I>(entry: QueryEntry<T, I>): Promise<T> {
@@ -371,8 +374,19 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
       fetch: (entry) => {
         const record = ensureRecord(entry);
 
-        if (record.fetch === null) {
-          startFetch(record);
+        return record.fetch ?? startFetch(record);
+      },
+      refetchStale: () => {
+        for (const record of records.values()) {
+          const snapshot = snapshotOf(record);
+
+          const stale = [...record.observers].some(({ staleTime: observerStaleTime }) => {
+            return isStale(snapshot, observerStaleTime());
+          });
+
+          if (record.fetch === null && stale) {
+            startFetch(record);
+          }
         }
       },
       staleTime,

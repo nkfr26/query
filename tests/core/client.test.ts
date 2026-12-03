@@ -47,12 +47,17 @@ function controlledFetches<T>() {
 function observe<T>(client: QueryClient, entry: QueryEntry<T>) {
   const notifications: { data: T | undefined; fetching: boolean; urgent: boolean }[] = [];
 
-  const unobserve = client[INTERNAL].observe(entry, ({ settled, fetch }, urgent) => {
-    notifications.push({
-      data: settled.kind === "data" ? settled.data : undefined,
-      fetching: fetch !== null,
-      urgent,
-    });
+  const unobserve = client[INTERNAL].observe(entry, {
+    deliver: ({ settled, fetch }, urgent) => {
+      notifications.push({
+        data: settled.kind === "data" ? settled.data : undefined,
+        fetching: fetch !== null,
+        urgent,
+      });
+    },
+    staleTime: () => {
+      return 0;
+    },
   });
 
   return { notifications, unobserve };
@@ -285,6 +290,30 @@ describe("aborting a running fetch", () => {
     await expect(waiter).resolves.toStrictEqual(todo(1, "new"));
     await invalidated;
     expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "new"));
+  });
+
+  it("settles the promise of an aborted fetch only when the refetch that replaced it ends", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createQueryClient();
+    const { promise } = client[INTERNAL].fetch(todoQueries.detail(1));
+    const settled = vi.fn<() => void>();
+    void promise.then(settled);
+
+    void client.invalidate(todoQueries.detail(1));
+    calls[0]?.resolve(todo(1, "old"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(settled).not.toHaveBeenCalled();
+
+    calls[1]?.resolve(todo(1, "new"));
+    await promise;
+
+    expect(client[INTERNAL].read(todoQueries.detail(1)).settled).toMatchObject({
+      kind: "data",
+      data: todo(1, "new"),
+    });
   });
 
   it("set aborts without refetching and gives waiters the written value", async () => {
