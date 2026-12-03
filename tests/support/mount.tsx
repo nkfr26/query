@@ -1,0 +1,57 @@
+import { Profiler, useRef } from "react";
+import type { ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
+import { afterEach } from "vite-plus/test";
+
+const roots = new Set<Root>();
+
+afterEach(() => {
+  for (const root of roots) {
+    root.unmount();
+  }
+
+  roots.clear();
+  document.body.replaceChildren();
+});
+
+export function mount(ui: ReactNode): HTMLElement {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.add(root);
+  root.render(ui);
+
+  return container;
+}
+
+export function CommitLog({
+  log,
+  children,
+}: {
+  readonly log: string[];
+  readonly children: ReactNode;
+}): ReactNode {
+  const ref = useRef<HTMLDivElement>(null);
+
+  return (
+    <Profiler
+      id="commits"
+      onRender={() => {
+        const shown = [...(ref.current?.querySelectorAll("p") ?? [])].filter((element) => {
+          return element.style.display !== "none";
+        });
+
+        log.push(
+          shown
+            .map((element) => {
+              return element.textContent;
+            })
+            .join(" | ")
+        );
+      }}
+    >
+      <div ref={ref}>{children}</div>
+    </Profiler>
+  );
+}

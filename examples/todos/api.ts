@@ -1,25 +1,15 @@
-interface Options {
-  searchParams?: Record<string, string>;
-  signal?: AbortSignal;
+import ky from "ky";
+
+import { createQueryClient } from "../../src/index.ts";
+
+export const api = ky.create({ prefix: "/api" });
+
+export function makeQueryClient() {
+  return createQueryClient({
+    queries: {
+      // with SSR, we usually want to set some default staleTime
+      // above 0 to avoid refetching immediately on the client
+      staleTime: 60 * 1000,
+    },
+  });
 }
-
-export const api = {
-  get: (url: string, { searchParams, signal }: Options = {}) => {
-    return {
-      json: async <T>(): Promise<T> => {
-        const query = searchParams ? `?${new URLSearchParams(searchParams)}` : "";
-        const response = await fetch(`/api/${url}${query}`, signal ? { signal } : {});
-
-        if (!response.ok) {
-          throw new Error(`${response.status} ${response.statusText}`);
-        }
-
-        const data: unknown = await response.json();
-
-        // SAFETY: like ky's `.json<T>()`, the caller names the response type without checking it.
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-        return data as T;
-      },
-    };
-  },
-};

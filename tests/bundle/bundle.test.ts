@@ -11,7 +11,10 @@ async function bundle(fixture: string): Promise<string> {
     build: {
       write: false,
       minify: true,
-      rolldownOptions: { input: fileURLToPath(new URL(`fixtures/${fixture}`, import.meta.url)) },
+      rolldownOptions: {
+        input: fileURLToPath(new URL(`fixtures/${fixture}`, import.meta.url)),
+        external: ["react", "react-dom/client", "react/jsx-runtime"],
+      },
     },
   });
 
@@ -29,9 +32,17 @@ async function bundle(fixture: string): Promise<string> {
 
 describe("bundle", () => {
   it("measures an app that uses only defineQueries and createQueryClient", async () => {
-    const bytes = gzipSync(await bundle("query-only.ts")).length;
+    const code = await bundle("query-only.ts");
+    const bytes = gzipSync(code).length;
 
     console.log(`query-only.ts: ${bytes} bytes min+gzip`);
+    expect(code).not.toContain("react");
+  });
+
+  it("measures an app that renders useQuery, without React itself", async () => {
+    const bytes = gzipSync(await bundle("render-use-query.tsx")).length;
+
+    console.log(`render-use-query.tsx: ${bytes} bytes min+gzip`);
     expect(bytes).toBeGreaterThan(0);
   });
 
