@@ -635,6 +635,7 @@ todoQueries                       ← 根 (名前空間)
   - TanStack の `setQueriesData` の updater はデータだけを受け取る。キーごとに書き換えを変えるには、`getQueriesData` で一致したクエリを回し、`setQueryData` を1件ずつ呼ぶ
 - エントリは名前空間の名前、定義の名前、`input` から作る文字列で比べる
   - `input` の構造が等しければ、プロパティの順序が違っても同じエントリとみなす。比べ方は TanStack や Solid Router と同じにする。普通のオブジェクトはキーを並べ替えたうえで `JSON.stringify` した文字列で比べる
+  - `JSON.stringify` と同じく、`input` の `undefined` は「ない」とみなし、`null` は値として比べる。`list()` と `list(undefined)` は同じエントリになり、`list(null)` は別のエントリになる。プロパティも同じで、`{ q: undefined }` は `{}` と同じエントリ、`{ q: null }` は別のエントリになる
   - `input` は JSON にできる値 (プリミティブ、配列、普通のオブジェクト) にする。ほかの値は文字列にすると崩れる。`Date` は ISO 文字列と同じエントリになる。`Map` と `Set` は中身が失われて `{}` になる。`BigInt` では `JSON.stringify` が例外を投げる
   - JSON にできる値かどうかは、型では確かめない (TanStack と同じ)
   - SSR でサーバーのキャッシュがブラウザで当たるのも、この文字列が一致することが前提になる
@@ -764,10 +765,10 @@ todoQueries                       ← 根 (名前空間)
   - 素の `fetch` は再試行もしないので、4xx や 5xx で throw するのと一緒に、再試行も自分で書く。再試行を定義ごとに変えるときは、`fn` の中で通信層の設定を使う。例: ``api.get(`todos/${id}`, { retry: 3, signal })``
   - TanStack や [TkDodo #5] はテストで `retry: false` にして再試行を切る。この設計ではこれも通信層で行う。切らないと、失敗のテストが ky の再試行で待たされる
 - `client.query(entry)` は、TanStack の `queryClient.query()` と同じ動きにする
-  - キャッシュに新しいデータがあれば (`staleTime` 以内)、取得せずに返す。なければ取得し、終わってから返す。実行中の取得があれば、その結果を返す。失敗したら reject する
+  - キャッシュに新しいデータがあれば (`staleTime` 以内)、取得せず、実行中の取得も待たずに返す。新しいデータがなく、実行中の取得があれば、その結果を返す。どちらもなければ取得し、終わってから返す。失敗したら reject する
 - prefetch と ensure の専用メソッドは持たない。TanStack も `fetchQuery`、`prefetchQuery`、`ensureQueryData` を `query()` にまとめ、v6 で削除する
   - prefetch は `client.query(entry).catch(() => {})` と書く。loader やイベントハンドラで使い、描画の中では呼ばない。`client.query()` はデータが古ければ取得するので、描画のたびに呼ぶと、古いだけで毎回再取得する
-  - ensure は `client.query({ ...entry, staleTime: Infinity })` と書き、古くてもキャッシュを使う。TanStack は `{ staleTime: "static" }` を使う。違うのは、invalidate された直後のエントリを再取得するかどうかだけ
+  - ensure は `client.query({ ...entry, staleTime: Infinity })` と書き、古くてもキャッシュを使う。TanStack は `{ staleTime: "static" }` を使う。違うのは、invalidate されたデータを再取得するかどうかだけ
 - 1つのエントリの取得は同時に1つだけにする。取得が必要になったときに実行中の取得があれば、新しく始めずにその結果を待つ。この扱いを、取得を1つにする規則と呼ぶ
   - `client.query()`、`useQuery`、フォーカスや再接続による再取得、`fetchNextPage` のすべてに当てはまる
   - 同時に2つ取得すると、先に始めた取得の遅れたレスポンスが、後から始めた取得の結果を上書きすることがある
@@ -784,6 +785,7 @@ todoQueries                       ← 根 (名前空間)
   - 再取得の API は invalidate だけにする。TanStack の `refetch` と `refetchQueries` に当たるものは持たない。ミューテーションの後、「更新」ボタン、Error Boundary からのリトライが、同じ仕組みで動く
   - loader やイベントハンドラでデータを受け取るときは、`client.query()` を使う。`client.query()` は `staleTime` を呼び出しごとに決められるので、loader で毎回取得するときは `staleTime: 0` を渡す (オプションを書く場所の節)
   - 取得中のエントリも再取得する点は、TanStack と違う。TanStack の `invalidateQueries` は表示中のクエリだけを再取得し、取得中のクエリは、結果が届くと invalidate の印を消す
+  - invalidate したデータは、新しいデータが入るまで、`staleTime` 以内でも古いとみなす。再取得に失敗しても古いままで、次に `client.query()` を呼んだときや表示したときに再取得する。TanStack も再取得に失敗したデータを invalidate された状態に戻す
 - `client.invalidate()` の promise は表示中か取得中のエントリの再取得が終わった時点で解決する。再取得に失敗しても reject しない
   - 「更新」ボタンでは、transition の中で `await` すると、再取得が終わるまで `isPending` を示せる
   - reject しないのは、失敗がすでに `queries.onError` に届くため。1つの promise の reject では、どのエントリが失敗したかが分からない
@@ -893,6 +895,7 @@ todoQueries                       ← 根 (名前空間)
 ### 再描画を減らす仕組み
 
 - 構造共有は常に有効にする (TanStack と同じ)。再取得の結果のうち中身が変わっていない部分は、前のオブジェクトを使い回す
+  - `set` で書いた値にもかける (TanStack と同じ)。`updates` で一覧を丸ごと書いても、変わっていない項目は前のオブジェクトのままになる。その代わり、`client.get()` は `set` に渡したオブジェクトそのものを返すとは限らない
   - 使い回せるのは普通のオブジェクトと配列だけ。`Date` などは毎回新しいオブジェクトになる。再描画が増えるだけで、表示は正しい
   - 構造共有を切る `structuralSharing: false` は持たない。そのため、レスポンスが大きく、比べる処理で遅くなる場合も切れない。TanStack のドキュメントも、切る場面としてこの場合を挙げている
 - 使われたプロパティの追跡は常に有効にする (TanStack v4 以降の既定と同じ)。`useQuery` の戻り値は getter で返し、描画中に読まれたプロパティが変わったときだけ再描画する
