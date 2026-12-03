@@ -514,7 +514,7 @@ function TodoListPage({ filters }: { filters: string }) {
 
 ### テスト
 
-[TkDodo #5] の例と同じく、ネットワークを msw でモックし、テストごとにクライアントを作る。再試行は通信層の ky が行うので、セットアップで ky の再試行を切る。
+[TkDodo #5] の例と同じく、ネットワークを msw でモックし、テストごとにクライアントを作る。再試行は通信層の ky が行うので、セットアップで ky の再試行を切る。Testing Library の `render` を同期で呼ぶと、`use()` で suspend した部品は fallback のまま描画し直されない。そのため、[TkDodo #5] と違い、`render` を `await act(...)` で包む。
 
 ```ts
 // vitest.setup.ts
@@ -541,14 +541,16 @@ afterAll(() => {
 ```
 
 ```tsx
-function renderWithClient(ui: ReactElement) {
+async function renderWithClient(ui: ReactElement) {
   const client = makeQueryClient();
-  return render(<QueryProvider client={client}>{ui}</QueryProvider>);
+  return await act(() => {
+    return render(<QueryProvider client={client}>{ui}</QueryProvider>);
+  });
 }
 
 describe("query component", () => {
   test("successful query component", async () => {
-    renderWithClient(<TodoListPage filters="all" />);
+    await renderWithClient(<TodoListPage filters="all" />);
     expect(await screen.findByText(/do laundry/i)).toBeInTheDocument();
   });
 
@@ -558,7 +560,7 @@ describe("query component", () => {
         return HttpResponse.error();
       })
     );
-    renderWithClient(<TodoListPage filters="all" />);
+    await renderWithClient(<TodoListPage filters="all" />);
     expect(await screen.findByText(/there was an error/i)).toBeInTheDocument();
   });
 });
