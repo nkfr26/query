@@ -119,6 +119,26 @@ describe("definition types", () => {
     expectTypeOf(fineQueries.list()).toEqualTypeOf<QueryEntry<AbortSignal[]>>();
   });
 
+  it("rejects a definition option other than fn, staleTime, and gcTime", () => {
+    const selectQueries = defineQueries("select", {
+      detail: {
+        fn: (id: number) => {
+          return { id, title: "Do Laundry" };
+        },
+        staleTime: 1000,
+        gcTime: 1000,
+        // @ts-expect-error select belongs to useQuery, not to the definition
+        select: (todo: { title: string }) => {
+          return todo.title;
+        },
+      },
+    });
+
+    expectTypeOf(selectQueries.detail(1)).toEqualTypeOf<
+      QueryEntry<{ id: number; title: string }, number>
+    >();
+  });
+
   it("accepts a spread entry with staleTime and rejects gcTime or a missing entry", () => {
     const withStaleTime: QueryEntry<Todo, number> = { ...todoQueries.detail(1), staleTime: 0 };
     // @ts-expect-error gcTime is not an entry property

@@ -26,9 +26,15 @@ type QueryFn<I, T> = {
   method(input: I, context: QueryContext): T | Promise<T>;
 }["method"];
 
-export type DefinitionInput<I, T> =
-  | QueryFn<I, T>
-  | { fn: QueryFn<I, T>; staleTime?: number; gcTime?: number };
+interface DefinitionOptions<I, T> {
+  fn: QueryFn<I, T>;
+  staleTime?: number;
+  gcTime?: number;
+}
+
+export type DefinitionOptionKey = keyof DefinitionOptions<unknown, unknown>;
+
+export type DefinitionInput<I, T> = QueryFn<I, T> | DefinitionOptions<I, T>;
 
 export interface DefinitionState<T = unknown, I = unknown> {
   readonly namespace: string;

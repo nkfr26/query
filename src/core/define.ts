@@ -1,6 +1,18 @@
 import { hashEntry } from "./key.ts";
 import { DEFINITION, ENTRY, NAMESPACE } from "./types.ts";
-import type { DefinitionInput, DefinitionState, QueryEntry, QueryNamespace } from "./types.ts";
+import type {
+  DefinitionInput,
+  DefinitionOptionKey,
+  DefinitionState,
+  QueryEntry,
+  QueryNamespace,
+} from "./types.ts";
+
+type OnlyDefinitionOptions<D> = {
+  readonly [K in keyof D]: D[K] extends { fn: unknown }
+    ? { readonly [P in keyof D[K]]: P extends DefinitionOptionKey ? D[K][P] : never }
+    : D[K];
+};
 
 function createEntry<T, I>(definition: DefinitionState<T, I>, input: I): QueryEntry<T, I> {
   const entry = { [ENTRY]: { definition, input, key: hashEntry(definition, input) } };
@@ -31,7 +43,7 @@ function createDefinition<T, I>(namespace: string, name: string, input: Definiti
 /* #__NO_SIDE_EFFECTS__ */
 export function defineQueries<D extends Record<string, DefinitionInput<unknown, unknown>>>(
   namespace: string,
-  definitions: D
+  definitions: D & OnlyDefinitionOptions<D>
 ): QueryNamespace<D> {
   const entries = Object.entries(definitions).map(([name, input]) => {
     return [name, createDefinition(namespace, name, input)] as const;
