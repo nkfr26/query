@@ -21,10 +21,8 @@ interface QueryContext {
   readonly client: QueryClient;
 }
 
-// The method form makes `input` bivariant, so a definition with a typed `input` still fits the
-// `unknown` constraint while an untyped one is inferred as `unknown`.
 type QueryFn<I, T> = {
-  // oxlint-disable-next-line typescript/method-signature-style
+  // oxlint-disable-next-line typescript/method-signature-style -- the method form makes `input` bivariant, so a typed `input` fits the `unknown` constraint and an untyped one is inferred as `unknown`
   method(input: I, context: QueryContext): T | Promise<T>;
 }["method"];
 

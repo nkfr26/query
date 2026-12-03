@@ -62,12 +62,16 @@ function Letter({ entry }: { readonly entry: Parameters<typeof useQuery<string>>
   return <p>{data}</p>;
 }
 
-function Slow() {
-  const end = performance.now() + 20;
+function waitBusily(milliseconds: number) {
+  const end = performance.now() + milliseconds;
 
   while (performance.now() < end) {
-    // keeps the render busy, so React yields to the timer
+    continue;
   }
+}
+
+function BusyRenderFor20ms() {
+  waitBusily(20);
 
   return null;
 }
@@ -224,8 +228,8 @@ describe("delivering cache changes", () => {
         <QueryProvider client={client}>
           <CommitLog log={log}>
             <Letter entry={letters.letter(1)} />
-            <Slow />
-            <Slow />
+            <BusyRenderFor20ms />
+            <BusyRenderFor20ms />
           </CommitLog>
         </QueryProvider>
       );

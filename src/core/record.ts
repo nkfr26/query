@@ -23,10 +23,8 @@ export interface Snapshot<T> {
   readonly fetch: Promise<undefined> | null;
 }
 
-// The method form makes `snapshot` bivariant, so a record of any data type fits
-// `CacheRecord<unknown, unknown>`.
 type Deliver<T> = {
-  // oxlint-disable-next-line typescript/method-signature-style
+  // oxlint-disable-next-line typescript/method-signature-style -- the method form makes `snapshot` bivariant, so a record of any data type fits `CacheRecord<unknown, unknown>`
   method(snapshot: Snapshot<T>, urgent: boolean): void;
 }["method"];
 
