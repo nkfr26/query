@@ -55,6 +55,8 @@ export interface QueryClient {
   readonly [INTERNAL]: QueryClientInternals;
 }
 
+const MAX_TIMEOUT = 2 ** 31 - 1;
+
 function isUpdater<T, I>(value: T | Updater<T, I>): value is Updater<T, I> {
   return typeof value === "function";
 }
@@ -148,12 +150,15 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
     clearTimeout(record.gc);
 
     const { definition, key } = record.entry[ENTRY];
-    const time = Math.max(1000, (server ? undefined : definition.gcTime) ?? gcTime);
+    const time = (server ? undefined : definition.gcTime) ?? gcTime;
 
     if (record.observers.size === 0 && record.fetch === null && time !== Infinity) {
-      record.gc = setTimeout(() => {
-        records.delete(key);
-      }, time);
+      record.gc = setTimeout(
+        () => {
+          records.delete(key);
+        },
+        Math.min(Math.max(1000, time), MAX_TIMEOUT)
+      );
     }
   }
 

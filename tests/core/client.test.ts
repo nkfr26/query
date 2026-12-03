@@ -541,6 +541,20 @@ describe("gcTime", () => {
     expect(client.get(todoQueries.detail(1))).toBeUndefined();
   });
 
+  it("removes an entry whose gcTime exceeds the timer limit at the limit", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const thirtyDays = 30 * 24 * 60 * 60 * 1000;
+    const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: thirtyDays } });
+    const client = createQueryClient();
+    client.set(todoQueries.detail(1), todo(1));
+
+    vi.advanceTimersByTime(2 ** 31 - 2);
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
+    vi.advanceTimersByTime(1);
+    expect(client.get(todoQueries.detail(1))).toBeUndefined();
+  });
+
   it("keeps a shown entry and starts counting when it is no longer shown", () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", {});
