@@ -100,6 +100,52 @@ describe("client.query", () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
+  it("returns fresh data without waiting for a running fetch", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: { fn, staleTime: 60_000 } });
+    const client = createQueryClient();
+    client.set(todoQueries.detail(1), todo(1));
+    client[INTERNAL].fetch(todoQueries.detail(1));
+
+    await expect(client.query(todoQueries.detail(1))).resolves.toStrictEqual(todo(1));
+    await expect(
+      client.query({ ...todoQueries.detail(1), staleTime: Infinity })
+    ).resolves.toStrictEqual(todo(1));
+    expect(calls).toHaveLength(1);
+  });
+
+  it("waits for the refetch of invalidated data, even with staleTime Infinity", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: { fn, staleTime: 60_000 } });
+    const client = createQueryClient();
+    client.set(todoQueries.detail(1), todo(1));
+    const { unobserve } = observe(client, todoQueries.detail(1));
+    const invalidated = client.invalidate(todoQueries.detail(1));
+
+    const ensured = client.query({ ...todoQueries.detail(1), staleTime: Infinity });
+    calls[0]?.resolve(todo(1, "Buy Milk"));
+    await expect(ensured).resolves.toStrictEqual(todo(1, "Buy Milk"));
+    await invalidated;
+    unobserve();
+  });
+
+  it("refetches data whose refetch after invalidate failed, even within staleTime", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: { fn, staleTime: 60_000 } });
+    const client = createQueryClient();
+    client.set(todoQueries.detail(1), todo(1));
+    const { unobserve } = observe(client, todoQueries.detail(1));
+    const invalidated = client.invalidate(todoQueries.detail(1));
+    calls[0]?.reject(new Error("offline"));
+    await invalidated;
+
+    const queried = client.query(todoQueries.detail(1));
+    calls[1]?.resolve(todo(1, "Buy Milk"));
+    await expect(queried).resolves.toStrictEqual(todo(1, "Buy Milk"));
+    expect(calls).toHaveLength(2);
+    unobserve();
+  });
+
   it("refetches with the client staleTime of 0 by default", async () => {
     const fn = vi.fn<typeof fetchTodo>(fetchTodo);
     const todoQueries = defineQueries("todos", { detail: fn });

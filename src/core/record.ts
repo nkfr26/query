@@ -3,7 +3,13 @@ import type { QueryEntry } from "./types.ts";
 export type Settled<T> =
   | { readonly kind: "empty" }
   | { readonly kind: "failed"; readonly error: unknown; readonly at: number }
-  | { readonly kind: "data"; readonly data: T; readonly at: number; readonly error?: unknown };
+  | {
+      readonly kind: "data";
+      readonly data: T;
+      readonly at: number;
+      readonly error?: unknown;
+      readonly invalidated?: true;
+    };
 
 export interface Fetch {
   readonly promise: Promise<void>;

@@ -259,18 +259,17 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
   async function query<T, I>(entry: QueryEntry<T, I>): Promise<T> {
     const record = ensureRecord(entry);
     const { signal } = lifetime;
+    const cached = record.settled;
+
+    if (
+      cached.kind === "data" &&
+      cached.invalidated !== true &&
+      Date.now() - cached.at < (entry.staleTime ?? staleTime)
+    ) {
+      return cached.data;
+    }
 
     if (record.fetch === null) {
-      const { settled } = record;
-
-      if (
-        settled.kind === "data" &&
-        !record.invalidated &&
-        Date.now() - settled.at < (entry.staleTime ?? staleTime)
-      ) {
-        return settled.data;
-      }
-
       startFetch(record);
     }
 
@@ -306,6 +305,10 @@ export function createQueryClient({ queries = {} }: QueryClientOptions = {}): Qu
 
     for (const record of recordsIn(scope)) {
       if (options === undefined || options.predicate({ input: record.entry[ENTRY].input })) {
+        if (record.settled.kind === "data") {
+          record.settled = { ...record.settled, invalidated: true };
+        }
+
         if (record.observers.size > 0 || record.fetch !== null) {
           startFetch(record);
           refetches.push(settle(record));
