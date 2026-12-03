@@ -1,16 +1,16 @@
 {
-  "name": "query",
+  "name": "@nkfr26/query",
   "version": "0.0.0",
-  "description": "A starter for creating a TypeScript package.",
-  "homepage": "https://github.com/author/library#readme",
+  "description": "Suspense-first data fetching and caching for Async React",
+  "homepage": "https://github.com/nkfr26/query#readme",
   "bugs": {
-    "url": "https://github.com/author/library/issues"
+    "url": "https://github.com/nkfr26/query/issues"
   },
   "license": "MIT",
-  "author": "Author Name <author.name@mail.com>",
+  "author": "nkfr26",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/author/library.git"
+    "url": "git+https://github.com/nkfr26/query.git"
   },
   "files": [
     "dist"
@@ -35,15 +35,16 @@
     "mutation": "fallow mutation src"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
-    "fallow": "^3.43.2",
-    "oxfmt": "^0.75.0",
-    "oxlint": "^1.94.0",
+    "@tsconfig/strictest": "^2.0.9",
+    "@types/node": "^26.6.6",
+    "fallow": "^3.47.0",
     "oxlint-plugin-react-doctor": "^0.9.23",
-    "oxlint-tsgolint": "^7.0.2007",
     "typescript": "^7.0.2",
     "ultracite": "8.2.1",
     "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
   },
   "devEngines": {
     "packageManager": {

@@ -1,8 +1,19 @@
 {
-  "extraKnownMarketplaces": {
-    "cursor-plugins": {
-      "source": { "source": "github", "repo": "cursor/plugins" }
-    }
+  "env": { "CLAUDE_CODE_THRIFTY_SONIC": "0" },
+  "permissions": {
+    "deny": [
+      "Edit(/.claude/settings.json)",
+      "Edit(/.vite-hooks/**)",
+      "Edit(/scripts/**)",
+      "Edit(/.fallowrc.json)",
+      "Edit(/tsconfig.json)",
+      "Edit(/vite.config.ts)"
+    ],
+    "ask": ["Edit(/package.json)", "Edit(/pnpm-workspace.yaml)"]
   },
-  "enabledPlugins": { "pstack@cursor-plugins": true }
+  "enabledPlugins": { "pstack@cursor-plugins": true, "yomiyasu@yomiyasu": true },
+  "extraKnownMarketplaces": {
+    "cursor-plugins": { "source": { "source": "github", "repo": "cursor/plugins" } },
+    "yomiyasu": { "source": { "source": "github", "repo": "nanaism/yomiyasu" } }
+  }
 }

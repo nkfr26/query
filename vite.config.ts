@@ -29,5 +29,5 @@ export default defineConfig({
     rules: { "func-style": "off", "arrow-body-style": ["error", "always"] },
     settings: jsPluginSettings,
   },
-  fmt: { ...oxfmt, objectWrap: "collapse" },
+  fmt: { ...oxfmt, printWidth: 100, objectWrap: "collapse" },
 });
