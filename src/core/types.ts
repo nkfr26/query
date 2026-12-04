@@ -1,4 +1,5 @@
 import type { QueryClient } from "./client.ts";
+import type { FetchTarget } from "./record.ts";
 
 export const NAMESPACE: unique symbol =
   /* @__PURE__ */
@@ -16,7 +17,7 @@ export const INTERNAL: unique symbol =
   /* @__PURE__ */
   Symbol("internal");
 
-interface QueryContext {
+export interface QueryContext {
   readonly signal: AbortSignal;
   readonly client: QueryClient;
 }
@@ -26,15 +27,28 @@ type QueryFn<I, T> = {
   method(input: I, context: QueryContext): T | Promise<T>;
 }["method"];
 
+/* oxlint-disable typescript/method-signature-style -- the method form makes the data and input bivariant, so a behavior of any definition fits `DefinitionState<unknown, unknown>` */
+export interface QueryBehavior<T = unknown, I = unknown> {
+  fetch(input: I, context: QueryContext, data: T | undefined, target: FetchTarget): Promise<T>;
+  hasNextPage(data: T): boolean;
+  fetchNextPage(client: QueryClient, entry: QueryEntry<T, I>): Promise<void>;
+}
+/* oxlint-enable typescript/method-signature-style */
+
 interface DefinitionOptions<I, T> {
   fn: QueryFn<I, T>;
   staleTime?: number;
   gcTime?: number;
+  [INTERNAL]?: QueryBehavior<T, I>;
 }
 
 export type DefinitionOptionKey = keyof DefinitionOptions<unknown, unknown>;
 
 export type DefinitionInput<I, T> = QueryFn<I, T> | DefinitionOptions<I, T>;
+
+export type InfiniteDefinitionInput<I, T> = DefinitionOptions<I, T> & {
+  readonly [INTERNAL]: QueryBehavior<T, I>;
+};
 
 export interface DefinitionState<T = unknown, I = unknown> {
   readonly namespace: string;
@@ -42,7 +56,7 @@ export interface DefinitionState<T = unknown, I = unknown> {
   readonly fn: QueryFn<I, T>;
   readonly staleTime: number | undefined;
   readonly gcTime: number | undefined;
-  readonly behavior: undefined;
+  readonly behavior: QueryBehavior<T, I> | undefined;
 }
 
 export interface QueryEntry<T = unknown, I = unknown> {
@@ -54,15 +68,31 @@ export interface QueryEntry<T = unknown, I = unknown> {
   readonly staleTime?: number;
 }
 
+export interface InfiniteQueryEntry<T = unknown, I = unknown> extends QueryEntry<T, I> {
+  readonly [ENTRY]: {
+    readonly definition: DefinitionState<T, I> & { readonly behavior: QueryBehavior<T, I> };
+    readonly input: I;
+    readonly key: string;
+  };
+}
+
+type EntryInput<I> = undefined extends I ? [input?: I] : [input: I];
+
 export interface QueryDefinition<T = unknown, I = unknown> {
-  (...input: undefined extends I ? [input?: I] : [input: I]): QueryEntry<T, I>;
+  (...input: EntryInput<I>): QueryEntry<T, I>;
   readonly [DEFINITION]: DefinitionState<T, I>;
 }
 
+export interface InfiniteQueryDefinition<T = unknown, I = unknown> extends QueryDefinition<T, I> {
+  (...input: EntryInput<I>): InfiniteQueryEntry<T, I>;
+}
+
 export type QueryNamespace<D> = {
-  readonly [K in keyof D]: D[K] extends DefinitionInput<infer I, infer T>
-    ? QueryDefinition<Awaited<T>, I>
-    : never;
+  readonly [K in keyof D]: D[K] extends InfiniteDefinitionInput<infer I, infer T>
+    ? InfiniteQueryDefinition<T, I>
+    : D[K] extends DefinitionInput<infer I, infer T>
+      ? QueryDefinition<Awaited<T>, I>
+      : never;
 } & { readonly [NAMESPACE]: string };
 
 export type QueryScope =

@@ -3,7 +3,7 @@ import { createNotifier } from "./notify.ts";
 import { predictionFor } from "./optimistic.ts";
 import type { OptimisticCall, Prediction } from "./optimistic.ts";
 import { isStale, snapshotOf } from "./record.ts";
-import type { CacheRecord, Fetch, Observer, Snapshot } from "./record.ts";
+import type { CacheRecord, Fetch, FetchTarget, Observer, Snapshot } from "./record.ts";
 import { covers } from "./scope.ts";
 import { share } from "./share.ts";
 import { ENTRY, INTERNAL } from "./types.ts";
@@ -12,6 +12,7 @@ import type {
   MutationDefinition,
   MutationError,
   MutationResult,
+  QueryContext,
   QueryDefinition,
   QueryEntry,
   QueryScope,
@@ -50,7 +51,7 @@ export type QueryClientOptions = {
 export interface QueryClientInternals {
   readonly observe: <T>(entry: QueryEntry<T>, observer: Observer<T>) => () => void;
   readonly read: <T>(entry: QueryEntry<T>) => Snapshot<T>;
-  readonly fetch: (entry: QueryEntry) => Fetch;
+  readonly fetch: (entry: QueryEntry, target?: FetchTarget) => Fetch;
   readonly refetchStale: () => void;
   readonly set: <T, I>(
     scope: QueryEntry<T, I> | QueryDefinition<T, I>,
@@ -243,21 +244,32 @@ export function createQueryClient(
 
   async function run<T, I>(record: CacheRecord<T, I>, fetch: Fetch) {
     const { definition, input, key } = record.entry[ENTRY];
+    const { behavior } = definition;
     const { signal } = lifetime;
+    const { settled } = record;
     let outcome: { readonly data: T } | { readonly error: unknown };
 
-    try {
-      const data = await definition.fn(input, {
-        signal: fetch.controller.signal,
-        client: {
-          ...client,
-          set: (scope, value) => {
-            if (!signal.aborted) {
-              set(scope, value);
-            }
-          },
+    const context: QueryContext = {
+      signal: fetch.controller.signal,
+      client: {
+        ...client,
+        set: (scope, value) => {
+          if (!signal.aborted) {
+            set(scope, value);
+          }
         },
-      });
+      },
+    };
+
+    try {
+      const data = await (behavior === undefined
+        ? definition.fn(input, context)
+        : behavior.fetch(
+            input,
+            context,
+            settled.kind === "data" ? settled.data : undefined,
+            fetch.target
+          ));
 
       outcome = data === undefined ? { error: new Error(`${key} returned undefined`) } : { data };
     } catch (error) {
@@ -276,19 +288,22 @@ export function createQueryClient(
       return;
     }
 
-    const { settled } = record;
+    const current = record.settled;
     const { error } = outcome;
     record.settled =
-      settled.kind === "data" ? { ...settled, error } : { kind: "failed", error, at: Date.now() };
+      current.kind === "data" ? { ...current, error } : { kind: "failed", error, at: Date.now() };
     notify(record, false);
     scheduleGc(record);
-    onError?.(error, { entry: record.entry, hasData: settled.kind === "data" });
+    onError?.(error, { entry: record.entry, hasData: current.kind === "data" });
   }
 
-  function startFetch(record: CacheRecord<unknown, unknown>): Fetch {
+  function startFetch(
+    record: CacheRecord<unknown, unknown>,
+    target: FetchTarget = "refetch"
+  ): Fetch {
     const controller = new AbortController();
     const { promise, resolve } = Promise.withResolvers<undefined>();
-    const fetch = { promise, controller, resolve };
+    const fetch = { promise, controller, target, resolve };
 
     const done = () => {
       resolve(undefined);
@@ -446,10 +461,10 @@ export function createQueryClient(
           ? { settled: { kind: "empty" }, invalidated: false, fetch: null }
           : snapshotOf(record);
       },
-      fetch: (entry) => {
+      fetch: (entry, target) => {
         const record = ensureRecord(entry);
 
-        return record.fetch ?? startFetch(record);
+        return record.fetch ?? startFetch(record, target);
       },
       refetchStale: () => {
         for (const record of records.values()) {

@@ -1,5 +1,5 @@
 import { hashEntry } from "./key.ts";
-import { DEFINITION, ENTRY, NAMESPACE } from "./types.ts";
+import { DEFINITION, ENTRY, INTERNAL, NAMESPACE } from "./types.ts";
 import type {
   DefinitionInput,
   DefinitionOptionKey,
@@ -29,7 +29,7 @@ function createDefinition<T, I>(namespace: string, name: string, input: Definiti
     fn: options.fn,
     staleTime: options.staleTime,
     gcTime: options.gcTime,
-    behavior: undefined,
+    behavior: "fn" in input ? input[INTERNAL] : undefined,
   };
 
   return Object.assign(

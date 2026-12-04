@@ -32,6 +32,8 @@ async function bundle(fixture: string): Promise<string> {
 
 const MUTATION_MARKER = "reportError";
 
+const INFINITE_MARKER = "getNextPageParam";
+
 describe("bundle", () => {
   it("measures an app that uses only defineQueries and createQueryClient", async () => {
     const code = await bundle("query-only.ts");
@@ -39,6 +41,16 @@ describe("bundle", () => {
 
     console.log(`query-only.ts: ${bytes} bytes min+gzip`);
     expect(code).not.toContain("react");
+    expect(code).not.toContain(MUTATION_MARKER);
+    expect(code).not.toContain(INFINITE_MARKER);
+  });
+
+  it("measures an app that uses an infinite query", async () => {
+    const code = await bundle("with-infinite.ts");
+    const bytes = gzipSync(code).length;
+
+    console.log(`with-infinite.ts: ${bytes} bytes min+gzip`);
+    expect(code).toContain(INFINITE_MARKER);
     expect(code).not.toContain(MUTATION_MARKER);
   });
 

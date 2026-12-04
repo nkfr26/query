@@ -12,9 +12,12 @@ export type Settled<T> =
       readonly invalidated?: true;
     };
 
+export type FetchTarget = "refetch" | "next-page";
+
 export interface Fetch {
   readonly promise: Promise<undefined>;
   readonly controller: AbortController;
+  readonly target: FetchTarget;
   readonly resolve: (next: Promise<undefined>) => void;
 }
 

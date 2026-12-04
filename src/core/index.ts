@@ -6,11 +6,16 @@ export { defineMutation } from "./mutation.ts";
 
 export { defineQueries } from "./define.ts";
 
+export { infinite } from "./infinite.ts";
+
+export type { InfiniteData } from "./infinite.ts";
+
 export { describeScope } from "./scope.ts";
 
 export type { ScopeDescription } from "./scope.ts";
 
 export type {
+  InfiniteQueryEntry,
   MutationDefinition,
   MutationError,
   MutationResult,
