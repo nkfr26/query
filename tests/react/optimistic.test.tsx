@@ -1,0 +1,940 @@
+import { Suspense, useTransition } from "react";
+import { ErrorBoundary } from "react-error-boundary";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
+
+import {
+  defineMutation,
+  defineQueries,
+  QueryProvider,
+  useMutation,
+  useQueries,
+  useQuery,
+} from "../../src/index.ts";
+import type { QueryClient, QueryEntry } from "../../src/index.ts";
+import { createTestClient } from "../support/client.ts";
+import { CommitLog, mount } from "../support/mount.tsx";
+import { sleep } from "../support/sleep.ts";
+
+type Optimistic = (context: { readonly set: QueryClient["set"] }) => void;
+
+const unfinished: (() => void)[] = [];
+
+function controlled<T>(value: T): PromiseWithResolvers<T> {
+  const call = Promise.withResolvers<T>();
+
+  unfinished.push(() => {
+    call.resolve(value);
+  });
+
+  return call;
+}
+
+function controlledQueries() {
+  const calls: PromiseWithResolvers<string>[] = [];
+
+  const fn = vi.fn<(id: number) => Promise<string>>(async () => {
+    const call = controlled("end");
+    calls.push(call);
+
+    return await call.promise;
+  });
+
+  return { calls, fn, letters: defineQueries("letters", { letter: fn }) };
+}
+
+function controlledMutation() {
+  const sent = controlled(null);
+
+  const rename = defineMutation(async (_next: string) => {
+    return await sent.promise;
+  });
+
+  return { sent, rename };
+}
+
+function Letter({ entry }: { readonly entry: QueryEntry<string> }) {
+  const { data, confirmed, isFetching } = useQuery(entry);
+
+  return <p>{`data=${data} confirmed=${confirmed} fetching=${isFetching}`}</p>;
+}
+
+function RenameButton({
+  rename,
+  optimistic,
+  inTransition,
+}: {
+  readonly rename: ReturnType<typeof controlledMutation>["rename"];
+  readonly optimistic: Optimistic;
+  readonly inTransition: boolean;
+}) {
+  const { mutate } = useMutation(rename);
+  const [isPending, startTransition] = useTransition();
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (inTransition) {
+          startTransition(async () => {
+            await mutate({ input: "B", optimistic });
+          });
+        } else {
+          void mutate({ input: "B", optimistic });
+        }
+      }}
+    >
+      {`pending=${isPending}`}
+    </button>
+  );
+}
+
+function star(old: string): string {
+  return `${old}*`;
+}
+
+function show(client: QueryClient, entry: QueryEntry<string>): HTMLElement {
+  return mount(
+    <QueryProvider client={client}>
+      <Suspense fallback={<p>loading</p>}>
+        <Letter entry={entry} />
+      </Suspense>
+    </QueryProvider>
+  );
+}
+
+function render(
+  client: QueryClient,
+  entry: QueryEntry<string>,
+  {
+    rename,
+    optimistic,
+    inTransition = true,
+  }: {
+    readonly rename: ReturnType<typeof controlledMutation>["rename"];
+    readonly optimistic: Optimistic;
+    readonly inTransition?: boolean;
+  }
+) {
+  const log: string[] = [];
+
+  const container = mount(
+    <QueryProvider client={client}>
+      <CommitLog log={log} selector="p, button">
+        <Suspense fallback={<p>loading</p>}>
+          <Letter entry={entry} />
+        </Suspense>
+        <RenameButton rename={rename} optimistic={optimistic} inTransition={inTransition} />
+      </CommitLog>
+    </QueryProvider>
+  );
+
+  return {
+    log,
+    click: () => {
+      container.querySelector("button")?.click();
+    },
+  };
+}
+
+async function settle() {
+  await sleep(30);
+}
+
+async function finishAll(): Promise<void> {
+  const finishes = unfinished.splice(0);
+
+  if (finishes.length === 0) {
+    return;
+  }
+
+  for (const finish of finishes) {
+    finish();
+  }
+
+  await settle();
+  await finishAll();
+}
+
+describe("optimistic updates", () => {
+  afterEach(async () => {
+    await finishAll();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the prediction at once and the refetched data with the end, caller in useTransition", async () => {
+    const { letters, calls } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+
+    const { log, click } = render(client, letters.letter(1), {
+      rename,
+      optimistic: ({ set }) => {
+        set(letters.letter(1), star);
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click();
+    await settle();
+    sent.resolve(null);
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    await settle();
+    calls[0]?.resolve("B");
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toContain("pending=false");
+      expect(log.length).toBeGreaterThan(2);
+    });
+    await settle();
+
+    expect(log).toStrictEqual([
+      "data=A confirmed=A fetching=false | pending=false",
+      "data=A* confirmed=A fetching=false | pending=true",
+      "data=A* confirmed=A fetching=true | pending=true",
+      "data=B confirmed=B fetching=false | pending=false",
+    ]);
+  });
+
+  it("shows the same commits when the caller is outside any transition", async () => {
+    const { letters, calls } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+
+    const { log, click } = render(client, letters.letter(1), {
+      rename,
+      inTransition: false,
+      optimistic: ({ set }) => {
+        set(letters.letter(1), star);
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click();
+    await settle();
+    sent.resolve(null);
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    await settle();
+    calls[0]?.resolve("B");
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toContain("data=B");
+    });
+    await settle();
+
+    expect(log).toStrictEqual([
+      "data=A confirmed=A fetching=false | pending=false",
+      "data=A* confirmed=A fetching=false | pending=false",
+      "data=A* confirmed=A fetching=true | pending=false",
+      "data=B confirmed=B fetching=false | pending=false",
+    ]);
+  });
+
+  it("goes back to the value before the prediction when fn fails", async () => {
+    const { letters, fn } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+
+    const { log, click } = render(client, letters.letter(1), {
+      rename,
+      optimistic: ({ set }) => {
+        set(letters.letter(1), star);
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click();
+    await settle();
+    sent.reject(new Error("409 Conflict"));
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toContain("pending=false");
+      expect(log.length).toBeGreaterThan(2);
+    });
+
+    expect(log).toStrictEqual([
+      "data=A confirmed=A fetching=false | pending=false",
+      "data=A* confirmed=A fetching=false | pending=true",
+      "data=A confirmed=A fetching=false | pending=false",
+    ]);
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("goes back to the value before the prediction when the mutation ends after a failed refetch", async () => {
+    const { letters, calls } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const onError = vi.fn<() => void>();
+    const client = createTestClient({ queries: { onError } });
+    client.set(letters.letter(1), "A");
+
+    const { log, click } = render(client, letters.letter(1), {
+      rename,
+      optimistic: ({ set }) => {
+        set(letters.letter(1), star);
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click();
+    await settle();
+    sent.resolve(null);
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    await settle();
+    calls[0]?.reject(new Error("500 Internal Server Error"));
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toContain("pending=false");
+      expect(log.length).toBeGreaterThan(2);
+    });
+    await settle();
+
+    expect(log).toStrictEqual([
+      "data=A confirmed=A fetching=false | pending=false",
+      "data=A* confirmed=A fetching=false | pending=true",
+      "data=A* confirmed=A fetching=true | pending=true",
+      "data=A confirmed=A fetching=false | pending=false",
+    ]);
+    expect(onError).toHaveBeenCalledOnce();
+  });
+
+  it("applies the updaters to a useQuery that mounts during the mutation", async () => {
+    const { letters, calls } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    client.set(letters.letter(2), "B");
+
+    const { log, click } = render(client, letters.letter(1), {
+      rename,
+      optimistic: ({ set }) => {
+        set(letters.letter, star);
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click();
+    await settle();
+    const modalLog: string[] = [];
+    mount(
+      <QueryProvider client={client}>
+        <CommitLog log={modalLog}>
+          <Letter entry={letters.letter(2)} />
+        </CommitLog>
+      </QueryProvider>
+    );
+    await settle();
+
+    expect(new Set(modalLog)).toStrictEqual(new Set(["data=B* confirmed=B fetching=false"]));
+
+    sent.resolve(null);
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(2);
+    });
+    calls[0]?.resolve("A2");
+    calls[1]?.resolve("B2");
+    await vi.waitFor(() => {
+      expect(modalLog.at(-1)).toBe("data=B2 confirmed=B2 fetching=false");
+    });
+
+    expect(modalLog).not.toContain("data=B confirmed=B fetching=false");
+  });
+
+  it("applies the updaters to every element of useQueries that a definition covers", async () => {
+    const { letters } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    client.set(letters.letter(2), "B");
+
+    function Pair() {
+      const [first, second] = useQueries([letters.letter(1), letters.letter(2)]);
+      const { mutate } = useMutation(rename);
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            void mutate({
+              input: "B",
+              optimistic: ({ set }) => {
+                set(letters.letter, (old, { input }) => {
+                  return `${old}${input}`;
+                });
+              },
+            });
+          }}
+        >
+          {`${first.data} ${second.data}`}
+        </button>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <Pair />
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toBe("A B");
+    });
+
+    container.querySelector("button")?.click();
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toBe("A1 B2");
+    });
+
+    sent.resolve(null);
+  });
+
+  it("stacks the updater of a later mutation on the prediction of an earlier one", async () => {
+    const { letters } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    const letter = letters.letter(1);
+
+    function TwoButtons() {
+      const { data } = useQuery(letter);
+      const { mutate } = useMutation(rename);
+
+      return (
+        <>
+          <p>{data}</p>
+          {["1", "2"].map((suffix) => {
+            return (
+              <button
+                key={suffix}
+                type="button"
+                onClick={() => {
+                  void mutate({
+                    input: suffix,
+                    optimistic: ({ set }) => {
+                      set(letter, (old) => {
+                        return `${old}${suffix}`;
+                      });
+                    },
+                  });
+                }}
+              >
+                {suffix}
+              </button>
+            );
+          })}
+        </>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <TwoButtons />
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("A");
+    });
+
+    for (const button of container.querySelectorAll("button")) {
+      button.click();
+    }
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("A12");
+    });
+
+    sent.resolve(null);
+  });
+
+  it("treats a value given to set as an updater that returns it", async () => {
+    const { letters } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+
+    const { log, click } = render(client, letters.letter(1), {
+      rename,
+      optimistic: ({ set }) => {
+        set(letters.letter(1), "V");
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click();
+
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=V confirmed=A fetching=false | pending=true");
+    });
+
+    sent.reject(new Error("409 Conflict"));
+  });
+
+  it("skips an updater that throws, reports it, and applies the others", async () => {
+    const reported = vi.fn<typeof globalThis.reportError>();
+    vi.stubGlobal("reportError", reported);
+    const { letters } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    const bug = new TypeError("old.map is not a function");
+
+    const log: string[] = [];
+
+    function Page() {
+      const { mutate } = useMutation(rename);
+
+      return (
+        <>
+          <Letter entry={letters.letter(1)} />
+          <button
+            type="button"
+            onClick={() => {
+              void mutate({
+                input: "B",
+                optimistic: ({ set }) => {
+                  set(letters.letter(1), () => {
+                    throw bug;
+                  });
+                  set(letters.letter(1), star);
+                },
+              });
+            }}
+          >
+            rename
+          </button>
+        </>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <ErrorBoundary fallback={<p>boundary</p>}>
+          <CommitLog log={log}>
+            <Page />
+          </CommitLog>
+        </ErrorBoundary>
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    container.querySelector("button")?.click();
+
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=A* confirmed=A fetching=false");
+    });
+    expect(reported).toHaveBeenCalledWith(bug);
+    expect(log).not.toContain("boundary");
+
+    sent.reject(new Error("409 Conflict"));
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=A confirmed=A fetching=false");
+    });
+  });
+
+  it("gives updaters no structural sharing, and select the prediction", async () => {
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+
+    const listQueries = defineQueries("lists", {
+      list: () => {
+        return [{ id: 1 }, { id: 2 }];
+      },
+    });
+
+    await client.query(listQueries.list());
+
+    function List() {
+      const { data, confirmed } = useQuery(listQueries.list());
+
+      const { data: count } = useQuery({
+        ...listQueries.list(),
+        select: (items) => {
+          return items.length;
+        },
+      });
+
+      const { mutate } = useMutation(rename);
+
+      const sameItems = data.every((item, index) => {
+        return item === confirmed[index];
+      });
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            void mutate({
+              input: "B",
+              optimistic: ({ set }) => {
+                set(listQueries.list(), (old) => {
+                  return [...old, { id: 2 }];
+                });
+              },
+            });
+          }}
+        >
+          {`same=${data === confirmed} sameItems=${sameItems} count=${count} confirmed=${confirmed.length}`}
+        </button>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <List />
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toBe("same=true sameItems=true count=2 confirmed=2");
+    });
+
+    container.querySelector("button")?.click();
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toBe("same=false sameItems=false count=3 confirmed=2");
+    });
+    expect(client.get(listQueries.list())).toStrictEqual([{ id: 1 }, { id: 2 }]);
+
+    sent.reject(new Error("409 Conflict"));
+  });
+});
+
+describe("the entries an optimistic set points to", () => {
+  afterEach(finishAll);
+
+  it.each([
+    ["an empty invalidates", true],
+    ["the default invalidate", false],
+  ])(
+    "refetches them with %s and staleTime Infinity, except those updates wrote",
+    async (_, narrowed) => {
+      const labels = vi.fn<(id: number) => string>((id) => {
+        return `label ${id}`;
+      });
+
+      const labelQueries = defineQueries("labels", { label: { fn: labels, staleTime: Infinity } });
+
+      const renameLabel = narrowed
+        ? defineMutation({
+            fn: (id: number) => {
+              return id;
+            },
+            updates: ({ data, set }) => {
+              set(labelQueries.label(data), "written");
+            },
+            invalidates: [],
+          })
+        : defineMutation({
+            fn: (id: number) => {
+              return id;
+            },
+            updates: ({ data, set }) => {
+              set(labelQueries.label(data), "written");
+            },
+          });
+
+      const client = createTestClient();
+      client.set(labelQueries.label(1), "label 1");
+      client.set(labelQueries.label(2), "label 2");
+
+      function Labels() {
+        const [first, second] = useQueries([labelQueries.label(1), labelQueries.label(2)]);
+        const { mutate } = useMutation(renameLabel);
+        const [isPending, startTransition] = useTransition();
+
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              startTransition(async () => {
+                await mutate({
+                  input: 2,
+                  optimistic: ({ set }) => {
+                    set(labelQueries.label, (old) => {
+                      return `${old}*`;
+                    });
+                  },
+                });
+              });
+            }}
+          >
+            {`${first.data} | ${second.data} | pending=${isPending}`}
+          </button>
+        );
+      }
+
+      const container = mount(
+        <QueryProvider client={client}>
+          <Labels />
+        </QueryProvider>
+      );
+
+      await vi.waitFor(() => {
+        expect(container.textContent).toBe("label 1 | label 2 | pending=false");
+      });
+
+      container.querySelector("button")?.click();
+
+      await vi.waitFor(() => {
+        expect(container.textContent).toBe("label 1 | written | pending=false");
+      });
+      expect(labels.mock.calls).toStrictEqual([[1, expect.anything()]]);
+    }
+  );
+});
+
+describe("when updaters stop reaching new components", () => {
+  afterEach(finishAll);
+
+  it("stops at the write of updates for the entries updates wrote", async () => {
+    const { letters, calls } = controlledQueries();
+    const sent = controlled(2);
+
+    const rename = defineMutation({
+      fn: async (_next: string) => {
+        return await sent.promise;
+      },
+      updates: ({ data, set }) => {
+        set(letters.letter(data), "W");
+      },
+    });
+
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    client.set(letters.letter(2), "B");
+    show(client, letters.letter(1));
+
+    function Rename() {
+      const { mutate } = useMutation(rename);
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            void mutate({
+              input: "W",
+              optimistic: ({ set }) => {
+                set(letters.letter, star);
+              },
+            });
+          }}
+        >
+          rename
+        </button>
+      );
+    }
+
+    const button = mount(
+      <QueryProvider client={client}>
+        <Rename />
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(button.textContent).toBe("rename");
+    });
+    button.querySelector("button")?.click();
+    await settle();
+
+    const before = show(client, letters.letter(2));
+    await vi.waitFor(() => {
+      expect(before.textContent).toBe("data=B* confirmed=B fetching=false");
+    });
+
+    sent.resolve(2);
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    const later = show(client, letters.letter(2));
+
+    await vi.waitFor(() => {
+      expect(later.textContent).toBe("data=W confirmed=W fetching=false");
+    });
+
+    calls[0]?.resolve("A2");
+  });
+
+  it("stops at the invalidate for the entries the mutation only marks stale", async () => {
+    const { letters, calls } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    client.set(letters.letter(3), "C");
+
+    const { log, click } = render(client, letters.letter(1), {
+      rename,
+      optimistic: ({ set }) => {
+        set(letters.letter, star);
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click();
+    await settle();
+    sent.resolve(null);
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    const later = show(client, letters.letter(3));
+
+    await vi.waitFor(() => {
+      expect(later.textContent).toBe("data=C confirmed=C fetching=true");
+    });
+
+    calls[0]?.resolve("A2");
+    calls[1]?.resolve("C2");
+  });
+
+  it("stops when the refetch of the entry settles, while other refetches run", async () => {
+    const { letters, calls } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    client.set(letters.letter(2), "B");
+    show(client, letters.letter(2));
+
+    const { log, click } = render(client, letters.letter(1), {
+      rename,
+      optimistic: ({ set }) => {
+        set(letters.letter, star);
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click();
+    await settle();
+    sent.resolve(null);
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(2);
+    });
+    calls[1]?.resolve("B2");
+    await settle();
+    const later = show(client, letters.letter(2));
+
+    await vi.waitFor(() => {
+      expect(later.textContent).toBe("data=B2 confirmed=B2 fetching=false");
+    });
+    expect(log.at(-1)).toContain("pending=true");
+
+    calls[0]?.resolve("A2");
+  });
+
+  it("stops at clear(), and the useQuery that held the prediction shows the fallback until the mutation ends", async () => {
+    const { letters, calls } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+
+    const { log, click } = render(client, letters.letter(1), {
+      rename,
+      optimistic: ({ set }) => {
+        set(letters.letter(1), star);
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click();
+    await settle();
+    client.clear();
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    const later = show(client, letters.letter(1));
+    calls[0]?.resolve("Z");
+
+    await vi.waitFor(() => {
+      expect(later.textContent).toBe("data=Z confirmed=Z fetching=false");
+    });
+    await settle();
+    const whileRunning = log.at(-1);
+
+    sent.resolve(null);
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toContain("pending=false");
+    });
+
+    expect(whileRunning).toBe("loading | pending=true");
+    expect(log.at(-1)).toBe("data=Z confirmed=Z fetching=false | pending=false");
+    expect(log).not.toContain("data=Z* confirmed=Z fetching=false | pending=true");
+  });
+});
+
+describe("optimistic types", () => {
+  it("takes optimistic in useMutation calls and not in client.mutate", () => {
+    const { letters } = controlledQueries();
+
+    const clearCompletedTodos = defineMutation(async () => {
+      await sleep(0);
+    });
+
+    function ClearCompletedButton() {
+      const { mutate: clearCompleted } = useMutation(clearCompletedTodos);
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            void clearCompleted({
+              optimistic: ({ set }) => {
+                set(letters.letter, (old) => {
+                  return old.trim();
+                });
+                // @ts-expect-error a definition takes an updater, not a value
+                set(letters.letter, "A");
+              },
+            });
+          }}
+        >
+          Clear completed
+        </button>
+      );
+    }
+
+    const misuse = (client: QueryClient) => {
+      void client.mutate(clearCompletedTodos, {
+        // @ts-expect-error client.mutate has no screen to show a prediction on
+        optimistic: () => {
+          return null;
+        },
+      });
+    };
+
+    expectTypeOf(ClearCompletedButton).toBeFunction();
+    expectTypeOf(misuse).toBeFunction();
+  });
+});
