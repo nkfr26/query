@@ -1,6 +1,6 @@
 # @nkfr26/query の実装計画
 
-SPEC.md のライブラリを、8つのコミット (Q1〜Q8) に分けて実装する。各コミットは1つの変更と、その変更を示す証拠を持つ。リモートがないので PR は作らず、`main` から切った `impl` ブランチにコミットを積む。`main` へは、フレームワークとの連携まで済んでから、早送りで取り込む。`impl` のコミットはそのまま `main` の履歴になるので、誤ってコミットしたファイルは `impl` の履歴から除いておく。
+SPEC.md のライブラリを、9つのコミット (Q1〜Q9) に分けて実装する。各コミットは1つの変更と、その変更を示す証拠を持つ。リモートがないので PR は作らず、`main` から切った `impl` ブランチにコミットを積む。`main` へは、Q9 (SSR のデータの受け渡し) まで済んでから、早送りで取り込む。`impl` のコミットはそのまま `main` の履歴になるので、誤ってコミットしたファイルは `impl` の履歴から除いておく。
 
 `.claude/settings.json` は、エージェントによる tsconfig.json、vite.config.ts、`scripts/**` の編集を禁じている。そのため、Q1 の設定の差分は私が用意し、書き手が当てる。Q2 と Q3 は今の設定のまま進められるので、Q1 を待たない。Q1 が要るのは、JSX と DOM を使う Q4 からになる。
 
@@ -9,7 +9,7 @@ SPEC.md のライブラリを、8つのコミット (Q1〜Q8) に分けて実装
 ```
 Q2 定義とスコープ ─ Q3 キャッシュの核 ─┬─ Q4 React の読み取り ─┬─ Q5 ミューテーション ─ Q6 楽観的更新
 Q1 設定 (書き手が当てる) ─────────────┘                       ├─ Q7 無限スクロール
-                                                               └─ Q8 SSR
+                                                               └─ Q8 SSR ─ Q9 SSR のデータの受け渡し
 ```
 
 | ID | 依存 | 触るファイル | 書き手のレビュー待ち |
@@ -22,6 +22,7 @@ Q1 設定 (書き手が当てる) ─────────────┘    
 | Q6 | Q5 | `src/core/optimistic.ts`、`src/react/use-query.ts`、`src/core/mutation.ts`、`tests/**/optimistic*` | あり |
 | Q7 | Q4 | `src/core/infinite.ts`、`tests/**/infinite*`、`examples/todos/projects.tsx`、`tests/bundle/**` | なし |
 | Q8 | Q4 | `src/core/hydration.ts`、`src/react/provider.tsx`、`tests/**/ssr*` | なし |
+| Q9 | Q8 | `src/core/transfer.ts`、`src/core/hydration.ts`、`src/core/index.ts`、`tests/**/ssr*`、`tests/bundle/fixtures/with-ssr.ts`、`examples/todos/api.ts`、`examples/todos/server.tsx`、`examples/todos/main.tsx` | あり |
 
 Q5、Q7、Q8 は Q4 の後で並行できる。機能の処理は機能のモジュールが持つ規則 (SPEC「バンドルに入る処理」) があるので、触るファイルはほぼ分かれる。重なるのは `src/index.ts` の export と、クライアントの内部 API (`client[INTERNAL]`) だけになる。内部 API は Q4 のレビューで固め、Q5 以降は足すだけにする。並行するときは単位ごとに worktree を分け、`impl` への取り込みは1つずつ行う。
 
@@ -36,6 +37,12 @@ Q5、Q7、Q8 は Q4 の後で並行できる。機能の処理は機能のモジ
   | 呼び出し側が transition の外 | 同じ並びになる。楽観的な値を当てる前の値に戻る描画はない |
   | 無関係な Action の実行中に、別の `startTransition` でキャッシュを変える | Action が終わるまで出ない |
   | Action がないとき | すぐに出る |
+- React Router 8.5.3 (framework mode) と TanStack Start 1.170.0 で、SPEC の SSR の形を動かした。コードは同じ scratchpad の `ssr-spike\` と `ssr-spike-start\` にあり、データを差し込む試作 (`transfer.ts`、99行) は両方で同じものを使った。結果は次のとおり
+  - ブラウザから API へのリクエストは、10回とも出なかった。差し込まない場合 (`?transfer=0`) は、3件とも取り直した。Q8 の実ブラウザのテストでも、データが HTML より 500ms 遅れて届くと取り直した
+  - 1.5秒遅れて届く Suspense の境界も、届いた時点で hydrate された。24KB の境界が 16KB のチャンクに分かれても、データは境界の中身より前に入った。nonce の CSP を付けても動いた (React Router だけで試した)
+  - React の書き出しの区切りは、チャンクの後に macrotask を1つ待ち、次のチャンクが来なければ区切りとみなして見分けた。背圧、要素への描画、JSON にできない値は試していない
+  - AsyncLocalStorage の `run` の中で描画すると、後から再開する境界の `fn` もリクエストを読めた。React Router では、`run` を root の middleware に置くと loader にも届いた。Start では `getRequest()` で読めた。8人が同時にアクセスしても、データは混ざらなかった
+  - `isbot` は HeadlessChrome と Node の `fetch` をボットとみなし、React Router の既定の `entry.server` はすべてが揃ってから返す。ストリーミングを測るときは、普通のブラウザの User-Agent を使う
 - TypeScript 7.0.2 で、API の例の `todoQueries` (`fn` の中で自分の `detail` を参照する) は循環参照のエラーにならない。`fn` の型を双変にし、型パラメータの制約を `Record<string, DefInput<unknown, unknown>>` にすると、SPEC 731 行目どおり `({ signal }) => ...` の定義だけが `list()` で「引数が足りない」エラーになる
 
 ## 参照するコード
@@ -161,21 +168,27 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 
 - [x] 依存: Q4
 - [x] 触るファイル: `src/core/hydration.ts`、`src/react/provider.tsx`、`tests/**/ssr*`
-- [x] 変更: 送る中身を作る関数と、受け取った中身をキャッシュに入れる関数を作る (SPEC「SSR」)。失敗したエントリは送らない。目印は `key` の文字列にする。サーバーではリクエストごとにクライアントを作る。公開する名前と連携の書き方は SPEC どおり後で決め、今は内部の関数にとどめる
+- [x] 変更: 送る中身を作る関数と、受け取った中身をキャッシュに入れる関数を作る (SPEC「SSR」)。失敗したエントリは送らない。目印は `key` の文字列にする。サーバーではリクエストごとにクライアントを作る。公開は Q9 で行い、ここでは内部の関数にとどめる
 - [x] 見える結果: `renderToReadableStream` で描画した `TodoPage` を、ブラウザで `hydrateRoot` すると、取り直さずに表示が続く
 - [x] 単体: 失敗したエントリが送る中身に入らない。サーバーで作ったクライアントにタイマーが残らない
 - [x] 実ブラウザ: ストリーミングで届いた HTML を hydrate する間、fallback に置き換わらず、`staleTime: 60 * 1000` の間はリクエストが出ない
 - [x] 性能: `query-only.ts` に hydrate の目印が入らない。`query-only.ts` は 2698 bytes、送る中身を作る関数と受け取る関数を使う入口は 2852 bytes
 
+## Q9 SSR のデータの受け渡し (書き手のレビュー待ち)
+
+- [ ] 依存: Q8
+- [ ] 触るファイル: `src/core/transfer.ts`、`src/core/hydration.ts`、`src/core/index.ts`、`tests/**/ssr*`、`tests/bundle/fixtures/with-ssr.ts`、`examples/todos/api.ts`、`examples/todos/server.tsx`、`examples/todos/main.tsx`
+- [ ] 変更: `injectQueryData(client, { serialize, nonce })` と `receiveQueryData(client)` を作って公開する (SPEC の「SSR」の例と、設計判断の「SSR」)。Q8 の内部の関数を使い、次を含む
+  - シェルのデータは `</head>` の前に、要素に描画する場合はストリームの先頭に入れる。後から取得したデータは、React が次に HTML を書き出すときの先頭に入れ、書き出しの途中には入れない。区切りの見分け方は実装で決める
+  - まだ送っていないエントリだけを送り、失敗したエントリは送らない
+  - 既定では `JSON.stringify` の結果の `<` などをエスケープして入れる。`serialize` を渡すと、その戻り値をそのまま入れる。`nonce` は差し込む `<script>` に付ける。差し込んだ `<script>` は実行した後に自分を消す
+  - `receiveQueryData` は、呼んだ時点までに届いたデータと、後から届くデータをキャッシュに入れる。受け取ったまま一度も読まれないエントリは、受け取ってからクライアント全体の `gcTime` が過ぎると消す。Q8 では `clear()` まで残っていた
+  - 例のアプリの `api.ts` に SPEC の SSR の例のフックを足し、`server.tsx` と `main.tsx` を置く
+- [ ] 見える結果: SPEC の SSR の例 (`api.ts`、`server.tsx`、`main.tsx`) がそのまま型検査を通り、動く
+- [ ] 単体: `document` に描画するとシェルのデータが `</head>` の前に入り、要素に描画するとストリームの先頭に入る。React の出力が要素の途中でチャンクに分かれても、データは境界の中身より前に入り、要素の途中には入らない。同じエントリを二度送らず、失敗したエントリを送らない。`</script>` を含む文字列を送っても `<script>` が途中で閉じない。`serialize` の戻り値がそのまま入り、`nonce` が付く。`hydrateRoot` の前に届いたデータも後から届いたデータも、`receiveQueryData` がキャッシュに入れる。受け取ったまま読まれないエントリは、クライアント全体の `gcTime` の後に消える。その前に `useQuery` で読むと、定義の `gcTime` に従う。例の `api` を AsyncLocalStorage の `run` の中で呼ぶと、そのリクエストの URL と Cookie で送り、2つのリクエストを同時に処理しても混ざらない
+- [ ] 実ブラウザ: `server.tsx` の形でストリーミングで描画したページを開くと、ブラウザから API へのリクエストが出ない。遅い Suspense の境界も、届いた時点で hydrate される。差し込んだ `<script>` が DOM に残らない。nonce の CSP を付けたページでも動く
+- [ ] 性能: `query-only.ts` に送受信の目印が入らない。`with-ssr.ts` を2つの公開の関数を使う入口にし、バイト数を記録する
+
 ## 進め方
 
-各単位は `poteto-agent` に任せる。モデルは `~/.claude/rules/pstack-models.md` の `feature, refactoring` の行 (Opus、medium) を使う。渡すのはこのファイルの該当する節と SPEC.md の節名で、受け取った差分は私が読んでから取り込む。単位の箱がすべて埋まるまで次に進まない。Q4 と Q6 は、書き手が見てから次に進む。
-
-## 連携に残すこと
-
-Q8 で、送る中身を作る関数と受け取る関数は内部の関数として作った。フレームワークとの連携を作るときに、次を決める (SPEC「SSR」)。
-
-- ストリーミングで、各チャンクの HTML より先に、そのチャンクが要るデータを送ること。まだ送っていないエントリだけを送ること。順番を守れば取り直さず、データが 500ms 遅れると取り直すことを、Q8 の実ブラウザのテストで確かめた
-- `QueryProvider` に関数を渡すと、サーバーのクライアントは Provider の中で作られるので、連携から送る中身を作れない。連携はインスタンスを渡すか、ライブラリが手段を足す
-- シリアライズと HTML への埋め込み
-- 受け取ったまま一度も読まれないエントリは、定義の `gcTime` が分からないので消えず、`clear()` まで残る
+各単位は `poteto-agent` に任せる。モデルは `~/.claude/rules/pstack-models.md` の `feature, refactoring` の行 (Opus、medium) を使う。渡すのはこのファイルの該当する節と SPEC.md の節名で、受け取った差分は私が読んでから取り込む。単位の箱がすべて埋まるまで次に進まない。Q4 と Q6 は、書き手が見てから次に進む。Q9 は、書き手が見てから `main` に取り込む。
