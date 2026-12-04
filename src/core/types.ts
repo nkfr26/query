@@ -83,13 +83,17 @@ export interface MutationCall<I> {
   readonly input: I;
 }
 
-export type MutationArgs<I> = undefined extends I
-  ? [call?: Partial<MutationCall<I>>]
-  : [call: MutationCall<I>];
+export interface OptimisticMutationCall<I> extends MutationCall<I> {
+  readonly optimistic?: (context: { readonly set: QueryClient["set"] }) => void;
+}
+
+export type MutationArgs<I, C extends MutationCall<I> = MutationCall<I>> = undefined extends I
+  ? [call?: Partial<C>]
+  : [call: C];
 
 export interface MutationDefinition<I, T, E> {
   readonly [INTERNAL]: (
     client: QueryClient,
-    call: Partial<MutationCall<I>> | undefined
+    call: Partial<OptimisticMutationCall<I>> | undefined
   ) => Promise<MutationResult<T, E>>;
 }

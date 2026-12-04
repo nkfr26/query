@@ -1,5 +1,5 @@
 import { DEFINITION, ENTRY, NAMESPACE } from "./types.ts";
-import type { QueryScope } from "./types.ts";
+import type { QueryEntry, QueryScope } from "./types.ts";
 
 export interface ScopeDescription {
   readonly namespace: string;
@@ -21,4 +21,15 @@ export function describeScope(scope: QueryScope): ScopeDescription {
   }
 
   return { namespace: scope[NAMESPACE] };
+}
+
+export function covers(scope: QueryScope, entry: QueryEntry): boolean {
+  if (ENTRY in scope) {
+    return scope[ENTRY].key === entry[ENTRY].key;
+  }
+
+  const { namespace, definition } = describeScope(scope);
+  const { namespace: entryNamespace, name } = entry[ENTRY].definition;
+
+  return entryNamespace === namespace && (definition === undefined || name === definition);
 }

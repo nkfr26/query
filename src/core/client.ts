@@ -1,8 +1,10 @@
 import { createEntry } from "./define.ts";
 import { createNotifier } from "./notify.ts";
+import { predictionFor } from "./optimistic.ts";
+import type { OptimisticCall, Prediction } from "./optimistic.ts";
 import { isStale, snapshotOf } from "./record.ts";
 import type { CacheRecord, Fetch, Observer, Snapshot } from "./record.ts";
-import { describeScope } from "./scope.ts";
+import { covers } from "./scope.ts";
 import { share } from "./share.ts";
 import { ENTRY, INTERNAL } from "./types.ts";
 import type {
@@ -16,7 +18,7 @@ import type {
   Register,
 } from "./types.ts";
 
-type Updater<T, I> = (old: T, context: { readonly input: I }) => T;
+export type Updater<T, I> = (old: T, context: { readonly input: I }) => T;
 
 interface QueryErrorContext {
   readonly entry: QueryEntry;
@@ -56,8 +58,12 @@ export interface QueryClientInternals {
   ) => readonly string[];
   readonly invalidate: (
     scopes: readonly (QueryScope | undefined)[],
-    skip: (entry: QueryEntry) => boolean
+    skip: (entry: QueryEntry) => boolean,
+    onRefetch?: (key: string, settled: Promise<void>) => void
   ) => Promise<void>;
+  readonly hold: (call: OptimisticCall) => void;
+  readonly release: (call: OptimisticCall) => void;
+  readonly held: (entry: QueryEntry) => Prediction[];
   readonly clears: () => number;
   readonly toError: ToError<MutationError> | undefined;
   readonly staleTime: number;
@@ -92,7 +98,7 @@ export interface QueryClient {
 
 const MAX_TIMEOUT = 2 ** 31 - 1;
 
-function isUpdater<T, I>(value: T | Updater<T, I>): value is Updater<T, I> {
+export function isUpdater<T, I>(value: T | Updater<T, I>): value is Updater<T, I> {
   return typeof value === "function";
 }
 
@@ -126,6 +132,7 @@ export function createQueryClient(
   } = queries;
 
   const records = new Map<string, CacheRecord<unknown, unknown>>();
+  const calls = new Set<OptimisticCall>();
   let lifetime = new AbortController();
   let clears = 0;
 
@@ -148,11 +155,8 @@ export function createQueryClient(
       const record = records.get(scope[ENTRY].key);
       found = record === undefined ? [] : [record];
     } else {
-      const { namespace, definition } = describeScope(scope);
       found = [...records.values()].filter(({ entry }) => {
-        const { namespace: recordNamespace, name } = entry[ENTRY].definition;
-
-        return recordNamespace === namespace && (definition === undefined || name === definition);
+        return covers(scope, entry);
       });
     }
 
@@ -345,7 +349,8 @@ export function createQueryClient(
 
   async function invalidateIn<T, I>(
     scopes: readonly (QueryScope | QueryDefinition<T, I> | undefined)[],
-    skip: (entry: QueryEntry<T, I>) => boolean
+    skip: (entry: QueryEntry<T, I>) => boolean,
+    onRefetch?: (key: string, settled: Promise<void>) => void
   ): Promise<void> {
     const refetches: Promise<void>[] = [];
 
@@ -361,7 +366,9 @@ export function createQueryClient(
 
         if (record.observers.size > 0 || record.fetch !== null) {
           startFetch(record);
-          refetches.push(settle(record));
+          const refetch = settle(record);
+          refetches.push(refetch);
+          onRefetch?.(record.entry[ENTRY].key, refetch);
         } else {
           record.invalidated = true;
         }
@@ -380,10 +387,17 @@ export function createQueryClient(
     });
   }
 
+  function held(entry: QueryEntry): Prediction[] {
+    return [...calls].flatMap((call) => {
+      return predictionFor(call, entry) ?? [];
+    });
+  }
+
   function clear() {
     clears += 1;
     lifetime.abort();
     lifetime = new AbortController();
+    calls.clear();
 
     for (const [key, record] of records) {
       abort(record);
@@ -415,6 +429,10 @@ export function createQueryClient(
         const record = ensureRecord(entry);
         record.observers.add(observer);
         clearTimeout(record.gc);
+
+        for (const prediction of held(entry)) {
+          observer.receive(prediction);
+        }
 
         return () => {
           record.observers.delete(observer);
@@ -448,6 +466,27 @@ export function createQueryClient(
       },
       set,
       invalidate: invalidateIn,
+      hold: (call) => {
+        calls.add(call);
+
+        const reached = call.sets.flatMap(({ scope }) => {
+          return recordsIn(scope);
+        });
+
+        for (const record of new Set(reached)) {
+          const prediction = predictionFor(call, record.entry);
+
+          if (prediction !== undefined) {
+            for (const observer of record.observers) {
+              observer.receive(prediction);
+            }
+          }
+        }
+      },
+      release: (call) => {
+        calls.delete(call);
+      },
+      held,
       clears: () => {
         return clears;
       },

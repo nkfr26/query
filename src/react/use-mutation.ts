@@ -3,18 +3,22 @@ import { useMemo, useState } from "react";
 import { INTERNAL } from "../core/types.ts";
 import type {
   MutationArgs,
-  MutationCall,
   MutationDefinition,
   MutationResult,
+  OptimisticMutationCall,
 } from "../core/types.ts";
 import { useQueryClient } from "./provider.tsx";
 
 type ActionPayload<I> =
-  | (undefined extends I ? Partial<MutationCall<I>> | undefined : MutationCall<I>)
+  | (undefined extends I
+      ? Partial<OptimisticMutationCall<I>> | undefined
+      : OptimisticMutationCall<I>)
   | "reset";
 
 interface Mutation<I, T, E> {
-  readonly mutate: (...call: MutationArgs<I>) => Promise<MutationResult<T, E>>;
+  readonly mutate: (
+    ...call: MutationArgs<I, OptimisticMutationCall<I>>
+  ) => Promise<MutationResult<T, E>>;
   readonly action: (
     previous: MutationResult<T, E> | null,
     payload: ActionPayload<I>
@@ -26,7 +30,7 @@ export function useMutation<I, T, E>(mutation: MutationDefinition<I, T, E>): Mut
   const [escalated, setEscalated] = useState<{ readonly error: unknown } | null>(null);
 
   const result = useMemo((): Mutation<I, T, E> => {
-    const run = async (call: Partial<MutationCall<I>> | undefined) => {
+    const run = async (call: Partial<OptimisticMutationCall<I>> | undefined) => {
       try {
         return await mutation[INTERNAL](client, call);
       } catch (error) {

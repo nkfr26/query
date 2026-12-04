@@ -1,9 +1,11 @@
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- the hooks hold data of any entry; useQuery and useQueries give it the entry's type */
-import { startTransition, use, useEffect, useEffectEvent, useState } from "react";
+import { startTransition, use, useEffect, useEffectEvent, useOptimistic, useState } from "react";
 
 import type { QueryClientInternals } from "../core/client.ts";
+import type { Prediction } from "../core/optimistic.ts";
 import { isStale } from "../core/record.ts";
 import type { Fetch, Settled, Snapshot } from "../core/record.ts";
+import { report } from "../core/report.ts";
 import { share } from "../core/share.ts";
 import { ENTRY, INTERNAL } from "../core/types.ts";
 import type { QueryEntry } from "../core/types.ts";
@@ -40,6 +42,55 @@ interface Rendered {
   readonly key: string;
   readonly slot: Slot;
   readonly snapshot: DataSnapshot;
+}
+
+interface Layer extends Prediction {
+  readonly key: string;
+}
+
+const noLayers: readonly Layer[] = [];
+
+function addLayer(layers: readonly Layer[], layer: Layer): readonly Layer[] {
+  const received = layers.some(({ key, call }) => {
+    return key === layer.key && call === layer.call;
+  });
+
+  return received ? layers : [...layers, layer];
+}
+
+function predict(predictions: readonly Prediction[], confirmed: unknown, input: unknown): unknown {
+  let value = confirmed;
+
+  for (const { updaters } of predictions) {
+    for (const updater of updaters) {
+      try {
+        value = updater(value, { input });
+      } catch (error) {
+        report(error);
+      }
+    }
+  }
+
+  return value;
+}
+
+function predicted(
+  { entry, key, snapshot }: Rendered,
+  layers: readonly Layer[],
+  held: readonly Prediction[],
+  generation: number
+): unknown {
+  const received = layers.filter((layer) => {
+    return layer.key === key && layer.call.clears === generation;
+  });
+
+  const arriving = held.filter(({ call }) => {
+    return !received.some((layer) => {
+      return layer.call === call;
+    });
+  });
+
+  return predict([...received, ...arriving], snapshot.settled.data, entry[ENTRY].input);
 }
 
 const fulfilled: Promise<void> =
@@ -96,10 +147,11 @@ function selected(slot: Slot, data: unknown, select: Select | undefined): unknow
 function viewOf(
   slot: Slot,
   { settled, fetch }: DataSnapshot,
-  select: Select | undefined
+  select: Select | undefined,
+  data: unknown = settled.data
 ): QueryResult<unknown> {
   return {
-    data: selected(slot, settled.data, select),
+    data: selected(slot, data, select),
     confirmed: settled.data,
     error: settled.error,
     isFetching: fetch !== null,
@@ -170,24 +222,12 @@ function track(slot: Slot, result: QueryResult<unknown>): QueryResult<unknown> {
   };
 }
 
-export function useResults(
+function useRendered(
   entries: readonly QueryEntry[],
-  select: Select | undefined
-): QueryResult<unknown>[] {
-  const client = useQueryClient();
-  const { read, fetch } = client[INTERNAL];
-
-  const [state, setState] = useState<readonly Delivered[]>(() => {
-    return entries.map((entry) => {
-      return { key: keyOf(entry), snapshot: read(entry) };
-    });
-  });
-
-  // oxlint-disable-next-line react/hook-use-state -- the slots are one mutable object per component that is never replaced
-  const [slots] = useState<Slot[]>(() => {
-    return [];
-  });
-
+  state: readonly Delivered[],
+  slots: Slot[],
+  { read, fetch }: QueryClientInternals
+): Rendered[] {
   const pending = entries.map((entry, index) => {
     const key = keyOf(entry);
     const delivered = state[index];
@@ -218,6 +258,30 @@ export function useResults(
 
     rendered.push({ ...item, snapshot });
   }
+
+  return rendered;
+}
+
+export function useResults(
+  entries: readonly QueryEntry[],
+  select: Select | undefined
+): QueryResult<unknown>[] {
+  const client = useQueryClient();
+  const { read, fetch, held, clears } = client[INTERNAL];
+  const [layers, addOptimistic] = useOptimistic(noLayers, addLayer);
+
+  const [state, setState] = useState<readonly Delivered[]>(() => {
+    return entries.map((entry) => {
+      return { key: keyOf(entry), snapshot: read(entry) };
+    });
+  });
+
+  // oxlint-disable-next-line react/hook-use-state -- the slots are one mutable object per component that is never replaced
+  const [slots] = useState<Slot[]>(() => {
+    return [];
+  });
+
+  const rendered = useRendered(entries, state, slots, client[INTERNAL]);
 
   const deliver = useEffectEvent(
     (
@@ -266,6 +330,12 @@ export function useResults(
             },
             false
           );
+        },
+        receive: (prediction) => {
+          startTransition(async () => {
+            addOptimistic({ ...prediction, key });
+            await prediction.call.done;
+          });
         },
         staleTime: () => {
           return staleTimeAt(index);
@@ -324,8 +394,13 @@ export function useResults(
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the entries are new objects on every render, so their keys decide when to observe again
   }, [client, keyList]);
 
-  return rendered.map(({ slot, snapshot }) => {
-    return track(slot, viewOf(slot, snapshot, select));
+  const generation = clears();
+
+  return rendered.map((item) => {
+    const { slot, snapshot } = item;
+    const data = predicted(item, layers, held(item.entry), generation);
+
+    return track(slot, viewOf(slot, snapshot, select, data));
   });
 }
 

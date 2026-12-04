@@ -1,3 +1,4 @@
+import type { Prediction } from "./optimistic.ts";
 import type { QueryEntry } from "./types.ts";
 
 export type Settled<T> =
@@ -30,6 +31,7 @@ type Deliver<T> = {
 
 export interface Observer<T> {
   readonly deliver: Deliver<T>;
+  readonly receive: (prediction: Prediction) => void;
   readonly staleTime: () => number;
 }
 

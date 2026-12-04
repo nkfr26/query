@@ -21,6 +21,7 @@ function todo(id: number, title = "Do Laundry"): Todo {
 function show(client: QueryClient, entry: QueryEntry) {
   client[INTERNAL].observe(entry, {
     deliver: vi.fn<() => void>(),
+    receive: vi.fn<() => void>(),
     staleTime: () => {
       return 0;
     },

@@ -56,6 +56,7 @@ function observe<T>(client: QueryClient, entry: QueryEntry<T>) {
         urgent,
       });
     },
+    receive: vi.fn<() => void>(),
     staleTime: () => {
       return 0;
     },
