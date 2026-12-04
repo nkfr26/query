@@ -122,8 +122,7 @@ describe(useMutation, () => {
             type="button"
             onClick={() => {
               startTransition(() => {
-                // @ts-expect-error React's types for useActionState make a payload that dispatch() may leave out drop "reset"; at runtime the action receives undefined
-                dispatch();
+                dispatch(undefined);
               });
             }}
           >
