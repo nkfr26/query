@@ -1,5 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
+import * as v from "valibot";
 import {
   afterAll,
   afterEach,
@@ -11,6 +12,7 @@ import {
   vi,
 } from "vite-plus/test";
 
+import { addTodo, clearCompletedTodos, updateTodo } from "../../examples/todos/mutations.ts";
 import { todoQueries } from "../../examples/todos/queries.ts";
 import type { Todo } from "../../examples/todos/types.ts";
 import type { QueryEntry } from "../../src/index.ts";
@@ -51,11 +53,30 @@ function serve(requests: string[]) {
           return item.id === Number(params["id"]);
         })
       );
+    }),
+    http.post("*/todos", async ({ request }) => {
+      const { pathname } = new URL(request.url);
+      requests.push(`POST ${pathname}`);
+      const { title } = v.parse(v.object({ title: v.string() }), await request.json());
+
+      return HttpResponse.json({ id: 3, title, done: false }, { status: 201 });
+    }),
+    http.put("*/todos/:id", async ({ request }) => {
+      const { pathname } = new URL(request.url);
+      requests.push(`PUT ${pathname}`);
+
+      return HttpResponse.json(await request.json());
+    }),
+    http.delete("*/todos", ({ request }) => {
+      const { pathname, search } = new URL(request.url);
+      requests.push(`DELETE ${pathname}${search}`);
+
+      return new HttpResponse(null, { status: 204 });
     })
   );
 }
 
-describe("the client methods example in SPEC.md", () => {
+describe("the client and mutation examples in SPEC.md", () => {
   beforeAll(() => {
     server.listen();
   });
@@ -125,7 +146,14 @@ describe("the client methods example in SPEC.md", () => {
       },
     });
 
-    expect(requests).toStrictEqual(["/api/todos?filters=all"]);
+    const result = await client.mutate(addTodo, { input: { title: "Do Laundry" } });
+
+    await client.mutate(clearCompletedTodos);
+
+    expect({ result, requests }).toStrictEqual({
+      result: { success: true, data: { id: 3, title: "Do Laundry", done: false } },
+      requests: ["/api/todos?filters=all", "POST /api/todos", "DELETE /api/todos?done=true"],
+    });
     expect(client.get(todoQueries.detail)).toStrictEqual([
       [todoQueries.detail(1), todo],
       [todoQueries.detail(2), serverTodos[1]],
@@ -136,5 +164,27 @@ describe("the client methods example in SPEC.md", () => {
 
     expect(client.get(todoQueries.detail)).toStrictEqual([]);
     await expect(client.query(todoQueries.detail(1))).resolves.toStrictEqual(serverTodos[0]);
+  });
+
+  it("writes the response of updateTodo and refetches only the lists", async () => {
+    const requests: string[] = [];
+    serve(requests);
+
+    const client = createTestClient();
+    await client.query(todoQueries.list("all"));
+    const updated = { id: 1, title: "Do Laundry", done: true };
+
+    await expect(client.mutate(updateTodo, { input: updated })).resolves.toStrictEqual({
+      success: true,
+      data: updated,
+    });
+    await expect(client.query(todoQueries.detail(1))).resolves.toStrictEqual(updated);
+    await client.query(todoQueries.list("all"));
+
+    expect(requests).toStrictEqual([
+      "/api/todos?filters=all",
+      "PUT /api/todos/1",
+      "/api/todos?filters=all",
+    ]);
   });
 });

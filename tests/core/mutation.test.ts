@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
+import { toAppError } from "../../examples/todos/errors.ts";
 import type { AppError } from "../../examples/todos/errors.ts";
 import { INTERNAL } from "../../src/core/types.ts";
-import { defineMutation, defineQueries } from "../../src/index.ts";
-import type { MutationResult, QueryClient, QueryEntry } from "../../src/index.ts";
+import { createQueryClient, defineMutation, defineQueries } from "../../src/index.ts";
+import type { MutationError, MutationResult, QueryClient, QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { sleep } from "../support/sleep.ts";
 
@@ -494,6 +495,14 @@ describe("a mutation and clear()", () => {
   });
 });
 
+function createRegisteredClients() {
+  // @ts-expect-error examples/todos/api.ts registers mutationError
+  createQueryClient();
+  // @ts-expect-error examples/todos/api.ts registers mutationError
+  createQueryClient({ queries: { staleTime: 0 } });
+  createQueryClient({ mutations: { toError: toAppError } });
+}
+
 describe("mutation types", () => {
   it("lets a call leave out the call object only when fn takes no input", () => {
     const addTodo = defineMutation((newTodo: { title: string }) => {
@@ -514,6 +523,11 @@ describe("mutation types", () => {
     };
 
     expectTypeOf(misuse).toBeFunction();
+  });
+
+  it("requires mutations.toError once mutationError is registered", () => {
+    expectTypeOf(createRegisteredClients).toBeFunction();
+    expectTypeOf<MutationError>().toEqualTypeOf<AppError>();
   });
 
   it("gives updates and invalidates the input and the data of fn", () => {

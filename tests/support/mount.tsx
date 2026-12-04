@@ -27,9 +27,11 @@ export function mount(ui: ReactNode): HTMLElement {
 
 export function CommitLog({
   log,
+  selector = "p",
   children,
 }: {
   readonly log: string[];
+  readonly selector?: string;
   readonly children: ReactNode;
 }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
@@ -38,9 +40,11 @@ export function CommitLog({
     <Profiler
       id="commits"
       onRender={() => {
-        const shown = [...(ref.current?.querySelectorAll("p") ?? [])].filter((element) => {
-          return element.style.display !== "none";
-        });
+        const shown = [...(ref.current?.querySelectorAll<HTMLElement>(selector) ?? [])].filter(
+          (element) => {
+            return element.style.display !== "none";
+          }
+        );
 
         log.push(
           shown
