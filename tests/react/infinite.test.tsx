@@ -300,6 +300,7 @@ describe("infinite queries in useQuery", () => {
 
     view.loadMore();
     view.client.clear();
+    void view.client.query(view.entry);
     await vi.waitFor(() => {
       expect(view.loaded).toHaveLength(1);
     });
