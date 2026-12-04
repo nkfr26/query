@@ -533,6 +533,7 @@ describe("optimistic updates", () => {
 
     function Page() {
       const { mutate } = useMutation(rename);
+      const [renders, setRenders] = useState(0);
 
       return (
         <>
@@ -552,6 +553,14 @@ describe("optimistic updates", () => {
             }}
           >
             rename
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRenders(renders + 1);
+            }}
+          >
+            render again {renders}
           </button>
         </>
       );
@@ -576,7 +585,17 @@ describe("optimistic updates", () => {
     await vi.waitFor(() => {
       expect(log.at(-1)).toBe("data=A* confirmed=A fetching=false");
     });
-    expect(reported).toHaveBeenCalledWith(bug);
+    const [, renderAgain] = container.querySelectorAll("button");
+    renderAgain?.click();
+    await vi.waitFor(() => {
+      expect(renderAgain?.textContent).toBe("render again 1");
+    });
+    renderAgain?.click();
+    await vi.waitFor(() => {
+      expect(renderAgain?.textContent).toBe("render again 2");
+    });
+    expect(log.at(-1)).toBe("data=A* confirmed=A fetching=false");
+    expect(reported).toHaveBeenCalledExactlyOnceWith(bug);
     expect(log).not.toContain("boundary");
 
     sent.reject(new Error("409 Conflict"));

@@ -58,6 +58,10 @@ function addLayer(layers: readonly Layer[], layer: Layer): readonly Layer[] {
   return received ? layers : [...layers, layer];
 }
 
+const reportedUpdaters =
+  /* @__PURE__ */
+  new WeakSet<Prediction["updaters"][number]>();
+
 function predict(predictions: readonly Prediction[], confirmed: unknown, input: unknown): unknown {
   let value = confirmed;
 
@@ -66,7 +70,10 @@ function predict(predictions: readonly Prediction[], confirmed: unknown, input: 
       try {
         value = updater(value, { input });
       } catch (error) {
-        report(error);
+        if (!reportedUpdaters.has(updater)) {
+          reportedUpdaters.add(updater);
+          report(error);
+        }
       }
     }
   }
