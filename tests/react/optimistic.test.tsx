@@ -585,6 +585,41 @@ describe("optimistic updates", () => {
     });
   });
 
+  it("reports an optimistic function that throws and sends the mutation without a prediction", async () => {
+    const reported = vi.fn<typeof globalThis.reportError>();
+    vi.stubGlobal("reportError", reported);
+    const { letters, calls } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    const bug = new TypeError("todoQueries is undefined");
+
+    const { log, click } = render(client, letters.letter(1), {
+      rename,
+      optimistic: () => {
+        throw bug;
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click();
+    await settle();
+    sent.resolve(null);
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    calls[0]?.resolve("B");
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=B confirmed=B fetching=false | pending=false");
+    });
+
+    expect(reported).toHaveBeenCalledExactlyOnceWith(bug);
+    expect(log.join("\n")).not.toContain("*");
+  });
+
   it("gives updaters no structural sharing, and select the prediction", async () => {
     const { sent, rename } = controlledMutation();
     const client = createTestClient();
