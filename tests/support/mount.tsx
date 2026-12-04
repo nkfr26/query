@@ -25,6 +25,12 @@ export function mount(ui: ReactNode): HTMLElement {
   return container;
 }
 
+export function changes(log: readonly string[]): string[] {
+  return log.filter((line, index) => {
+    return index === 0 || line !== log[index - 1];
+  });
+}
+
 function textOf(element: HTMLElement): string {
   return element.textContent;
 }
