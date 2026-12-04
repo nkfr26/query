@@ -1,5 +1,6 @@
 import { runInThisContext } from "node:vm";
 
+import { Window } from "happy-dom";
 import { Suspense } from "react";
 import type { ReactNode } from "react";
 import { renderToReadableStream } from "react-dom/server";
@@ -106,6 +107,14 @@ async function renderPage(client: QueryClient, page: ReactNode): Promise<string>
   return await new Response(stream.pipeThrough(injectQueryData(client))).text();
 }
 
+function concatChunks(chunks: readonly Uint8Array[]): Uint8Array {
+  return new Uint8Array(
+    chunks.flatMap((chunk) => {
+      return [...chunk];
+    })
+  );
+}
+
 describe("where injectQueryData puts the data", () => {
   beforeEach(() => {
     vi.stubGlobal("window", undefined);
@@ -183,19 +192,23 @@ describe("what injectQueryData sends", () => {
 
     const client = createTestClient();
 
-    const html = await injectFlushes(client, [["<p>shell</p>"], ["<p>a</p>"], ["<p>b</p>"]], {
-      beforeFlush: async (index) => {
-        if (index === 0) {
-          await client.query(queries.detail(1));
-        } else if (index === 1) {
-          await client.query(queries.detail(2));
-          await client.query(queries.detail(3)).catch(() => {});
-        } else {
-          await sleep(1);
-          client.set(queries.detail(1), todo(1, "Walk the Dog"));
-        }
-      },
-    });
+    const html = await injectFlushes(
+      client,
+      [["<p>shell</p>"], ["<p>a</p>"], ["<p>b</p>"], ["<p>c</p>"]],
+      {
+        beforeFlush: async (index) => {
+          if (index === 0) {
+            await client.query(queries.detail(1));
+          } else if (index === 1) {
+            await client.query(queries.detail(2));
+            await client.query(queries.detail(3)).catch(() => {});
+          } else if (index === 2) {
+            await sleep(1);
+            client.set(queries.detail(1), todo(1, "Walk the Dog"));
+          }
+        },
+      }
+    );
 
     expect(sentKeys(html)).toStrictEqual([
       ['["todos","detail",1]'],
@@ -239,6 +252,18 @@ describe("what injectQueryData sends", () => {
     ]);
   });
 
+  it("puts a nonce with & and quotes on the script as it is", async () => {
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    const nonce = 'a&quot;"b';
+
+    const html = await injectFlushes(client, [["<p>shell</p>"]], { options: { nonce } });
+    const { document } = new Window();
+    document.body.innerHTML = html;
+
+    expect(document.querySelector("script")?.getAttribute("nonce")).toBe(nonce);
+  });
+
   it("fails the response, not the process, when the shell's data cannot be serialized", async () => {
     const client = createTestClient();
     client.set(todoQueries.detail(1), todo(1));
@@ -253,6 +278,113 @@ describe("what injectQueryData sends", () => {
       expect(new Response(readable).text()).rejects.toThrow("cannot serialize"),
       writable.getWriter().write(encoder.encode("<p>shell</p>")),
     ]);
+  });
+
+  it("writes no empty chunk when the data goes at the edge of one", async () => {
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+
+    const { readable, writable } = injectQueryData(client);
+    const chunks: Uint8Array[] = [];
+
+    const reading = readable.pipeTo(
+      new WritableStream({
+        write: (chunk) => {
+          chunks.push(chunk);
+        },
+      })
+    );
+
+    const writer = writable.getWriter();
+    await writer.write(encoder.encode("<p>shell</p>"));
+    await sleep(10);
+    client.set(todoQueries.detail(2), todo(2));
+    await writer.write(encoder.encode("<p>next</p>"));
+    await writer.close();
+    await reading;
+
+    expect(sentKeys(new TextDecoder().decode(concatChunks(chunks)))).toStrictEqual([
+      ['["todos","detail",1]'],
+      ['["todos","detail",2]'],
+    ]);
+    expect(
+      chunks.filter((chunk) => {
+        return chunk.length === 0;
+      })
+    ).toStrictEqual([]);
+  });
+});
+
+function markData(html: string): string {
+  return html.replaceAll(INJECTED, "<data>");
+}
+
+describe("where injectQueryData sees a flush", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("sends a shell written in several chunks once, with its data in front", async () => {
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+
+    const html = await injectFlushes(client, [["<p>sh", "ell</p>"]]);
+
+    expect(markData(html)).toBe("<data><p>shell</p>");
+  });
+
+  it("puts data that comes during a flush in front of the next flush", async () => {
+    const client = createTestClient();
+    const { readable, writable } = injectQueryData(client);
+    const output = new Response(readable).text();
+    const writer = writable.getWriter();
+    await writer.write(encoder.encode("<p>shell</p>"));
+    await sleep(10);
+    await writer.write(encoder.encode("<p>a</p><script>"));
+    client.set(todoQueries.detail(1), todo(1));
+    await writer.write(encoder.encode("x()</script><p>b</p>"));
+    await sleep(10);
+    await writer.write(encoder.encode("<p>c</p>"));
+    await writer.close();
+    const html = await output;
+
+    expect(markData(html)).toBe("<p>shell</p><p>a</p><script>x()</script><p>b</p><data><p>c</p>");
+    expect(sentKeys(html)).toStrictEqual([['["todos","detail",1]']]);
+  });
+
+  it("puts data at the first safe point after a flush that starts inside a tag", async () => {
+    const client = createTestClient();
+
+    const html = await injectFlushes(client, [['<p title="x'], ['" class="y'], ['">b</p>']], {
+      beforeFlush: (index) => {
+        if (index === 1) {
+          client.set(todoQueries.detail(1), todo(1));
+        }
+      },
+    });
+
+    expect(markData(html)).toBe('<p title="x" class="y"><data>b</p>');
+  });
+
+  it("leaves no timer once the response ends or is cancelled", async () => {
+    vi.useFakeTimers();
+    const client = createTestClient();
+
+    const ended = injectQueryData(client);
+    const endedReader = ended.readable.getReader();
+    const read = endedReader.read();
+    const endedWriter = ended.writable.getWriter();
+    await endedWriter.write(encoder.encode("<p>shell</p>"));
+    await endedWriter.close();
+    await read;
+
+    const cancelled = injectQueryData(client);
+    const cancelledReader = cancelled.readable.getReader();
+    void cancelledReader.read();
+    await cancelled.writable.getWriter().write(encoder.encode("<p>shell</p>"));
+    await cancelledReader.cancel();
+
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
@@ -456,6 +588,24 @@ describe(receiveQueryData, () => {
     expect(runScript(later)).toHaveBeenCalledOnce();
     expect(browser.get(todoQueries.detail(1))).toStrictEqual(todo(1));
     expect(browser.get(todoQueries.detail(2))).toStrictEqual(todo(2));
+  });
+
+  it("puts in the cache the data that comes after it when none came before", async () => {
+    vi.stubGlobal("window", undefined);
+    const server = createTestClient();
+
+    const html = await injectFlushes(server, [["<p>shell</p>"]], {
+      beforeFlush: async () => {
+        await server.query(todoQueries.detail(1));
+      },
+    });
+
+    vi.stubGlobal("window", {});
+    const browser = createTestClient({ queries: { staleTime: 60 * 1000 } });
+    receiveQueryData(browser);
+    runScript(html.replace("<p>shell</p>", ""));
+
+    expect(browser.get(todoQueries.detail(1))).toStrictEqual(todo(1));
   });
 
   it("drops data that nothing reads once the client-wide gcTime has passed since it came", () => {

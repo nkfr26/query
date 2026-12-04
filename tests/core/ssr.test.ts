@@ -5,6 +5,7 @@ import { ENTRY, INTERNAL } from "../../src/core/types.ts";
 import { defineQueries, infinite } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
+import { sleep } from "../support/sleep.ts";
 
 interface Todo {
   id: number;
@@ -67,6 +68,21 @@ describe("what dehydrate sends", () => {
     const server = createTestClient();
     server.set(queries.detail(1), todo(1));
     await server.invalidate(queries.detail(1));
+
+    expect(dehydrate(server)).toStrictEqual([]);
+  });
+
+  it("leaves out an entry that is still being fetched", () => {
+    const queries = defineQueries("todos", {
+      detail: async (id: number) => {
+        await sleep(10);
+
+        return todo(id);
+      },
+    });
+
+    const server = createTestClient();
+    void server.query(queries.detail(1));
 
     expect(dehydrate(server)).toStrictEqual([]);
   });
@@ -133,6 +149,68 @@ describe("what hydrate puts in the cache", () => {
 
     expect(browser.get(queries.detail(1))).toStrictEqual(todo(1, "newer in the browser"));
     expect(browser.get(queries.detail(2))).toStrictEqual(todo(2));
+  });
+
+  it("keeps data in the browser that is as new as what arrives", () => {
+    vi.useFakeTimers({ now: 1000 });
+    const { queries } = todoQueries();
+    const browser = browserClient();
+    browser.set(queries.detail(1), todo(1, "set in the browser"));
+    hydrate(browser, [{ key: '["todos","detail",1]', data: todo(1, "sent"), updatedAt: 1000 }]);
+
+    expect(browser.get(queries.detail(1))).toStrictEqual(todo(1, "set in the browser"));
+  });
+
+  it("keeps the objects of unchanged parts when newer data replaces older", () => {
+    vi.useFakeTimers({ now: 1000 });
+
+    const listQueries = defineQueries("todo-lists", {
+      list: (filters: string) => {
+        return filters === "all" ? [todo(1), todo(2)] : [];
+      },
+    });
+
+    const browser = browserClient();
+    browser.set(listQueries.list("all"), [todo(1), todo(2)]);
+    const [first] = browser.get(listQueries.list("all")) ?? [];
+
+    hydrate(browser, [
+      {
+        key: '["todo-lists","list","all"]',
+        data: [todo(1), todo(2, "Walk the Dog")],
+        updatedAt: 2000,
+      },
+    ]);
+
+    const [nextFirst, nextSecond] = browser.get(listQueries.list("all")) ?? [];
+
+    expect(nextFirst).toBe(first);
+    expect(nextSecond).toStrictEqual(todo(2, "Walk the Dog"));
+  });
+
+  it("drops unread data the client-wide gcTime after its newest arrival", () => {
+    vi.useFakeTimers({ now: 0 });
+    vi.stubGlobal("window", {});
+    const { queries } = todoQueries();
+    const browser = createTestClient({ queries: { gcTime: 10 * 60 * 1000 } });
+
+    function arrive(title: string) {
+      hydrate(
+        browser,
+        [1, 2].map((id) => {
+          return { key: `["todos","detail",${id}]`, data: todo(id, title), updatedAt: Date.now() };
+        })
+      );
+    }
+
+    arrive("older");
+    vi.advanceTimersByTime(5 * 60 * 1000);
+    arrive("newer");
+
+    vi.advanceTimersByTime(10 * 60 * 1000 - 1);
+    expect(browser.get(queries.detail(1))).toStrictEqual(todo(1, "newer"));
+    vi.advanceTimersByTime(1);
+    expect(browser.get(queries.detail(2))).toBeUndefined();
   });
 
   it("replaces older data, and keeps the newer of two arrivals before the entry is read", () => {
