@@ -148,14 +148,14 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 
 ## Q7 無限スクロール
 
-- [ ] 依存: Q4
-- [ ] 触るファイル: `src/core/infinite.ts`、`src/index.ts`、`tests/**/infinite*`、`examples/todos/projects.tsx`、`tests/bundle/fixtures/with-infinite.ts`
-- [ ] 変更: `infinite`、`fetchNextPage`、`hasNextPage`、全ページを順に取り直す再取得を作る (SPEC「無限スクロールのクエリ」)。再取得の途中の `fetchNextPage()`、次のページの取得中の invalidate、次のページの失敗を含む。`infinite` に `#__NO_SIDE_EFFECTS__` を付ける
-- [ ] 見える結果: SPEC の `Projects` が動く
-- [ ] 単体: 「Load More」を2回続けて押しても1ページだけ増える。次のページの取得中に invalidate すると、取り直した後に次のページが増える。次のページの失敗は Error Boundary に届かず、`error` に入る
-- [ ] 型: `getNextPageParam` の `lastPage` が `fn` の戻り値から推論される
-- [ ] 実ブラウザ: `Projects` で「Load More」を3回押すと4ページになり、読む間も今のページが出たままになる
-- [ ] 性能: `query-only.ts` に無限スクロールの目印が入らない
+- [x] 依存: Q4
+- [x] 触るファイル: `src/core/infinite.ts`、`src/index.ts`、`tests/**/infinite*`、`examples/todos/projects.tsx`、`tests/bundle/fixtures/with-infinite.ts`
+- [x] 変更: `infinite`、`fetchNextPage`、`hasNextPage`、全ページを順に取り直す再取得を作る (SPEC「無限スクロールのクエリ」)。再取得の途中の `fetchNextPage()`、次のページの取得中の invalidate、次のページの失敗を含む。`infinite` に `#__NO_SIDE_EFFECTS__` を付ける
+- [x] 見える結果: SPEC の `Projects` が動く
+- [x] 単体: 「Load More」を2回続けて押しても1ページだけ増える。次のページの取得中に invalidate すると、取り直した後に次のページが増える。次のページの失敗は Error Boundary に届かず、`error` に入る
+- [x] 型: `getNextPageParam` の `lastPage` が `fn` の戻り値から推論される
+- [x] 実ブラウザ: `Projects` で「Load More」を3回押すと4ページになり、読む間も今のページが出たままになる
+- [x] 性能: `query-only.ts` に無限スクロールの目印が入らない。`query-only.ts` は 2603 bytes、無限スクロールを使う入口は 3040 bytes
 
 ## Q8 SSR
 
