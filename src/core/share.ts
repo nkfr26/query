@@ -1,4 +1,4 @@
-/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns, anti-slop/no-unsafe-dictionary-type -- structural sharing walks query data of any type */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- structural sharing walks query data of any type
 function isShareable(value: unknown): value is Readonly<Record<string, unknown>> {
   if (Array.isArray(value)) {
     return value.length === Object.keys(value).length;
@@ -13,6 +13,7 @@ function isShareable(value: unknown): value is Readonly<Record<string, unknown>>
   return prototype === Object.prototype || prototype === null;
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- structural sharing walks query data of any type
 function shareValue(previous: unknown, next: unknown): unknown {
   if (
     previous === next ||
