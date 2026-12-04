@@ -506,7 +506,7 @@ return (
       if (result.success) {
         navigate({ to: "/todos/$todoId", params: { todoId: String(result.data.id) } });
       } else if (result.error.kind === "validation") {
-        const titleErrors = result.error.fields.title;
+        const titleErrors = result.error.fields["title"];
 
         if (titleErrors) {
           setErrors(form, { path: ["title"], errors: titleErrors });
