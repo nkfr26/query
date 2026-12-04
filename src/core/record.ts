@@ -14,6 +14,11 @@ export type Settled<T> =
 
 export type SettledData<T> = Extract<Settled<T>, { readonly kind: "data" }>;
 
+export interface Received {
+  readonly settled: SettledData<unknown>;
+  readonly gc: ReturnType<typeof setTimeout> | undefined;
+}
+
 export type FetchTarget = "refetch" | "next-page";
 
 export interface Fetch {

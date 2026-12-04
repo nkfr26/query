@@ -36,6 +36,8 @@ const INFINITE_MARKER = "getNextPageParam";
 
 const SSR_MARKER = "updatedAt";
 
+const TRANSFER_MARKER = "__nkfr26_query";
+
 describe("bundle", () => {
   it("measures an app that uses only defineQueries and createQueryClient", async () => {
     const code = await bundle("query-only.ts");
@@ -46,6 +48,7 @@ describe("bundle", () => {
     expect(code).not.toContain(MUTATION_MARKER);
     expect(code).not.toContain(INFINITE_MARKER);
     expect(code).not.toContain(SSR_MARKER);
+    expect(code).not.toContain(TRANSFER_MARKER);
   });
 
   it("measures an app that sends and receives the cache for SSR", async () => {
@@ -54,6 +57,7 @@ describe("bundle", () => {
 
     console.log(`with-ssr.ts: ${bytes} bytes min+gzip`);
     expect(code).toContain(SSR_MARKER);
+    expect(code).toContain(TRANSFER_MARKER);
   });
 
   it("measures an app that uses an infinite query", async () => {

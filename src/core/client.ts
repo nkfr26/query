@@ -8,8 +8,8 @@ import type {
   Fetch,
   FetchTarget,
   Observer,
+  Received,
   Settled,
-  SettledData,
   Snapshot,
 } from "./record.ts";
 import { covers } from "./scope.ts";
@@ -75,10 +75,11 @@ export interface QueryClientInternals {
   readonly held: (entry: QueryEntry) => Prediction[];
   readonly clears: () => number;
   readonly records: ReadonlyMap<string, CacheRecord<unknown, unknown>>;
-  readonly received: Map<string, SettledData<unknown>>;
+  readonly received: Map<string, Received>;
   readonly changed: (record: CacheRecord<unknown, unknown>) => void;
   readonly toError: ToError<MutationError> | undefined;
   readonly staleTime: number;
+  readonly gcTime: number;
   readonly refetchOnWindowFocus: boolean;
   readonly refetchOnReconnect: boolean;
 }
@@ -109,6 +110,10 @@ export interface QueryClient {
 }
 
 const MAX_TIMEOUT = 2 ** 31 - 1;
+
+export function gcDelay(time: number): number | undefined {
+  return time === Infinity ? undefined : Math.min(Math.max(1000, time), MAX_TIMEOUT);
+}
 
 export function isUpdater<T, I>(value: T | Updater<T, I>): value is Updater<T, I> {
   return typeof value === "function";
@@ -144,7 +149,7 @@ export function createQueryClient(
   } = queries;
 
   const records = new Map<string, CacheRecord<unknown, unknown>>();
-  const received = new Map<string, SettledData<unknown>>();
+  const received = new Map<string, Received>();
   const calls = new Set<OptimisticCall>();
   let lifetime = new AbortController();
   let clears = 0;
@@ -161,15 +166,12 @@ export function createQueryClient(
     clearTimeout(record.gc);
 
     const { definition, key } = record.entry[ENTRY];
-    const time = (server ? undefined : definition.gcTime) ?? gcTime;
+    const delay = gcDelay((server ? undefined : definition.gcTime) ?? gcTime);
 
-    if (record.observers.size === 0 && record.fetch === null && time !== Infinity) {
-      record.gc = setTimeout(
-        () => {
-          records.delete(key);
-        },
-        Math.min(Math.max(1000, time), MAX_TIMEOUT)
-      );
+    if (record.observers.size === 0 && record.fetch === null && delay !== undefined) {
+      record.gc = setTimeout(() => {
+        records.delete(key);
+      }, delay);
     }
   }
 
@@ -192,14 +194,15 @@ export function createQueryClient(
 
   function claim(entry: QueryEntry): CacheRecord<unknown, unknown> | undefined {
     const { key } = entry[ENTRY];
-    const settled = received.get(key);
+    const arrived = received.get(key);
 
-    if (settled === undefined) {
+    if (arrived === undefined) {
       return undefined;
     }
 
+    clearTimeout(arrived.gc);
     received.delete(key);
-    const record = addRecord(entry, settled);
+    const record = addRecord(entry, arrived.settled);
     scheduleGc(record);
 
     return record;
@@ -400,8 +403,8 @@ export function createQueryClient(
       return recordsIn<T, I>(scope);
     });
 
-    for (const [key, settled] of received) {
-      received.set(key, { ...settled, invalidated: true });
+    for (const [key, arrived] of received) {
+      received.set(key, { ...arrived, settled: { ...arrived.settled, invalidated: true } });
     }
 
     for (const record of new Set(targets)) {
@@ -444,6 +447,11 @@ export function createQueryClient(
     lifetime.abort();
     lifetime = new AbortController();
     calls.clear();
+
+    for (const { gc } of received.values()) {
+      clearTimeout(gc);
+    }
+
     received.clear();
 
     for (const [key, record] of records) {
@@ -545,6 +553,7 @@ export function createQueryClient(
       },
       toError: mutations?.toError,
       staleTime,
+      gcTime,
       refetchOnWindowFocus,
       refetchOnReconnect,
     },

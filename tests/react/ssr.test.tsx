@@ -6,7 +6,7 @@ import { makeQueryClient } from "../../examples/todos/api.ts";
 import { todoQueries } from "../../examples/todos/queries.ts";
 import { TodoPage } from "../../examples/todos/todo-page.tsx";
 import { dehydrate, hydrate } from "../../src/core/hydration.ts";
-import { defineQueries, QueryProvider, useQuery } from "../../src/index.ts";
+import { defineQueries, QueryProvider, receiveQueryData, useQuery } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { sleep } from "../support/sleep.ts";
@@ -74,5 +74,53 @@ describe("data that arrives after the page is shown", () => {
     await expect(
       screen.findByRole("heading", { name: "Walk the Dog" })
     ).resolves.toBeInTheDocument();
+  });
+});
+
+describe("data received from the server", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("follows the definition's gcTime once useQuery reads it", async () => {
+    const queries = defineQueries("ssr-gc", {
+      detail: {
+        fn: (id: number) => {
+          return `Todo ${id}`;
+        },
+        gcTime: 60 * 60 * 1000,
+      },
+    });
+
+    function TodoText() {
+      const { data } = useQuery(queries.detail(1));
+
+      return <p>{data}</p>;
+    }
+
+    vi.stubGlobal("__nkfr26_query", [
+      [{ key: '["ssr-gc","detail",1]', data: "Todo 1", updatedAt: Date.now() }],
+    ]);
+
+    const client = createTestClient({ queries: { staleTime: Infinity, gcTime: 5 * 60 * 1000 } });
+    receiveQueryData(client);
+
+    const { unmount } = await act(() => {
+      return render(
+        <QueryProvider client={client}>
+          <TodoText />
+        </QueryProvider>
+      );
+    });
+
+    expect(screen.getByText("Todo 1")).toBeInTheDocument();
+    vi.useFakeTimers();
+    unmount();
+
+    vi.advanceTimersByTime(60 * 60 * 1000 - 1);
+    expect(client.get(queries.detail(1))).toBe("Todo 1");
+    vi.advanceTimersByTime(1);
+    expect(client.get(queries.detail(1))).toBeUndefined();
   });
 });

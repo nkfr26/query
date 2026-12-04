@@ -1,0 +1,509 @@
+import { runInThisContext } from "node:vm";
+
+import { Suspense } from "react";
+import type { ReactNode } from "react";
+import { renderToReadableStream } from "react-dom/server";
+import * as v from "valibot";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import {
+  defineQueries,
+  injectQueryData,
+  QueryProvider,
+  receiveQueryData,
+  useQuery,
+} from "../../src/index.ts";
+import type { InjectQueryDataOptions, QueryClient } from "../../src/index.ts";
+import { createTestClient } from "../support/client.ts";
+import { sleep } from "../support/sleep.ts";
+
+interface Todo {
+  id: number;
+  title: string;
+  done: boolean;
+}
+
+function todo(id: number, title = "Do Laundry"): Todo {
+  return { id, title, done: false };
+}
+
+const todoQueries = defineQueries("todos", {
+  detail: async (id: number) => {
+    await sleep(id * 10);
+
+    return todo(id);
+  },
+});
+
+const encoder = new TextEncoder();
+
+const INJECTED =
+  /<script(?: nonce="[^"]*")?>\(self\.__nkfr26_query\|\|=\[\]\)\.push\((?<batch>.*?)\);document\.currentScript\.remove\(\)<\/script>/gsu;
+
+const batchSchema = v.array(v.object({ key: v.string() }));
+
+function sentKeys(html: string): string[][] {
+  return [...html.matchAll(INJECTED)].map(({ groups }) => {
+    return v.parse(batchSchema, JSON.parse(groups?.["batch"] ?? "")).map(({ key }) => {
+      return key;
+    });
+  });
+}
+
+async function writeFlushes(
+  writer: WritableStreamDefaultWriter<Uint8Array>,
+  flushes: readonly (readonly string[])[],
+  beforeFlush: (index: number) => void | Promise<void>,
+  index = 0
+): Promise<void> {
+  const chunks = flushes[index];
+
+  if (chunks === undefined) {
+    return;
+  }
+
+  await beforeFlush(index);
+
+  for (const chunk of chunks) {
+    void writer.write(encoder.encode(chunk));
+  }
+
+  await sleep(10);
+  await writeFlushes(writer, flushes, beforeFlush, index + 1);
+}
+
+async function injectFlushes(
+  client: QueryClient,
+  flushes: readonly (readonly string[])[],
+  {
+    beforeFlush = () => {},
+    options = {},
+  }: {
+    readonly beforeFlush?: (index: number) => void | Promise<void>;
+    readonly options?: InjectQueryDataOptions;
+  } = {}
+): Promise<string> {
+  const { readable, writable } = injectQueryData(client, options);
+  const output = new Response(readable).text();
+  const writer = writable.getWriter();
+  await writeFlushes(writer, flushes, beforeFlush);
+  await writer.close();
+
+  return await output;
+}
+
+function Title({ id }: { readonly id: number }) {
+  const { data } = useQuery(todoQueries.detail(id));
+
+  return <h1>{data.title}</h1>;
+}
+
+async function renderPage(client: QueryClient, page: ReactNode): Promise<string> {
+  const stream = await renderToReadableStream(
+    <QueryProvider client={client}>{page}</QueryProvider>
+  );
+
+  return await new Response(stream.pipeThrough(injectQueryData(client))).text();
+}
+
+describe("where injectQueryData puts the data", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("puts the data of a document's shell just before </head>", async () => {
+    const html = await renderPage(
+      createTestClient(),
+      <html lang="en">
+        <head>
+          <title>Todos</title>
+        </head>
+        <body>
+          <Title id={1} />
+        </body>
+      </html>
+    );
+
+    const head = html.slice(0, html.indexOf("</head>"));
+
+    expect(sentKeys(head)).toStrictEqual([['["todos","detail",1]']]);
+    expect(head).toMatch(/<\/title><script>[^<]*<\/script>$/u);
+  });
+
+  it("puts the data of a shell rendered into an element at the front of the stream", async () => {
+    const html = await renderPage(createTestClient(), <Title id={1} />);
+
+    expect(sentKeys(html)).toStrictEqual([['["todos","detail",1]']]);
+    expect(html).toMatch(/^<script>[^<]*<\/script><h1>Do Laundry<\/h1>$/u);
+  });
+
+  it("puts the data of a Suspense boundary in front of the flush that shows it", async () => {
+    const html = await renderPage(
+      createTestClient(),
+      <main>
+        <Title id={1} />
+        <Suspense fallback={<p>Loading...</p>}>
+          <Title id={3} />
+        </Suspense>
+      </main>
+    );
+
+    const boundary = html.indexOf('<div hidden id="S:0">');
+
+    expect(sentKeys(html)).toStrictEqual([['["todos","detail",1]'], ['["todos","detail",3]']]);
+    expect(sentKeys(html.slice(html.indexOf("</main>"), boundary))).toStrictEqual([
+      ['["todos","detail",3]'],
+    ]);
+    expect(html.slice(0, boundary)).toMatch(/<\/script>$/u);
+  });
+});
+
+describe("what injectQueryData sends", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("sends each entry once, again only when it changes, and never a failed one", async () => {
+    vi.stubGlobal("window", undefined);
+
+    const queries = defineQueries("todos", {
+      detail: (id: number) => {
+        if (id === 3) {
+          throw new Error("password=hunter2");
+        }
+
+        return todo(id);
+      },
+    });
+
+    const client = createTestClient();
+
+    const html = await injectFlushes(client, [["<p>shell</p>"], ["<p>a</p>"], ["<p>b</p>"]], {
+      beforeFlush: async (index) => {
+        if (index === 0) {
+          await client.query(queries.detail(1));
+        } else if (index === 1) {
+          await client.query(queries.detail(2));
+          await client.query(queries.detail(3)).catch(() => {});
+        } else {
+          await sleep(1);
+          client.set(queries.detail(1), todo(1, "Walk the Dog"));
+        }
+      },
+    });
+
+    expect(sentKeys(html)).toStrictEqual([
+      ['["todos","detail",1]'],
+      ['["todos","detail",2]'],
+      ['["todos","detail",1]'],
+    ]);
+    expect(html).not.toContain("hunter2");
+  });
+
+  it("sends a string with </script> without closing the script early", async () => {
+    const client = createTestClient();
+    const title = `</script><script>alert(1)</script>${String.fromCodePoint(0x20_28)}`;
+    client.set(todoQueries.detail(1), todo(1, title));
+
+    const html = await injectFlushes(client, [["<p>shell</p>"]]);
+    const [match] = html.matchAll(INJECTED);
+    const batch: unknown = runInThisContext(`(${match?.groups?.["batch"] ?? ""})`);
+
+    expect(html.match(/<\/script>/gu)).toHaveLength(1);
+    expect(batch).toMatchObject([{ data: todo(1, title) }]);
+  });
+
+  it("uses what serialize returns as is, and puts the nonce on the script", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1000 });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+
+    const serialize = vi.fn<NonNullable<InjectQueryDataOptions["serialize"]>>(() => {
+      return "devalue.uneval(batch)";
+    });
+
+    const html = await injectFlushes(client, [["<p>shell</p>"]], {
+      options: { serialize, nonce: "r4nd0m" },
+    });
+
+    expect(html).toBe(
+      '<script nonce="r4nd0m">(self.__nkfr26_query||=[]).push(devalue.uneval(batch));document.currentScript.remove()</script><p>shell</p>'
+    );
+    expect(serialize).toHaveBeenCalledExactlyOnceWith([
+      { key: '["todos","detail",1]', data: todo(1), updatedAt: 1000 },
+    ]);
+  });
+
+  it("fails the response, not the process, when the shell's data cannot be serialized", async () => {
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+
+    const { readable, writable } = injectQueryData(client, {
+      serialize: () => {
+        throw new Error("cannot serialize");
+      },
+    });
+
+    await Promise.all([
+      expect(new Response(readable).text()).rejects.toThrow("cannot serialize"),
+      writable.getWriter().write(encoder.encode("<p>shell</p>")),
+    ]);
+  });
+});
+
+const lineQueries = defineQueries("lines", {
+  list: async (count: number) => {
+    await sleep(20);
+
+    return Array.from({ length: count }, (_, index) => {
+      return `line ${index} é😀 <b> & "q"`;
+    });
+  },
+});
+
+const extraQueries = defineQueries("extras", {
+  detail: (id: number) => {
+    return id;
+  },
+});
+
+function Lines({ count }: { readonly count: number }) {
+  const { data } = useQuery(lineQueries.list(count));
+
+  return (
+    <section>
+      {data.map((line) => {
+        return (
+          <div key={line} title={`${line} > x`}>
+            <svg viewBox="0 0 10 10">
+              <title>{line}</title>
+              <path d="M0 0L10 10" />
+            </svg>
+            <template>
+              <p>{line}</p>
+            </template>
+            <textarea defaultValue={line} />
+            <style>{`p > a { content: "${line}" }`}</style>
+            <span>{line}</span>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function countMatches(html: string, pattern: RegExp): number {
+  return html.match(pattern)?.length ?? 0;
+}
+
+// React escapes `<` and `>` in text and attribute values, so only tags, comments, and raw text
+// hold them.
+function isSafePoint(html: string): boolean {
+  const lastTag = html.slice(html.lastIndexOf("<"));
+
+  const open = ["script", "style", "title", "textarea", "template", "svg"].filter((name) => {
+    return (
+      countMatches(html, new RegExp(`<${name}[\\s/>]`, "gu")) >
+      countMatches(html, new RegExp(`</${name}>`, "gu"))
+    );
+  });
+
+  return (
+    html.endsWith(">") &&
+    lastTag.split('"').length % 2 === 1 &&
+    open.length === 0 &&
+    countMatches(html, /<!--/gu) === countMatches(html, /-->/gu)
+  );
+}
+
+async function readSlowly(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  client: QueryClient,
+  chunks: Uint8Array[] = []
+): Promise<Uint8Array[]> {
+  client.set(extraQueries.detail(chunks.length), chunks.length);
+  await sleep(1);
+  const { done, value } = await reader.read();
+
+  if (done) {
+    return chunks;
+  }
+
+  chunks.push(value);
+
+  return await readSlowly(reader, client, chunks);
+}
+
+describe("injectQueryData with a reader slower than React", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("never puts data inside a tag, a script, a template, or an svg that a chunk splits", async () => {
+    vi.stubGlobal("window", undefined);
+    const client = createTestClient();
+
+    const stream = await renderToReadableStream(
+      <QueryProvider client={client}>
+        <html lang="en">
+          <head>
+            <title>Lines</title>
+          </head>
+          <body>
+            <Suspense fallback={<p>Loading...</p>}>
+              <Lines count={300} />
+            </Suspense>
+          </body>
+        </html>
+      </QueryProvider>
+    );
+
+    const fromReact: Uint8Array[] = [];
+
+    const recorder = new TransformStream<Uint8Array, Uint8Array>({
+      transform: (chunk, controller) => {
+        fromReact.push(chunk);
+        controller.enqueue(chunk);
+      },
+    });
+
+    const output = await readSlowly(
+      stream.pipeThrough(recorder).pipeThrough(injectQueryData(client)).getReader(),
+      client
+    );
+
+    // latin1 keeps one character per byte, so string indexes are byte offsets.
+    const html = Buffer.concat(fromReact).toString("latin1");
+    const injected = Buffer.concat(output).toString("latin1");
+    let removed = 0;
+
+    const points = [...injected.matchAll(INJECTED)].map((match) => {
+      const point = match.index - removed;
+      removed += match[0].length;
+
+      return point;
+    });
+
+    const chunkEnds = fromReact.map((_, index) => {
+      return Buffer.concat(fromReact.slice(0, index + 1)).length;
+    });
+
+    expect(injected.replaceAll(INJECTED, "")).toBe(html);
+    expect(
+      points.filter((point) => {
+        return !isSafePoint(html.slice(0, point));
+      })
+    ).toStrictEqual([]);
+    expect(
+      chunkEnds.filter((end) => {
+        return !isSafePoint(html.slice(0, end));
+      }).length
+    ).toBeGreaterThan(0);
+    expect(
+      points.filter((point) => {
+        return !chunkEnds.includes(point);
+      }).length
+    ).toBeGreaterThan(0);
+    expect(injected.indexOf('"[\\"lines\\",\\"list\\",300]"')).toBeLessThan(
+      injected.indexOf('<div hidden id="S:0">')
+    );
+  });
+});
+
+function runScript(script: string) {
+  const remove = vi.fn<() => void>();
+  vi.stubGlobal("self", globalThis);
+  vi.stubGlobal("document", { currentScript: { remove } });
+  runInThisContext(script.replaceAll(/^<script[^>]*>|<\/script>$/gu, ""));
+
+  return remove;
+}
+
+describe(receiveQueryData, () => {
+  beforeEach(() => {
+    vi.stubGlobal("__nkfr26_query", undefined);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("puts in the cache the data that came before it and the data that comes after it", async () => {
+    vi.stubGlobal("window", undefined);
+    const server = createTestClient();
+
+    const html = await injectFlushes(server, [["<p>shell</p>"], ["<p>later</p>"]], {
+      beforeFlush: async (index) => {
+        await server.query(todoQueries.detail(index + 1));
+      },
+    });
+
+    const [shell = "", later = ""] = [...html.matchAll(INJECTED)].map(([script]) => {
+      return script;
+    });
+
+    vi.stubGlobal("window", {});
+    const browser = createTestClient({ queries: { staleTime: 60 * 1000 } });
+
+    expect(runScript(shell)).toHaveBeenCalledOnce();
+    receiveQueryData(browser);
+    expect(runScript(later)).toHaveBeenCalledOnce();
+    expect(browser.get(todoQueries.detail(1))).toStrictEqual(todo(1));
+    expect(browser.get(todoQueries.detail(2))).toStrictEqual(todo(2));
+  });
+
+  it("drops data that nothing reads once the client-wide gcTime has passed since it came", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+
+    const queries = defineQueries("todos", {
+      detail: {
+        fn: (id: number) => {
+          return todo(id);
+        },
+        gcTime: 60 * 60 * 1000,
+      },
+    });
+
+    const batch = [1, 2].map((id) => {
+      return { key: `["todos","detail",${id}]`, data: todo(id), updatedAt: Date.now() };
+    });
+
+    vi.stubGlobal("__nkfr26_query", [batch]);
+    const browser = createTestClient({ queries: { gcTime: 10 * 60 * 1000 } });
+    receiveQueryData(browser);
+
+    vi.advanceTimersByTime(10 * 60 * 1000 - 1);
+    expect(browser.get(queries.detail(1))).toStrictEqual(todo(1));
+    vi.advanceTimersByTime(1);
+    expect(browser.get(queries.detail(2))).toBeUndefined();
+
+    vi.advanceTimersByTime(60 * 60 * 1000 - 2);
+    expect(browser.get(queries.detail(1))).toStrictEqual(todo(1));
+    vi.advanceTimersByTime(1);
+    expect(browser.get(queries.detail(1))).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps the timer of received data through invalidate() and stops it on clear()", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("__nkfr26_query", [
+      [{ key: '["todos","detail",1]', data: todo(1), updatedAt: Date.now() }],
+    ]);
+
+    const browser = createTestClient();
+    receiveQueryData(browser);
+    await browser.invalidate();
+
+    expect(vi.getTimerCount()).toBe(1);
+    browser.clear();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

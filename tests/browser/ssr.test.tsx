@@ -1,17 +1,14 @@
 import { delay, http, HttpResponse } from "msw";
 import { setupWorker } from "msw/browser";
-import { Suspense } from "react";
 import { hydrateRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { renderToReadableStream } from "react-dom/server";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { makeQueryClient } from "../../examples/todos/api.ts";
+import { App } from "../../examples/todos/app.tsx";
 import { TodoPage } from "../../examples/todos/todo-page.tsx";
-import { dehydrate, hydrate } from "../../src/core/hydration.ts";
-import type { DehydratedEntry } from "../../src/core/hydration.ts";
-import { QueryProvider } from "../../src/index.ts";
-import type { QueryClient } from "../../src/index.ts";
+import { injectQueryData, QueryProvider, receiveQueryData } from "../../src/index.ts";
 
 vi.mock(import("../../examples/todos/api.ts"), async (importOriginal) => {
   const mod = await importOriginal();
@@ -19,88 +16,83 @@ vi.mock(import("../../examples/todos/api.ts"), async (importOriginal) => {
   return { ...mod, api: mod.api.extend({ retry: 0 }) };
 });
 
-const SLOW_TODO = 10;
+const NONCE = "r4nd0m";
 
 const requests: string[] = [];
 
+const LIST_ARRIVES_AFTER_SHELL_MS = 300;
+
+const WATCH_FOR_CHANGES_MS = 1500;
+
 const worker = setupWorker(
-  http.get("*/api/todos/:id", async ({ request, params }) => {
+  http.get("*/api/todos", async ({ request }) => {
+    const url = new URL(request.url);
+    requests.push(`GET ${url.pathname}${url.search}`);
+    await delay(LIST_ARRIVES_AFTER_SHELL_MS);
+
+    return HttpResponse.json([{ id: 1, title: "Do Laundry", done: false }]);
+  }),
+  http.get("*/api/todos/:id", async ({ params }) => {
     const id = Number(params["id"]);
-    requests.push(new URL(request.url).pathname);
-    await delay(id === SLOW_TODO ? 300 : 30);
+    requests.push(`GET /api/todos/${id}`);
+    await delay(30);
 
     return HttpResponse.json({ id, title: `Todo ${id}`, done: false });
+  }),
+  http.put("*/api/todos/:id", async ({ request }) => {
+    requests.push(`PUT ${new URL(request.url).pathname}`);
+
+    return HttpResponse.json(await request.json());
   })
 );
 
-interface Chunk {
-  readonly sent: DehydratedEntry[];
-  readonly html: string;
-}
-
 const cleanups: (() => void)[] = [];
 
-function App({ client, todoIds }: { readonly client: QueryClient; readonly todoIds: number[] }) {
-  return (
-    <QueryProvider client={client}>
-      <main>
-        {todoIds.map((todoId) => {
-          return (
-            <Suspense key={todoId} fallback={<p>Loading...</p>}>
-              <TodoPage todoId={todoId} />
-            </Suspense>
-          );
-        })}
-      </main>
-    </QueryProvider>
-  );
+interface Page {
+  readonly doc: Document;
+  readonly window: Window;
+  readonly violations: string[];
 }
 
-async function serverChunks(todoIds: number[]): Promise<Chunk[]> {
-  const server = makeQueryClient();
-  const stream = await renderToReadableStream(<App client={server} todoIds={todoIds} />);
-  const sentKeys = new Set<string>();
-  const chunks: Chunk[] = [];
+type Inbox = (readonly unknown[])[] | { readonly push: (batch: readonly unknown[]) => void };
 
-  for await (const html of stream.pipeThrough(new TextDecoderStream())) {
-    const sent = dehydrate(server).filter(({ key }) => {
-      return !sentKeys.has(key);
-    });
-
-    for (const { key } of sent) {
-      sentKeys.add(key);
-    }
-
-    chunks.push({ sent: structuredClone(sent), html });
-  }
-
-  return chunks;
-}
-
-function blankDocument(): Document {
+function openPage(): Page {
   const frame = document.createElement("iframe");
   document.body.append(frame);
+  const doc = frame.contentDocument;
+  const frameWindow = frame.contentWindow;
 
-  cleanups.push(() => {
-    frame.remove();
-  });
-
-  if (frame.contentDocument === null) {
+  if (doc === null || frameWindow === null) {
     throw new Error("the iframe has no document");
   }
 
-  return frame.contentDocument;
-}
-
-function streamingDocument(): Document {
-  const doc = blankDocument();
   doc.open();
+  const violations: string[] = [];
 
-  cleanups.unshift(() => {
-    doc.close();
+  doc.addEventListener("securitypolicyviolation", (event) => {
+    violations.push(event.violatedDirective);
   });
 
-  return doc;
+  // SAFETY: the test only passes the value through, whatever the scripts store.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the global object is outside the type system
+  const shared = globalThis as { __nkfr26_query?: Inbox | undefined };
+
+  Object.defineProperty(frameWindow, "__nkfr26_query", {
+    get: () => {
+      return shared.__nkfr26_query;
+    },
+    set: (value: Inbox | undefined) => {
+      shared.__nkfr26_query = value;
+    },
+  });
+
+  cleanups.push(() => {
+    doc.close();
+    frame.remove();
+    shared.__nkfr26_query = undefined;
+  });
+
+  return { doc, window: frameWindow, violations };
 }
 
 function write(doc: Document, html: string) {
@@ -108,54 +100,35 @@ function write(doc: Document, html: string) {
   doc.write(html);
 }
 
-async function streamInto(
-  doc: Document,
-  browser: QueryClient,
-  [chunk, ...rest]: readonly Chunk[],
-  dataLateBy: number
-): Promise<void> {
-  if (chunk === undefined) {
-    return;
+async function writeStream(doc: Document, body: ReadableStream<Uint8Array>) {
+  const decoder = new TextDecoder();
+
+  for await (const chunk of body) {
+    write(doc, decoder.decode(chunk, { stream: true }));
   }
-
-  if (dataLateBy === 0) {
-    hydrate(browser, chunk.sent);
-  }
-
-  write(doc, chunk.html);
-
-  if (dataLateBy > 0) {
-    await delay(dataLateBy);
-    hydrate(browser, chunk.sent);
-  }
-
-  await delay(100);
-  await streamInto(doc, browser, rest, dataLateBy);
 }
 
-function hydrateIn(container: HTMLElement, client: QueryClient, todoIds: number[]) {
-  const errors: unknown[] = [];
-
-  const root: Root = hydrateRoot(container, <App client={client} todoIds={todoIds} />, {
-    onRecoverableError: (error) => {
-      errors.push(error);
-    },
-  });
-
+function keepRoot(root: Root) {
   cleanups.push(() => {
     root.unmount();
   });
-
-  return errors;
 }
 
-function headings(parent: ParentNode): string[] {
-  return [...parent.querySelectorAll("h1")].map((heading) => {
-    return heading.textContent;
+function shownText(doc: Document): string {
+  return [...doc.querySelectorAll("p, li")]
+    .flatMap((element) => {
+      return element.checkVisibility() ? [element.textContent] : [];
+    })
+    .join("|");
+}
+
+function injectedScripts(doc: Document): Element[] {
+  return [...doc.querySelectorAll("script")].filter((script) => {
+    return script.textContent.includes("__nkfr26_query");
   });
 }
 
-describe("TodoPage rendered on a server and hydrated in Chromium", () => {
+describe("a page rendered as in server.tsx and hydrated as in main.tsx, in Chromium", () => {
   beforeAll(async () => {
     await worker.start({
       quiet: true,
@@ -176,17 +149,133 @@ describe("TodoPage rendered on a server and hydrated in Chromium", () => {
     await worker.stop();
   });
 
-  it("keeps the server HTML, with no fallback and no request, while the data is fresh", async () => {
+  it.each([
+    { page: "with the data", inject: true, csp: false, refetched: false },
+    { page: "with the data, under a nonce CSP", inject: true, csp: true, refetched: false },
+    { page: "without the data", inject: false, csp: false, refetched: true },
+    {
+      page: "with the data but no nonce, under a CSP",
+      inject: "no nonce",
+      csp: true,
+      refetched: true,
+    },
+  ] as const)("streams the page $page", async ({ inject, csp, refetched }) => {
+    const { doc, window: pageWindow, violations } = openPage();
+    const errors: unknown[] = [];
+    const texts: string[] = [];
+
+    const observer = new MutationObserver(() => {
+      texts.push(shownText(doc));
+    });
+
+    Object.defineProperty(pageWindow, "main", {
+      value: () => {
+        const client = makeQueryClient();
+        receiveQueryData(client);
+
+        keepRoot(
+          hydrateRoot(
+            doc,
+            <QueryProvider client={client}>
+              <App />
+            </QueryProvider>,
+            {
+              onRecoverableError: (error) => {
+                errors.push(error);
+              },
+            }
+          )
+        );
+
+        observer.observe(doc.body, { childList: true, subtree: true, characterData: true });
+      },
+    });
+
+    if (csp) {
+      write(
+        doc,
+        `<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-${NONCE}'">`
+      );
+    }
+
     const server = makeQueryClient();
-    const stream = await renderToReadableStream(<App client={server} todoIds={[1]} />);
+
+    const stream = await renderToReadableStream(
+      <QueryProvider client={server}>
+        <App />
+      </QueryProvider>,
+      { bootstrapScriptContent: "main()", nonce: NONCE }
+    );
+
+    await writeStream(
+      doc,
+      inject === false
+        ? stream
+        : stream.pipeThrough(injectQueryData(server, inject === true ? { nonce: NONCE } : {}))
+    );
+
+    await expect
+      .poll(() => {
+        return shownText(doc);
+      })
+      .toBe("Do LaundryMark as done");
+    await delay(500);
+    const requestsBeforeClick = [...requests];
+    doc.querySelector("li button")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    await expect
+      .poll(() => {
+        return doc.querySelector("li button")?.textContent;
+      })
+      .toBe("Mark as open");
+    observer.disconnect();
+    await expect
+      .poll(() => {
+        return requests.slice(requestsBeforeClick.length);
+      })
+      .toStrictEqual(["PUT /api/todos/1", "GET /api/todos?filters=all"]);
+
+    const blocked = inject === "no nonce";
+
+    expect({
+      requests: requestsBeforeClick,
+      errors,
+      fallbackShown: texts.includes("Loading..."),
+      fallbackAfterList: texts
+        .slice(texts.indexOf("Do LaundryMark as done"))
+        .includes("Loading..."),
+      scriptsLeft: injectedScripts(doc).length > 0,
+      violated: violations.length > 0,
+    }).toStrictEqual({
+      requests: refetched
+        ? ["GET /api/todos?filters=all", "GET /api/todos?filters=all"]
+        : ["GET /api/todos?filters=all"],
+      errors: [],
+      fallbackShown: true,
+      fallbackAfterList: false,
+      scriptsLeft: blocked,
+      violated: blocked,
+    });
+  });
+
+  it("keeps the HTML of a page rendered into an element, with no request, while the data is fresh", async () => {
+    const { doc } = openPage();
+    const server = makeQueryClient();
+
+    const stream = await renderToReadableStream(
+      <QueryProvider client={server}>
+        <TodoPage todoId={1} />
+      </QueryProvider>
+    );
+
     await stream.allReady;
-    const html = await new Response(stream).text();
-    const sent = structuredClone(dehydrate(server));
-    expect(requests).toStrictEqual(["/api/todos/1"]);
+    write(doc, '<div id="root">');
+    await writeStream(doc, stream.pipeThrough(injectQueryData(server)));
+    write(doc, "</div>");
+    expect(requests).toStrictEqual(["GET /api/todos/1"]);
     requests.length = 0;
 
-    const container = blankDocument().body;
-    container.innerHTML = html;
+    const container = doc.querySelector("#root") ?? doc.body;
     const changes: string[] = [];
 
     const observer = new MutationObserver(() => {
@@ -194,48 +283,32 @@ describe("TodoPage rendered on a server and hydrated in Chromium", () => {
     });
 
     observer.observe(container, { childList: true, subtree: true, characterData: true });
-    await delay(1500);
+    await delay(WATCH_FOR_CHANGES_MS);
 
     const browser = makeQueryClient();
-    hydrate(browser, sent);
-    const errors = hydrateIn(container, browser, [1]);
-    await delay(1500);
+    receiveQueryData(browser);
+    const errors: unknown[] = [];
+
+    keepRoot(
+      hydrateRoot(
+        container,
+        <QueryProvider client={browser}>
+          <TodoPage todoId={1} />
+        </QueryProvider>,
+        {
+          onRecoverableError: (error) => {
+            errors.push(error);
+          },
+        }
+      )
+    );
+
+    await delay(WATCH_FOR_CHANGES_MS);
     observer.disconnect();
 
-    expect(headings(container)).toStrictEqual(["Todo 1"]);
+    expect(container.innerHTML).toBe("<article><h1>Todo 1</h1></article>");
     expect(changes).toStrictEqual([]);
     expect(errors).toStrictEqual([]);
     expect(requests).toStrictEqual([]);
-  });
-
-  it.each([
-    { order: "each chunk after the data it needs", dataLateBy: 0, browserRequests: [] },
-    {
-      order: "the data half a second after its chunk",
-      dataLateBy: 500,
-      browserRequests: ["/api/todos/1", "/api/todos/10"],
-    },
-  ])("streams $order", async ({ dataLateBy, browserRequests }) => {
-    const [shell, ...rest] = await serverChunks([1, SLOW_TODO]);
-
-    expect(
-      [shell, ...rest].map((chunk) => {
-        return chunk?.sent.map(({ key }) => {
-          return key;
-        });
-      })
-    ).toStrictEqual([[], ['["todos","detail",1]'], ['["todos","detail",10]']]);
-
-    requests.length = 0;
-    const doc = streamingDocument();
-    write(doc, `<div id="root">${shell?.html ?? ""}</div>`);
-    const browser = makeQueryClient();
-    const errors = hydrateIn(doc.querySelector("#root") ?? doc.body, browser, [1, SLOW_TODO]);
-    await streamInto(doc, browser, rest, dataLateBy);
-    await delay(500);
-
-    expect(headings(doc)).toStrictEqual(["Todo 1", "Todo 10"]);
-    expect(errors).toStrictEqual([]);
-    expect(requests).toStrictEqual(browserRequests);
   });
 });

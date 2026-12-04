@@ -1,5 +1,4 @@
-import { dehydrate, hydrate } from "../../../src/core/hydration.ts";
-import { defineQueries } from "../../../src/index.ts";
+import { defineQueries, injectQueryData, receiveQueryData } from "../../../src/index.ts";
 import { createTestClient } from "../../support/client.ts";
 
 const todoQueries = defineQueries("todos", {
@@ -14,8 +13,12 @@ const server = createTestClient();
 
 await server.query(todoQueries.detail(1));
 
+const html = new Response("<p>todo</p>").body?.pipeThrough(injectQueryData(server));
+
+await html?.pipeTo(new WritableStream());
+
 const browser = createTestClient();
 
-hydrate(browser, dehydrate(server));
+receiveQueryData(browser);
 
 await browser.query(todoQueries.detail(1));
