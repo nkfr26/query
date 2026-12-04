@@ -115,7 +115,10 @@ export function infinite<I, P, Param>({
       return;
     }
 
-    const started = fetch(entry, "next-page");
+    const refetchFirst =
+      running === null && settled.kind === "data" && settled.invalidated === true;
+
+    const started = fetch(entry, refetchFirst ? "refetch" : "next-page");
     await started.promise;
 
     if (started.target === "refetch" || started.controller.signal.aborted) {

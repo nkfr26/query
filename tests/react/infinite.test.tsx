@@ -208,6 +208,22 @@ describe("infinite queries in useQuery", () => {
     expect(view.pageParams()).toStrictEqual([0, 0, 1]);
   });
 
+  it("refetches invalidated pages before it adds the next page", async () => {
+    const view = setup();
+    await shown(view, "v1p0");
+
+    view.server.version = 2;
+    view.server.failing.add(0);
+    await view.client.invalidate(view.entry);
+    await shown(view, "v1p0 (page 0 failed)");
+
+    view.server.failing.delete(0);
+    view.loadMore();
+
+    await shown(view, "v2p0 v2p1");
+    expect(view.pageParams()).toStrictEqual([0, 0, 0, 1]);
+  });
+
   it("refetches from page 1 and then adds the next page when invalidated during a next-page fetch", async () => {
     const view = setup();
     await shown(view, "v1p0");
