@@ -30,6 +30,8 @@ async function bundle(fixture: string): Promise<string> {
     .join("");
 }
 
+const MUTATION_MARKER = "reportError";
+
 describe("bundle", () => {
   it("measures an app that uses only defineQueries and createQueryClient", async () => {
     const code = await bundle("query-only.ts");
@@ -37,6 +39,7 @@ describe("bundle", () => {
 
     console.log(`query-only.ts: ${bytes} bytes min+gzip`);
     expect(code).not.toContain("react");
+    expect(code).not.toContain(MUTATION_MARKER);
   });
 
   it("measures an app that renders useQuery, without React itself", async () => {
@@ -51,5 +54,21 @@ describe("bundle", () => {
 
     expect(code).toContain("used-marker");
     expect(code).not.toContain("unused-marker");
+  });
+
+  it("drops a defineMutation call whose result is unused, with the mutation code", async () => {
+    const code = await bundle("unused-mutation.ts");
+
+    expect(code).toContain("/api/todos/");
+    expect(code).not.toContain("POST");
+    expect(code).not.toContain(MUTATION_MARKER);
+  });
+
+  it("measures an app that uses a mutation", async () => {
+    const code = await bundle("with-mutation.ts");
+    const bytes = gzipSync(code).length;
+
+    console.log(`with-mutation.ts: ${bytes} bytes min+gzip`);
+    expect(code).toContain(MUTATION_MARKER);
   });
 });
