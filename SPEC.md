@@ -34,33 +34,42 @@ export type AppError =
   | { kind: "unexpected"; message: string; cause: unknown };
 
 function getProblem(error: unknown) {
-  if (!isHTTPError(error)) {
-    return undefined;
-  }
-  const parsed = v.safeParse(problemSchema, error.data);
-  return parsed.success ? parsed.output : undefined;
+  const parsed = isHTTPError(error) ? v.safeParse(problemSchema, error.data) : undefined;
+
+  return parsed?.success === true ? parsed.output : undefined;
 }
 
 export function getErrorMessage(error: unknown, fallback: string): string {
   const problem = getProblem(error);
+
   return problem?.detail ?? problem?.title ?? fallback;
 }
 
 export function toAppError(error: unknown): AppError {
   if (isHTTPError(error)) {
     switch (error.response.status) {
-      case 401:
+      case 401: {
         throw error;
-      case 409:
+      }
+
+      case 409: {
         return { kind: "conflict", message: getErrorMessage(error, "already in use") };
-      case 422:
+      }
+
+      case 422: {
         return {
           kind: "validation",
           message: getErrorMessage(error, "invalid input"),
           fields: toFieldErrorsFromProblem(getProblem(error)?.errors),
         };
+      }
+
+      default: {
+        break;
+      }
     }
   }
+
   return {
     kind: "unexpected",
     message: getErrorMessage(error, "an unknown error occurred"),
@@ -130,14 +139,16 @@ import { defineQueries, infinite } from "@nkfr26/query";
 export const todoQueries = defineQueries("todos", {
   list: async (filters: string, { signal, client }) => {
     const todos = await api.get("todos", { searchParams: { filters }, signal }).json<Todo[]>();
+
     for (const todo of todos) {
       client.set(todoQueries.detail(todo.id), todo);
     }
+
     return todos;
   },
   detail: {
-    fn: (id: number, { signal }) => {
-      return api.get(`todos/${id}`, { signal }).json<Todo>();
+    fn: async (id: number, { signal }) => {
+      return await api.get(`todos/${id}`, { signal }).json<Todo>();
     },
     staleTime: 5000,
   },
@@ -145,8 +156,8 @@ export const todoQueries = defineQueries("todos", {
 
 export const labelQueries = defineQueries("labels", {
   list: {
-    fn: (_, { signal }) => {
-      return api.get("labels", { signal }).json<Label[]>();
+    fn: async (_, { signal }) => {
+      return await api.get("labels", { signal }).json<Label[]>();
     },
     // rarely changes, so the automatic invalidation after mutations skips it
     staleTime: Infinity,
@@ -156,8 +167,8 @@ export const labelQueries = defineQueries("labels", {
 export const projectQueries = defineQueries("projects", {
   // an infinite query is one entry that is fetched page by page
   list: infinite({
-    fn: (_, { signal, pageParam }) => {
-      return api
+    fn: async (_, { signal, pageParam }) => {
+      return await api
         .get("projects", { searchParams: { cursor: pageParam }, signal })
         .json<ProjectPage>();
     },
@@ -176,13 +187,13 @@ export const projectQueries = defineQueries("projects", {
 ```ts
 import { defineMutation } from "@nkfr26/query";
 
-export const addTodo = defineMutation((newTodo: { title: string }) => {
-  return api.post("todos", { json: newTodo }).json<Todo>();
+export const addTodo = defineMutation(async (newTodo: { title: string }) => {
+  return await api.post("todos", { json: newTodo }).json<Todo>();
 });
 
 export const updateTodo = defineMutation({
-  fn: (newTodo: Todo) => {
-    return api.put(`todos/${newTodo.id}`, { json: newTodo }).json<Todo>();
+  fn: async (newTodo: Todo) => {
+    return await api.put(`todos/${newTodo.id}`, { json: newTodo }).json<Todo>();
   },
   updates: ({ data, set }) => {
     set(todoQueries.detail(data.id), data);
@@ -201,6 +212,7 @@ export const clearCompletedTodos = defineMutation(async () => {
 const { mutate: clearCompleted } = useMutation(clearCompletedTodos);
 
 await clearCompleted();
+
 await clearCompleted({
   optimistic: ({ set }) => {
     set(todoQueries.list, (old) => {
@@ -230,6 +242,7 @@ toError: (error) => {
       message: getErrorMessage(error, "this todo was deleted"),
     };
   }
+
   return toAppError(error);
 },
 ```
@@ -241,28 +254,40 @@ toError: (error) => {
 ```ts
 // returns cached data if fresh, otherwise fetches
 await client.query(todoQueries.detail(1));
-// prefetch. swallow errors here, because usually they will fetch again in `useQuery`
-client.query(todoQueries.detail(1)).catch(() => {});
+
+// prefetch
+client.query(todoQueries.detail(1)).catch(() => {
+  // swallow errors here, because usually they will fetch again in `useQuery`
+});
+
 // uses cached data even if it is old
 await client.query({ ...todoQueries.detail(1), staleTime: Infinity });
 
 // one method covers `getQueryData` and `getQueriesData` in TanStack Query
-client.get(todoQueries.detail(1)); // Todo | undefined
-client.get(todoQueries.detail); // [entry, Todo][]
+// an entry gives `Todo | undefined`, and a definition gives `[entry, Todo][]`
+client.get(todoQueries.detail(1));
+
+client.get(todoQueries.detail);
 
 // one method covers `setQueryData` and `setQueriesData` in TanStack Query
 client.set(todoQueries.detail(1), todo);
+
 client.set(todoQueries.list, (old) => {
-  return old.filter((todo) => {
-    return todo.id !== deletedId;
+  return old.filter((item) => {
+    return item.id !== deletedId;
   });
 });
 
-// resolves once the refetch settles, and never rejects
-await client.invalidate(); // invalidate every query in the cache
+// invalidate every query in the cache
+// the promise resolves once the refetch settles, and never rejects
+await client.invalidate();
+
 await client.invalidate(todoQueries);
+
 await client.invalidate(todoQueries.list);
+
 await client.invalidate(todoQueries.detail(1));
+
 await client.invalidate(todoQueries.list, {
   predicate: ({ input }) => {
     return input !== filters;
@@ -270,6 +295,7 @@ await client.invalidate(todoQueries.list, {
 });
 
 const result = await client.mutate(addTodo, { input: { title: "Do Laundry" } });
+
 await client.mutate(clearCompletedTodos);
 
 client.clear();
@@ -284,6 +310,7 @@ prefetch のコメントは TanStack の [Prefetching & Router Integration] の�
 ```tsx
 function TodoPage({ todoId }: { todoId: number }) {
   const { data: todo, isFetching } = useQuery(todoQueries.detail(todoId));
+
   return (
     <article>
       {isFetching && <div>Refreshing...</div>}
@@ -312,6 +339,7 @@ function TodoTitle({ todoId }: { todoId: number }) {
       return todo.title;
     },
   });
+
   return <h1>{title}</h1>;
 }
 ```
@@ -321,6 +349,7 @@ function TodoTitle({ todoId }: { todoId: number }) {
 ```tsx
 function EditTodoPage({ todoId }: { todoId: number }) {
   const { data: todo } = useQuery({ ...todoQueries.detail(todoId), staleTime: Infinity });
+
   return <EditTodoForm defaultValues={todo} />;
 }
 ```
@@ -331,18 +360,16 @@ function EditTodoPage({ todoId }: { todoId: number }) {
 function Projects() {
   const { data, fetchNextPage, hasNextPage } = useQuery(projectQueries.list());
   const [isPending, startTransition] = useTransition();
+
   return (
     <>
-      {data.pages.map((group, i) => {
-        return (
-          <Fragment key={i}>
-            {group.data.map((project) => {
-              return <p key={project.id}>{project.name}</p>;
-            })}
-          </Fragment>
-        );
+      {data.pages.flatMap((group) => {
+        return group.data.map((project) => {
+          return <p key={project.id}>{project.name}</p>;
+        });
       })}
       <button
+        type="button"
         onClick={() => {
           startTransition(async () => {
             await fetchNextPage();
@@ -354,9 +381,11 @@ function Projects() {
           if (isPending) {
             return "Loading more...";
           }
+
           if (hasNextPage) {
             return "Load More";
           }
+
           return "Nothing more to load";
         })()}
       </button>
@@ -373,25 +402,27 @@ function Projects() {
 function ToggleTodoButton({ todo }: { todo: Todo }) {
   const { mutate: update } = useMutation(updateTodo);
   const [, startTransition] = useTransition();
+
   return (
     <button
+      type="button"
       onClick={() => {
         startTransition(async () => {
           const newTodo = { ...todo, done: !todo.done };
+
           const result = await update({
             input: newTodo,
             optimistic: ({ set }) => {
               set(todoQueries.list, (old, { input: filters }) => {
-                return old
-                  .map((todo) => {
-                    return todo.id === newTodo.id ? newTodo : todo;
-                  })
-                  .filter((todo) => {
-                    return filters !== "done" || todo.done;
-                  });
+                return old.flatMap((item) => {
+                  const next = item.id === newTodo.id ? newTodo : item;
+
+                  return filters !== "done" || next.done ? [next] : [];
+                });
               });
             },
           });
+
           if (!result.success) {
             toast.error(result.error.message);
           }
@@ -408,13 +439,16 @@ function ToggleTodoButton({ todo }: { todo: Todo }) {
 1回ずつ確定させればよい場面では、`useMutation` が返す `action` を `useActionState` に渡す。`isPending` は再取得が終わるまで続くので、一覧が新しいデータになるのと同時に、ボタンを押せるようになる。
 
 ```tsx
+const newTodoSchema = v.object({ title: v.string() });
+
 function AddTodoForm() {
   const { action } = useMutation(addTodo);
   const [result, add, isPending] = useActionState(action, null);
+
   return (
     <form
       action={(formData) => {
-        const title = String(formData.get("title"));
+        const { title } = v.parse(newTodoSchema, Object.fromEntries(formData));
         add({
           input: { title },
           optimistic: ({ set }) => {
@@ -426,7 +460,9 @@ function AddTodoForm() {
       }}
     >
       <input name="title" />
-      <button disabled={isPending}>{isPending ? "Adding todo..." : "Create Todo"}</button>
+      <button type="submit" disabled={isPending}>
+        {isPending ? "Adding todo..." : "Create Todo"}
+      </button>
       {result?.error && <ErrorMessage error={result.error} />}
     </form>
   );
@@ -438,11 +474,13 @@ function AddTodoForm() {
 ```tsx
 function TodoList({ filters }: { filters: string }) {
   const { data: todos, confirmed } = useQuery(todoQueries.list(filters));
+  const confirmedTodos = new Set(confirmed);
+
   return (
     <ul>
       {todos.map((todo) => {
         return (
-          <li key={todo.id} style={{ opacity: confirmed.includes(todo) ? 1 : 0.5 }}>
+          <li key={todo.id} style={{ opacity: confirmedTodos.has(todo) ? 1 : 0.5 }}>
             {todo.title}
             <ToggleTodoButton todo={todo} />
           </li>
@@ -458,15 +496,18 @@ function TodoList({ filters }: { filters: string }) {
 ```tsx
 const { mutate: add } = useMutation(addTodo);
 const navigate = useNavigate();
+
 return (
   <Form
     of={form}
     onSubmit={async (values) => {
       const result = await add({ input: values });
+
       if (result.success) {
         navigate({ to: "/todos/$todoId", params: { todoId: String(result.data.id) } });
       } else if (result.error.kind === "validation") {
         const titleErrors = result.error.fields.title;
+
         if (titleErrors) {
           setErrors(form, { path: ["title"], errors: titleErrors });
         }
@@ -484,24 +525,30 @@ return (
 
 ```tsx
 import { ErrorBoundary } from "react-error-boundary";
+import type { FallbackProps } from "react-error-boundary";
+
+function TodoListError({ resetErrorBoundary }: FallbackProps) {
+  return (
+    <div>
+      There was an error!
+      <button type="button" onClick={resetErrorBoundary}>
+        Try again
+      </button>
+    </div>
+  );
+}
 
 function TodoListPage({ filters }: { filters: string }) {
   const client = useQueryClient();
+
   return (
     <>
       <AddTodoForm />
       <ErrorBoundary
         onReset={() => {
-          client.invalidate();
+          void client.invalidate();
         }}
-        fallbackRender={({ resetErrorBoundary }) => {
-          return (
-            <div>
-              There was an error!
-              <button onClick={resetErrorBoundary}>Try again</button>
-            </div>
-          );
-        }}
+        FallbackComponent={TodoListError}
       >
         <Suspense fallback={<TodoListSkeleton />}>
           <TodoList filters={filters} />
@@ -520,6 +567,7 @@ function TodoListPage({ filters }: { filters: string }) {
 // vitest.setup.ts
 vi.mock(import("./src/api"), async (importOriginal) => {
   const mod = await importOriginal();
+
   return { ...mod, api: mod.api.extend({ retry: 0 }) };
 });
 
@@ -532,9 +580,11 @@ export const server = setupServer(
 beforeAll(() => {
   server.listen();
 });
+
 afterEach(() => {
   server.resetHandlers();
 });
+
 afterAll(() => {
   server.close();
 });
@@ -543,25 +593,26 @@ afterAll(() => {
 ```tsx
 async function renderWithClient(ui: ReactElement) {
   const client = makeQueryClient();
+
   return await act(() => {
     return render(<QueryProvider client={client}>{ui}</QueryProvider>);
   });
 }
 
 describe("query component", () => {
-  test("successful query component", async () => {
+  it("successful query component", async () => {
     await renderWithClient(<TodoListPage filters="all" />);
-    expect(await screen.findByText(/do laundry/i)).toBeInTheDocument();
+    await expect(screen.findByText(/do laundry/iu)).resolves.toBeInTheDocument();
   });
 
-  test("failure query component", async () => {
+  it("failure query component", async () => {
     server.use(
       http.get("*", () => {
         return HttpResponse.error();
       })
     );
     await renderWithClient(<TodoListPage filters="all" />);
-    expect(await screen.findByText(/there was an error/i)).toBeInTheDocument();
+    await expect(screen.findByText(/there was an error/iu)).resolves.toBeInTheDocument();
   });
 });
 ```
@@ -1035,13 +1086,13 @@ todoQueries                       ← 根 (名前空間)
 - 押した場所で未確定を示すだけなら、`useTransition` の `isPending` で足りる
 - 押した場所と別の場所で示すときは、`useQuery` が返す `confirmed` と比べる。`confirmed` には、元のデータが入る (API の例の `TodoList`)
   - React のドキュメント (`useOptimistic` の「[I don't know if my optimistic update is pending]」) は、`useOptimistic` に渡した値と楽観的な値を、`optimistic !== value` で比べる方法を挙げている。この設計では、`useOptimistic` に渡す値が元のデータで、`useQuery` はそれを `confirmed` として返す
-  - 比べる単位は、アプリが選ぶ。例: エントリは `todo !== confirmed`、項目は `confirmed.includes(todo)`、プロパティは `todo.done !== confirmed.done`。API の例では TanStack の「[Via the UI]」の例と同じく、`opacity: 0.5` で半透明にする
+  - 比べる単位は、アプリが選ぶ。例: エントリは `todo !== confirmed`、項目は `new Set(confirmed).has(todo)`、プロパティは `todo.done !== confirmed.done`。API の例では TanStack の「[Via the UI]」の例と同じく、`opacity: 0.5` で半透明にする
   - 楽観的な値がなければ、`data` と `confirmed` は同じオブジェクトになる。`confirmed` と `data` は同じ描画の値なので、未確定の印は楽観的な値と同じ描画で消える
   - `confirmed` には、その描画で `useQuery` が使っているキャッシュのデータが入る。キャッシュには楽観的な値を書かないので、`confirmed` は楽観的な値を含まない。`client.get()` はキャッシュの最新のデータを返すので、Action の実行中は `confirmed` と違うことがある (キャッシュの変更の届け方の節)
   - そのエントリにサーバーの値が届いた後に表示した `useQuery` では、ミューテーションの変更は届いた値に入っているので、`confirmed` にも入る。そのため、前から表示しているコンポーネントでは未確定の印が付き、新しく表示したものでは付かない。実行中の Action がすべて終わると揃う (キャッシュの変更の届け方の節)
   - `data` と比べるのは、同じ `useQuery` が返した `confirmed` だけにする。一覧と詳細は別のエントリで、データを別々に持つ。そのため、一覧の todo を詳細の `confirmed` と比べると、確定していても未確定に見えることがある
-  - 項目単位の比較は、updater が変えないオブジェクトをそのまま返すことに頼る。`map`、`filter`、スプレッドで書いた updater は、変えないオブジェクトをそのまま返す。ライブラリは楽観的な値に構造共有をかけず、updater が返したオブジェクトをそのまま `data` にする
-  - `select` を使うと、`confirmed` は `select` の前の値になり、`data` と形が違う。`select` の結果には構造共有がかかるので、行が写しに置き換わることがある。そのため、`includes` では比べられない。id で探して、プロパティを比べる
+  - 項目単位の比較は、updater が変えないオブジェクトをそのまま返すことに頼る。`map`、`flatMap`、`filter`、スプレッドで書いた updater は、変えないオブジェクトをそのまま返す。ライブラリは楽観的な値に構造共有をかけず、updater が返したオブジェクトをそのまま `data` にする
+  - `select` を使うと、`confirmed` は `select` の前の値になり、`data` と形が違う。`select` の結果には構造共有がかかるので、行が写しに置き換わることがある。そのため、同じオブジェクトかどうかでは比べられない。id で探して、プロパティを比べる
   - TanStack は、別のコンポーネントでは `useMutationState` でミューテーションの `variables` を読む。この設計はミューテーションの状態を読む hook を持たない
   - React のドキュメントと [uhyo「Async React時代の宣言的UI 3」]は、楽観的な値に `sending: true` や `pending: true` の目印を足す。この設計で目印を足すには、データの型にそのプロパティが要る。`confirmed` と比べれば、目印は要らない
 - 追加した todo には仮の id `-1` を入れる。まだサーバーにない todo を、切り替えられないようにするため (API の例の `ToggleTodoButton`)。fate の `insert` の例も仮の id を使う
