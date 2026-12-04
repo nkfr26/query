@@ -128,13 +128,13 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 
 ## Q5 ミューテーション
 
-- [ ] 依存: Q4
-- [ ] 触るファイル: `src/core/mutation.ts`、`src/react/use-mutation.ts`、`src/index.ts`、`tests/**/mutation*`、`examples/todos/mutations.ts`、`tests/bundle/fixtures/with-mutation.ts`
-- [ ] 変更: `defineMutation`、`Register` の `mutationError`、`MutationError`、`MutationResult`、`useMutation` (`mutate` と `action`、`"reset"`)、`client.mutate` を作る (SPEC「ミューテーションの定義」「ミューテーション」「ミューテーションのエラー」)。流れの 2〜6 を作り、1 (楽観的な値) は Q6 に回す。既定の invalidate (すべて) と定義の `staleTime: Infinity` の除外、`updates` で書いたエントリの除外、再取得を待ってから終わること、`clear()` の前に始まったミューテーションがキャッシュを変えないこと、`toError` の使い分けとエスカレート、アプリの関数が throw したときの `reportError` を含む。`defineMutation` に `#__NO_SIDE_EFFECTS__` を付ける
-- [ ] 見える結果: SPEC の `AddTodoForm` (`optimistic` を除く) と Formisch の例が動く
-- [ ] 単体: `isPending` が false になる commit で、一覧が新しいデータになっている。`toError` が throw すると Error Boundary に届き、promise も reject する。`toError` を登録した型では `mutations.toError` を省くとエラーになる。`input` のあるミューテーションを `add()` と呼ぶとエラーになる
-- [ ] 実ブラウザ: `AddTodoForm` で追加すると、ボタンが押せるようになる描画と、一覧に追加した todo が出る描画が同じになる
-- [ ] 性能: `query-only.ts` にミューテーションの目印が入らない。`query-only.ts` と同じモジュールで `defineMutation` を呼んで使わない入口でも、目印が入らない
+- [x] 依存: Q4
+- [x] 触るファイル: `src/core/mutation.ts`、`src/react/use-mutation.ts`、`src/index.ts`、`tests/**/mutation*`、`examples/todos/mutations.ts`、`tests/bundle/fixtures/with-mutation.ts`
+- [x] 変更: `defineMutation`、`Register` の `mutationError`、`MutationError`、`MutationResult`、`useMutation` (`mutate` と `action`、`"reset"`)、`client.mutate` を作る (SPEC「ミューテーションの定義」「ミューテーション」「ミューテーションのエラー」)。流れの 2〜6 を作り、1 (楽観的な値) は Q6 に回す。既定の invalidate (すべて) と定義の `staleTime: Infinity` の除外、`updates` で書いたエントリの除外、再取得を待ってから終わること、`clear()` の前に始まったミューテーションがキャッシュを変えないこと、`toError` の使い分けとエスカレート、アプリの関数が throw したときの `reportError` を含む。`defineMutation` に `#__NO_SIDE_EFFECTS__` を付ける
+- [x] 見える結果: SPEC の `AddTodoForm` (`optimistic` を除く) と Formisch の例が動く
+- [x] 単体: `isPending` が false になる commit で、一覧が新しいデータになっている。`toError` が throw すると Error Boundary に届き、promise も reject する。`toError` を登録した型では `mutations.toError` を省くとエラーになる。`input` のあるミューテーションを `add()` と呼ぶとエラーになる
+- [x] 実ブラウザ: `AddTodoForm` で追加すると、ボタンが押せるようになる描画と、一覧に追加した todo が出る描画が同じになる
+- [x] 性能: `query-only.ts` にミューテーションの目印が入らない。`query-only.ts` と同じモジュールで `defineMutation` を呼んで使わない入口でも、目印が入らない。`query-only.ts` は 2348 bytes、ミューテーションを使う入口は 2699 bytes
 
 ## Q6 楽観的更新 (書き手のレビュー待ち)
 
@@ -173,8 +173,6 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 
 ## まだ確かめていないこと
 
-- `use()` に同じ promise を渡し続けたときの、マウント前の suspend と1秒の規則の組み合わせ (Q4 で確かめる)
 - 楽観的な値を持つ `useQuery` が、`clear()` の後に実行中の Action が終わるまで fallback を出すこと (SPEC「Suspense 前提」。Q6 で確かめる)
-- rolldown が `#__NO_SIDE_EFFECTS__` を読んで、使わない `defineMutation(...)` の呼び出しを消すこと (Q5 で確かめる)
 - happy-dom と Chromium で描画の順番が同じこと (各単位の実ブラウザの項目で確かめる)
 - ストリーミング SSR で、データがブラウザの hydrate より先にキャッシュに入ること (Q8 で確かめる)
