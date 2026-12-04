@@ -1,4 +1,4 @@
-import { Suspense, useTransition } from "react";
+import { Suspense, useState, useTransition } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
@@ -334,28 +334,56 @@ describe("optimistic updates", () => {
     click();
     await settle();
     const modalLog: string[] = [];
-    mount(
-      <QueryProvider client={client}>
-        <CommitLog log={modalLog}>
+
+    function Modal() {
+      const [ticks, setTicks] = useState(0);
+
+      return (
+        <>
           <Letter entry={letters.letter(2)} />
+          <button
+            type="button"
+            onClick={() => {
+              setTicks(ticks + 1);
+            }}
+          >
+            {`ticks=${ticks}`}
+          </button>
+        </>
+      );
+    }
+
+    const modal = mount(
+      <QueryProvider client={client}>
+        <CommitLog log={modalLog} selector="p, button">
+          <Modal />
         </CommitLog>
       </QueryProvider>
     );
+
     await settle();
 
-    expect(new Set(modalLog)).toStrictEqual(new Set(["data=B* confirmed=B fetching=false"]));
+    expect(new Set(modalLog)).toStrictEqual(
+      new Set(["data=B* confirmed=B fetching=false | ticks=0"])
+    );
 
     sent.resolve(null);
     await vi.waitFor(() => {
       expect(calls).toHaveLength(2);
     });
-    calls[0]?.resolve("A2");
     calls[1]?.resolve("B2");
+    await settle();
+    modal.querySelector("button")?.click();
+    await settle();
+
+    expect(modalLog.at(-1)).toBe("data=B* confirmed=B fetching=true | ticks=1");
+
+    calls[0]?.resolve("A2");
     await vi.waitFor(() => {
-      expect(modalLog.at(-1)).toBe("data=B2 confirmed=B2 fetching=false");
+      expect(modalLog.at(-1)).toBe("data=B2 confirmed=B2 fetching=false | ticks=1");
     });
 
-    expect(modalLog).not.toContain("data=B confirmed=B fetching=false");
+    expect(modalLog.join("\n")).not.toContain("data=B confirmed=B");
   });
 
   it("applies the updaters to every element of useQueries that a definition covers", async () => {
@@ -581,8 +609,8 @@ describe("optimistic updates", () => {
 
       const { mutate } = useMutation(rename);
 
-      const sameItems = data.every((item, index) => {
-        return item === confirmed[index];
+      const sameItems = confirmed.every((item, index) => {
+        return item === data[index];
       });
 
       return (
@@ -593,7 +621,12 @@ describe("optimistic updates", () => {
               input: "B",
               optimistic: ({ set }) => {
                 set(listQueries.list(), (old) => {
-                  return [...old, { id: 2 }];
+                  return [
+                    ...old.map((item) => {
+                      return { ...item };
+                    }),
+                    { id: 3 },
+                  ];
                 });
               },
             });
@@ -891,6 +924,48 @@ describe("when updaters stop reaching new components", () => {
     expect(whileRunning).toBe("loading | pending=true");
     expect(log.at(-1)).toBe("data=Z confirmed=Z fetching=false | pending=false");
     expect(log).not.toContain("data=Z* confirmed=Z fetching=false | pending=true");
+  });
+
+  it("does not apply a prediction from before clear() to the data fetched after it", async () => {
+    const { letters, calls } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+
+    const { log, click } = render(client, letters.letter(1), {
+      rename,
+      optimistic: ({ set }) => {
+        set(letters.letter(1), star);
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click();
+    await settle();
+    client.clear();
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    calls[0]?.resolve("Z");
+    await settle();
+    void client.invalidate(letters.letter(1));
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(2);
+    });
+    await settle();
+
+    expect(log.at(-1)).toBe("data=Z confirmed=Z fetching=true | pending=true");
+
+    calls[1]?.resolve("Z2");
+    sent.resolve(null);
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=Z2 confirmed=Z2 fetching=false | pending=false");
+    });
+
+    expect(log.join("\n")).not.toContain("Z*");
   });
 });
 
