@@ -1001,7 +1001,7 @@ todoQueries                       ← 根 (名前空間)
   - 関数かオブジェクトかで見分けられるので、型の推論は崩れない
 - `input` のないミューテーションは呼び出しのオブジェクトを省略できる。例: `clearCompleted()`、`clearCompleted({ optimistic })`、`client.mutate(clearCompletedTodos)`
   - `input` のないクエリのエントリを `labelQueries.list()` と引数なしで作るのと揃える
-  - 省略できるのは、`fn` が引数を持たず、`input` の型が `void` のときだけ。`input` のあるミューテーションを `add()` と呼ぶと、型エラーになる
+  - 省略できるのは、`input` の型が `undefined` を受け付けるときだけ。`fn` が引数を持たないときと、省略できる引数を持つときが当たる。`input` が必須のミューテーションを `add()` と呼ぶと、型エラーになる
   - `action` を渡した `useActionState` の dispatch を引数なしで呼ぶと、Action は `undefined` を受け取る。ライブラリはこれをオプションなしとして扱う
   - fate は、Action や transition の中では `input` がなくても `increment({})` と書かせる。fate の Action がオプションのオブジェクトを受け取る形で決まっているため。この設計は `undefined` をオプションなしとして扱うので、空のオブジェクトは要らない
 - 成功した後は、既定ですべてのエントリを invalidate する ([TkDodo #25] の勧め)。再取得するのは表示中か取得中のエントリだけで、ほかは stale にする (取得の節)
