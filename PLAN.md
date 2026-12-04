@@ -138,13 +138,13 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 
 ## Q6 楽観的更新 (書き手のレビュー待ち)
 
-- [ ] 依存: Q5
-- [ ] 触るファイル: `src/core/optimistic.ts`、`src/core/mutation.ts`、`src/react/use-query.ts`、`src/react/use-queries.ts`、`tests/**/optimistic*`、`examples/todos/**`
-- [ ] 変更: ミューテーションの流れの 1 と、updater の置き場、`useQuery` での受け取り (`useOptimistic` と、ミューテーションが終わるまで続く自分の transition)、`confirmed` を作る (SPEC「楽観的更新」)。`optimistic` の `set` が指すエントリを必ず invalidate すること、updater を捨てる3つの時点、updater が throw したときに当てずに続けることを含む
-- [ ] 見える結果: SPEC の `ToggleTodoButton`、`AddTodoForm`、`TodoList` が動き、未確定の todo が半透明になる
-- [ ] 単体: 実験の「呼び出し側が `useTransition` の中」と「transition の外」の commit の並びを、テストで再現する。`fn` が失敗すると元の値に戻る。再取得が失敗すると、ミューテーションが終わった時点で元の値に戻る。ミューテーションの途中でマウントした部品にも updater が当たる
-- [ ] 実ブラウザ: `TodoList` で完了を切り替えると、すぐに半透明で切り替わる。そのあと元の値に戻る commit を挟まずに、サーバーの値と不透明の表示に変わる
-- [ ] 性能: `query-only.ts` の増分は、楽観的な値を受け取る処理の分だけになる (SPEC「バンドルに入る処理」)。増分を記録する
+- [x] 依存: Q5
+- [x] 触るファイル: `src/core/optimistic.ts`、`src/core/mutation.ts`、`src/react/use-query.ts`、`src/react/use-queries.ts`、`tests/**/optimistic*`、`examples/todos/**`
+- [x] 変更: ミューテーションの流れの 1 と、updater の置き場、`useQuery` での受け取り (`useOptimistic` と、ミューテーションが終わるまで続く自分の transition)、`confirmed` を作る (SPEC「楽観的更新」)。`optimistic` の `set` が指すエントリを必ず invalidate すること、updater を捨てる3つの時点、updater が throw したときに当てずに続けることを含む
+- [x] 見える結果: SPEC の `ToggleTodoButton`、`AddTodoForm`、`TodoList` が動き、未確定の todo が半透明になる
+- [x] 単体: 実験の「呼び出し側が `useTransition` の中」と「transition の外」の commit の並びを、テストで再現する。`fn` が失敗すると元の値に戻る。再取得が失敗すると、ミューテーションが終わった時点で元の値に戻る。ミューテーションの途中でマウントした部品にも updater が当たる
+- [x] 実ブラウザ: `TodoList` で完了を切り替えると、すぐに半透明で切り替わる。そのあと元の値に戻る commit を挟まずに、サーバーの値と不透明の表示に変わる
+- [x] 性能: `query-only.ts` の増分は、楽観的な値を受け取る処理の分だけになる (SPEC「バンドルに入る処理」)。増分を記録する。2348 bytes から 2551 bytes (+203)。ミューテーションの目印は入らない
 
 ## Q7 無限スクロール
 
@@ -173,6 +173,5 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 
 ## まだ確かめていないこと
 
-- 楽観的な値を持つ `useQuery` が、`clear()` の後に実行中の Action が終わるまで fallback を出すこと (SPEC「Suspense 前提」。Q6 で確かめる)
 - happy-dom と Chromium で描画の順番が同じこと (各単位の実ブラウザの項目で確かめる)
 - ストリーミング SSR で、データがブラウザの hydrate より先にキャッシュに入ること (Q8 で確かめる)
