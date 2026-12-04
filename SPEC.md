@@ -1002,7 +1002,7 @@ todoQueries                       ← 根 (名前空間)
 - `input` のないミューテーションは呼び出しのオブジェクトを省略できる。例: `clearCompleted()`、`clearCompleted({ optimistic })`、`client.mutate(clearCompletedTodos)`
   - `input` のないクエリのエントリを `labelQueries.list()` と引数なしで作るのと揃える
   - 省略できるのは、`input` の型が `undefined` を受け付けるときだけ。`fn` が引数を持たないときと、省略できる引数を持つときが当たる。`input` が必須のミューテーションを `add()` と呼ぶと、型エラーになる
-  - `action` を渡した `useActionState` の dispatch を引数なしで呼ぶと、Action は `undefined` を受け取る。ライブラリはこれをオプションなしとして扱う
+  - `action` を渡した `useActionState` の dispatch に `undefined` を渡すと、Action は `undefined` を受け取る。ライブラリはこれをオプションなしとして扱う。React の型ではこの dispatch の引数は省けない
   - fate は、Action や transition の中では `input` がなくても `increment({})` と書かせる。fate の Action がオプションのオブジェクトを受け取る形で決まっているため。この設計は `undefined` をオプションなしとして扱うので、空のオブジェクトは要らない
 - 成功した後は、既定ですべてのエントリを invalidate する ([TkDodo #25] の勧め)。再取得するのは表示中か取得中のエントリだけで、ほかは stale にする (取得の節)
   - 範囲を細かく決めると、書き忘れたときに古いデータが残り、気づきにくい。機能が増えると、後から「別のデータも再取得が要った」と分かり、すべてのミューテーションを見直すことになる。すべてを既定にすれば、書き忘れても余分に取得するだけで表示は正しい
@@ -1119,7 +1119,8 @@ todoQueries                       ← 根 (名前空間)
   - あわせて promise も元のエラーで reject する。解決しない promise は残さない
   - `client.mutate()` はフックではないので、reject するだけ
 - `fn` と `toError` のほかにアプリが渡した関数が throw した場合は、アプリのバグとして扱う。既定の動きに戻し、エラーは `reportError` で報告する。React も、Error Boundary に届けられないエラーをこの方法で報告する。アプリにバグがあっても、`MutationResult` がサーバーの結果を表すようにするため
-  - `optimistic` の updater が throw したら、その updater を当てずに、ミューテーションを続ける。updater は描画の中で呼ばれるので、ライブラリが catch しないと Error Boundary に届く。React は描画のたびに updater を当て直すので、呼び出し側が待っていない場面でも throw することがある
+  - `optimistic` の関数そのものが throw したら、楽観的な値を出さずにミューテーションを送る。updater がないので、対象のエントリを必ず invalidate する扱いもしない
+  - `optimistic` の updater が throw したら、その updater を当てずに、ミューテーションを続ける。updater は描画の中で呼ばれるので、ライブラリが catch しないと Error Boundary に届く。React は描画のたびに updater を当て直すので、呼び出し側が待っていない場面でも throw することがある。同じ updater の報告は1回にする。描画のたびに報告すると、同じエラーが何度も届くため
   - `updates` か、関数で書いた `invalidates` が throw したら、ミューテーションは成功のまま、既定の invalidate (すべて) に戻す
 - `Register` のキーは `mutationError`、エラーの型は `MutationError`、結果の型は `MutationResult` とする
   - TanStack の `defaultError` はクエリとミューテーションの両方に効く型宣言なので、同じ名前にすると誤解を招く
