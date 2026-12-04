@@ -8,7 +8,7 @@ import type { Fetch, Settled, Snapshot } from "../core/record.ts";
 import { report } from "../core/report.ts";
 import { share } from "../core/share.ts";
 import { ENTRY, INTERNAL } from "../core/types.ts";
-import type { QueryBehavior, QueryEntry } from "../core/types.ts";
+import type { InfiniteQueryEntry, QueryBehavior, QueryEntry } from "../core/types.ts";
 import { useQueryClient } from "./provider.tsx";
 
 export interface QueryResult<D, C = D> {
@@ -488,11 +488,22 @@ export function useResults(
   });
 }
 
-export function useQueries<const T extends readonly unknown[]>(entries: {
-  readonly [K in keyof T]: QueryEntry<T[K]>;
-}): { readonly [K in keyof T]: QueryResult<T[K]> } {
-  // SAFETY: each result reads the data of the entry at the same position, and the mapped type gives
-  // that entry's data type to the result.
+type ResultOf<E> =
+  E extends InfiniteQueryEntry<infer T>
+    ? InfiniteQueryResult<T>
+    : E extends QueryEntry<infer T>
+      ? QueryResult<T>
+      : never;
+
+type OnlyEntryProperties<E> = {
+  readonly [P in keyof E]: P extends typeof ENTRY | "staleTime" ? E[P] : never;
+};
+
+export function useQueries<const E extends readonly QueryEntry[]>(
+  entries: E & { readonly [K in keyof E]: OnlyEntryProperties<E[K]> }
+): { readonly [K in keyof E]: ResultOf<E[K]> } {
+  // SAFETY: each result reads the data of the entry at the same position, and has fetchNextPage and
+  // hasNextPage when that entry is infinite, as ResultOf says.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return useResults(entries, undefined) as { readonly [K in keyof T]: QueryResult<T[K]> };
+  return useResults(entries, undefined) as { readonly [K in keyof E]: ResultOf<E[K]> };
 }

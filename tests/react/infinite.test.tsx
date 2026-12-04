@@ -4,7 +4,7 @@ import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
 import { projectQueries } from "../../examples/todos/queries.ts";
 import type { ProjectPage } from "../../examples/todos/types.ts";
-import { defineQueries, infinite, QueryProvider, useQuery } from "../../src/index.ts";
+import { defineQueries, infinite, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
 import type { InfiniteData, InfiniteQueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { mount } from "../support/mount.tsx";
@@ -383,6 +383,15 @@ describe("infinite query types", () => {
       expectTypeOf(todo.fetchNextPage).toBeFunction();
       // @ts-expect-error a plain entry has no next page
       expectTypeOf(todo.hasNextPage).toBeBoolean();
+
+      const [listed, pages] = useQueries([todoQueries.detail(1), projectQueries.list()]);
+
+      expectTypeOf(listed.data).toEqualTypeOf<{ id: number }>();
+      expectTypeOf(pages.data).toEqualTypeOf<InfiniteData<ProjectPage, number>>();
+      expectTypeOf(pages.fetchNextPage).toEqualTypeOf<() => Promise<void>>();
+      expectTypeOf(pages.hasNextPage).toEqualTypeOf<boolean>();
+      // @ts-expect-error a plain element has no next page
+      expectTypeOf(listed.fetchNextPage).toBeFunction();
     };
 
     expectTypeOf(useTypeChecks).toBeFunction();
