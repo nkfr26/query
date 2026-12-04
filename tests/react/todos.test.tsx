@@ -1,8 +1,7 @@
-/* oxlint-disable vitest/consistent-test-it, vitest/require-top-level-describe, vitest/prefer-expect-resolves, require-unicode-regexp, anti-slop/require-readable-spacing -- kept as written in SPEC.md */
 import { act, render, screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { ReactElement } from "react";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { makeQueryClient } from "../../examples/todos/api.ts";
 import { TodoListPage } from "../../examples/todos/todo-list-page.tsx";
@@ -11,24 +10,25 @@ import { server } from "./vitest.setup.ts";
 
 async function renderWithClient(ui: ReactElement) {
   const client = makeQueryClient();
+
   return await act(() => {
     return render(<QueryProvider client={client}>{ui}</QueryProvider>);
   });
 }
 
 describe("query component", () => {
-  test("successful query component", async () => {
+  it("successful query component", async () => {
     await renderWithClient(<TodoListPage filters="all" />);
-    expect(await screen.findByText(/do laundry/i)).toBeInTheDocument();
+    await expect(screen.findByText(/do laundry/iu)).resolves.toBeInTheDocument();
   });
 
-  test("failure query component", async () => {
+  it("failure query component", async () => {
     server.use(
       http.get("*", () => {
         return HttpResponse.error();
       })
     );
     await renderWithClient(<TodoListPage filters="all" />);
-    expect(await screen.findByText(/there was an error/i)).toBeInTheDocument();
+    await expect(screen.findByText(/there was an error/iu)).resolves.toBeInTheDocument();
   });
 });

@@ -1,4 +1,3 @@
-/* oxlint-disable no-shadow, no-inline-comments, no-warning-comments -- the example is kept as written in SPEC.md */
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import {
@@ -81,14 +80,20 @@ describe("the client methods example in SPEC.md", () => {
 
     // returns cached data if fresh, otherwise fetches
     await client.query(todoQueries.detail(1));
-    // prefetch. swallow errors here, because usually they will fetch again in `useQuery`
-    client.query(todoQueries.detail(1)).catch(() => {});
+
+    // prefetch
+    client.query(todoQueries.detail(1)).catch(() => {
+      // swallow errors here, because usually they will fetch again in `useQuery`
+    });
+
     // uses cached data even if it is old
     await client.query({ ...todoQueries.detail(1), staleTime: Infinity });
 
     // one method covers `getQueryData` and `getQueriesData` in TanStack Query
-    client.get(todoQueries.detail(1)); // Todo | undefined
-    client.get(todoQueries.detail); // [entry, Todo][]
+    // an entry gives `Todo | undefined`, and a definition gives `[entry, Todo][]`
+    client.get(todoQueries.detail(1));
+
+    client.get(todoQueries.detail);
 
     expectTypeOf(client.get(todoQueries.detail(1))).toEqualTypeOf<Todo | undefined>();
     expectTypeOf(client.get(todoQueries.detail)).toEqualTypeOf<
@@ -97,17 +102,23 @@ describe("the client methods example in SPEC.md", () => {
 
     // one method covers `setQueryData` and `setQueriesData` in TanStack Query
     client.set(todoQueries.detail(1), todo);
+
     client.set(todoQueries.list, (old) => {
-      return old.filter((todo) => {
-        return todo.id !== deletedId;
+      return old.filter((item) => {
+        return item.id !== deletedId;
       });
     });
 
-    // resolves once the refetch settles, and never rejects
-    await client.invalidate(); // invalidate every query in the cache
+    // invalidate every query in the cache
+    // the promise resolves once the refetch settles, and never rejects
+    await client.invalidate();
+
     await client.invalidate(todoQueries);
+
     await client.invalidate(todoQueries.list);
+
     await client.invalidate(todoQueries.detail(1));
+
     await client.invalidate(todoQueries.list, {
       predicate: ({ input }) => {
         return input !== filters;
