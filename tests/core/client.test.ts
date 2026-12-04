@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
-import { INTERNAL } from "../../src/core/types.ts";
-import { createQueryClient, defineQueries } from "../../src/index.ts";
+import { hydrate } from "../../src/core/hydration.ts";
+import { ENTRY, INTERNAL } from "../../src/core/types.ts";
+import { createQueryClient, defineMutation, defineQueries } from "../../src/index.ts";
 import type { QueryClient, QueryClientOptions, QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 
@@ -163,6 +164,28 @@ describe("client.query", () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
+  it("fetches an entry whose fetch failed, even with staleTime Infinity", async () => {
+    let fail = true;
+
+    const todoQueries = defineQueries("todos", {
+      detail: (id: number) => {
+        if (fail) {
+          throw new Error("500 Internal Server Error");
+        }
+
+        return todo(id);
+      },
+    });
+
+    const client = createTestClient();
+    await expect(client.query(todoQueries.detail(1))).rejects.toThrow(Error);
+    fail = false;
+
+    await expect(
+      client.query({ ...todoQueries.detail(1), staleTime: Infinity })
+    ).resolves.toStrictEqual(todo(1));
+  });
+
   it("rejects with the original error when fn fails", async () => {
     const error = new Error("404 Not Found");
 
@@ -175,7 +198,7 @@ describe("client.query", () => {
     await expect(createTestClient().query(todoQueries.detail(1))).rejects.toBe(error);
   });
 
-  it("treats fn returning undefined as a failure", async () => {
+  it("treats fn returning undefined as a failure that names the entry", async () => {
     const onError = vi.fn<OnError>();
 
     const todoQueries = defineQueries("todos", {
@@ -188,7 +211,7 @@ describe("client.query", () => {
 
     const client = createTestClient({ queries: { onError } });
 
-    await expect(client.query(todoQueries.detail(1))).rejects.toThrow(Error);
+    await expect(client.query(todoQueries.detail(1))).rejects.toThrow('["todos","detail",1]');
     expect(client.get(todoQueries.detail(1))).toBeUndefined();
     expect(onError).toHaveBeenCalledOnce();
   });
@@ -334,6 +357,18 @@ describe("aborting a running fetch", () => {
 
     expect(fn).toHaveBeenCalledOnce();
     expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "written"));
+  });
+
+  it("clear rejects a waiter for the refetch of an entry with data", async () => {
+    const { fn } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+
+    const waiter = client.query(todoQueries.detail(1));
+    client.clear();
+
+    await expect(waiter).rejects.toThrow(expect.objectContaining({ name: "AbortError" }));
   });
 
   it("clear aborts, rejects waiters, and keeps earlier fetches out of the cache", async () => {
@@ -518,6 +553,51 @@ describe("client.get and client.set", () => {
     expect(client.get(todoQueries.list("missing"))).toBeUndefined();
   });
 
+  it("writes no undefined, so the entry keeps its data", () => {
+    const findTodo = (id: number) => {
+      return [todo(1)].find((item) => {
+        return item.id === id;
+      });
+    };
+
+    const todoQueries = defineQueries("todos", { detail: findTodo });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+
+    client.set(todoQueries.detail(1), undefined);
+    client.set(todoQueries.detail, (_old, { input }) => {
+      return findTodo(input + 1);
+    });
+
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
+  });
+
+  it("lets updates write undefined without losing the invalidates of the mutation", async () => {
+    const fn = vi.fn<(id: number) => Todo | undefined>(fetchTodo);
+    const todoQueries = defineQueries("todos", { detail: fn });
+
+    const forget = defineMutation({
+      fn: (id: number) => {
+        return id;
+      },
+      invalidates: [],
+      updates: ({ data, set }) => {
+        set(todoQueries.detail(data), undefined);
+      },
+    });
+
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    observe(client, todoQueries.detail(1));
+
+    await expect(client.mutate(forget, { input: 1 })).resolves.toStrictEqual({
+      success: true,
+      data: 1,
+    });
+    expect(fn).not.toHaveBeenCalled();
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
+  });
+
   it("keeps unchanged parts of refetched data as the same objects", async () => {
     let titles = ["Do Laundry", "Buy Milk"];
 
@@ -601,6 +681,133 @@ describe("gcTime", () => {
     expect(client.get(todoQueries.detail(1))).toBeUndefined();
   });
 
+  it("never removes an entry within gcTime of writing it", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 1000 } });
+    const client = createTestClient();
+
+    client.set(todoQueries.detail(1), todo(1));
+    vi.advanceTimersByTime(500);
+    client.set(todoQueries.detail(1), todo(1, "second"));
+    vi.advanceTimersByTime(700);
+    client.set(todoQueries.detail(1), todo(1, "third"));
+    vi.advanceTimersByTime(300);
+
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "third"));
+  });
+
+  it("keeps an entry written after clear for its full gcTime", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 1000 } });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    vi.advanceTimersByTime(500);
+
+    client.clear();
+    client.set(todoQueries.detail(1), todo(1, "after clear"));
+    vi.advanceTimersByTime(999);
+
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "after clear"));
+  });
+
+  it("keeps a shown entry that is written while it is shown", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 1000 } });
+    const client = createTestClient();
+    const { unobserve } = observe(client, todoQueries.detail(1));
+
+    client.set(todoQueries.detail(1), todo(1));
+    vi.advanceTimersByTime(60 * 1000);
+
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
+    unobserve();
+  });
+
+  it("keeps an unshown entry whose refetch outlasts gcTime, with the result", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: { fn, gcTime: 1000 } });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    vi.advanceTimersByTime(500);
+
+    const refetch = client.query(todoQueries.detail(1));
+    vi.advanceTimersByTime(1000);
+    calls[0]?.resolve(todo(1, "refetched"));
+    await refetch;
+
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "refetched"));
+  });
+
+  it("keeps an entry that stops being shown while it is fetched, with the result", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: { fn, gcTime: 1000 } });
+    const client = createTestClient();
+    const { unobserve } = observe(client, todoQueries.detail(1));
+
+    const fetched = client.query(todoQueries.detail(1));
+    unobserve();
+    vi.advanceTimersByTime(1000);
+    calls[0]?.resolve(todo(1));
+    await fetched;
+
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
+  });
+
+  it("removes an unshown entry with data after its refetch fails", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: { fn, gcTime: 1000 } });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+
+    const refetch = client.query(todoQueries.detail(1));
+    calls[0]?.reject(new Error("500 Internal Server Error"));
+    await expect(refetch).rejects.toThrow(Error);
+    vi.advanceTimersByTime(60 * 1000);
+
+    expect(client.get(todoQueries.detail(1))).toBeUndefined();
+  });
+
+  it("counts gcTime again from data the server sends for a cached entry", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 1000 } });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    vi.advanceTimersByTime(600);
+
+    hydrate(client, [
+      { key: todoQueries.detail(1)[ENTRY].key, data: todo(1, "sent"), updatedAt: Date.now() },
+    ]);
+    vi.advanceTimersByTime(999);
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "sent"));
+    vi.advanceTimersByTime(1);
+    expect(client.get(todoQueries.detail(1))).toBeUndefined();
+  });
+
+  it("removes data from the server that is never read, the client gcTime after it arrives", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 1000 } });
+    const client = createTestClient({ queries: { gcTime: 5000 } });
+    const { key } = todoQueries.detail(1)[ENTRY];
+
+    hydrate(client, [{ key, data: todo(1), updatedAt: Date.now() }]);
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
+    vi.advanceTimersByTime(2000);
+    hydrate(client, [{ key, data: todo(1, "sent again"), updatedAt: Date.now() }]);
+    vi.advanceTimersByTime(4999);
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "sent again"));
+  });
+
   it("ignores the definition gcTime on the server and keeps entries by default", () => {
     vi.useFakeTimers();
     const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 1000 } });
@@ -655,6 +862,23 @@ describe("notifications", () => {
     ]);
   });
 
+  it("are not urgent for data the server sends for a shown entry", async () => {
+    const todoQueries = defineQueries("todos", { detail: fetchTodo });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    await Promise.resolve();
+    const { notifications } = observe(client, todoQueries.detail(1));
+
+    hydrate(client, [
+      { key: todoQueries.detail(1)[ENTRY].key, data: todo(1, "sent"), updatedAt: Date.now() + 1 },
+    ]);
+    await Promise.resolve();
+
+    expect(notifications).toStrictEqual([
+      { data: todo(1, "sent"), fetching: false, urgent: false },
+    ]);
+  });
+
   it("records the data time and the failure time for the 1-second rule", async () => {
     vi.useFakeTimers({ now: 1000 });
 
@@ -686,7 +910,29 @@ describe("notifications", () => {
     expect(read(todoQueries.detail(3)).settled).toMatchObject({ kind: "data", at: 2000 });
   });
 
-  it("keeps a shown entry empty after clear so it can fetch again", async () => {
+  it("reads an entry with no data as empty, whether or not the cache holds it", () => {
+    const todoQueries = defineQueries("todos", { detail: fetchTodo });
+    const client = createTestClient();
+    const empty = { settled: { kind: "empty" }, invalidated: false, fetch: null };
+
+    expect(client[INTERNAL].read(todoQueries.detail(1))).toStrictEqual(empty);
+    observe(client, todoQueries.detail(1));
+    expect(client[INTERNAL].read(todoQueries.detail(1))).toStrictEqual(empty);
+  });
+
+  it("clear drops unshown entries from the cache and keeps shown ones", () => {
+    const todoQueries = defineQueries("todos", { detail: fetchTodo });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    client.set(todoQueries.detail(2), todo(2));
+    observe(client, todoQueries.detail(1));
+
+    client.clear();
+
+    expect([...client[INTERNAL].records.keys()]).toStrictEqual([todoQueries.detail(1)[ENTRY].key]);
+  });
+
+  it("keeps a shown entry empty and not invalidated after clear so it can fetch again", async () => {
     const fn = vi.fn<typeof fetchTodo>(fetchTodo);
     const todoQueries = defineQueries("todos", { detail: fn });
     const client = createTestClient();
@@ -695,10 +941,91 @@ describe("notifications", () => {
 
     client.clear();
 
-    expect(client[INTERNAL].read(todoQueries.detail(1)).settled).toStrictEqual({ kind: "empty" });
+    expect(client[INTERNAL].read(todoQueries.detail(1))).toStrictEqual({
+      settled: { kind: "empty" },
+      invalidated: false,
+      fetch: null,
+    });
     client[INTERNAL].fetch(todoQueries.detail(1));
     await client[INTERNAL].read(todoQueries.detail(1)).fetch;
     expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
+  });
+});
+
+describe("refetching stale shown entries", () => {
+  it("fetches a shown entry with no data once, even when asked again while it runs", () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    observe(client, todoQueries.detail(1));
+
+    client[INTERNAL].refetchStale();
+    client[INTERNAL].refetchStale();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.signal.aborted).toBeFalsy();
+  });
+
+  it("leaves fresh data from the server alone", () => {
+    const fn = vi.fn<typeof fetchTodo>(fetchTodo);
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+
+    hydrate(client, [
+      { key: todoQueries.detail(1)[ENTRY].key, data: todo(1), updatedAt: Date.now() },
+    ]);
+    client[INTERNAL].observe(todoQueries.detail(1), {
+      deliver: vi.fn<() => void>(),
+      receive: vi.fn<() => void>(),
+      staleTime: () => {
+        return Infinity;
+      },
+    });
+    client[INTERNAL].refetchStale();
+
+    expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe("optimistic updaters", () => {
+  it("reach an entry shown while the mutation waits for its refetch", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+
+    const rename = defineMutation({
+      fn: (title: string) => {
+        return title;
+      },
+      invalidates: [todoQueries],
+    });
+
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    observe(client, todoQueries.detail(1));
+
+    const renamed = rename[INTERNAL](client, {
+      input: "Buy Milk",
+      optimistic: ({ set }) => {
+        set(todoQueries.detail(1), todo(1, "Buy Milk"));
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+
+    const receive = vi.fn<() => void>();
+    client[INTERNAL].observe(todoQueries.detail(1), {
+      deliver: vi.fn<() => void>(),
+      receive,
+      staleTime: () => {
+        return 0;
+      },
+    });
+
+    expect(receive).toHaveBeenCalledOnce();
+    calls[0]?.resolve(todo(1, "Buy Milk"));
+    await renamed;
   });
 });
 

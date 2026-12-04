@@ -125,15 +125,6 @@ function abort(record: CacheRecord<unknown, unknown>) {
   fetch?.controller.abort();
 }
 
-async function settle(record: CacheRecord<unknown, unknown>): Promise<void> {
-  const { fetch } = record;
-
-  if (fetch !== null) {
-    await fetch.promise;
-    await settle(record);
-  }
-}
-
 export function createQueryClient(
   ...args: Registered extends true ? [options: QueryClientOptions] : [options?: QueryClientOptions]
 ): QueryClient {
@@ -364,11 +355,7 @@ export function createQueryClient(
       return cached.data;
     }
 
-    if (record.fetch === null) {
-      startFetch(record);
-    }
-
-    await settle(record);
+    await (record.fetch ?? startFetch(record)).promise;
     signal.throwIfAborted();
 
     const { settled } = record;
@@ -414,8 +401,7 @@ export function createQueryClient(
         }
 
         if (record.observers.size > 0 || record.fetch !== null) {
-          startFetch(record);
-          const refetch = settle(record);
+          const refetch = startFetch(record).promise;
           refetches.push(refetch);
           onRefetch?.(record.entry[ENTRY].key, refetch);
         } else {
