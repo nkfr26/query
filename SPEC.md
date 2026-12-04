@@ -10,7 +10,7 @@
 - ストリーミング SSR に対応する。RSC は後から足せる形にする
 - 実装は TanStack Query (main, query-v6)、fate、Solid Router などを参照する (実装時にローカルに配置することを検討)
 - 機能は今必要なものだけにする。持たない機能は後から足しても今の書き方が壊れない形にしておく
-- 使わない機能の処理はバンドルに入れない。機能の処理は、その機能を使うときに import するもの (`infinite`、`defineMutation`、フレームワークとの連携) が持つ
+- 使わない機能の処理はバンドルに入れない。機能の処理は、その機能を使うときに import するもの (`infinite`、`defineMutation`、`injectQueryData`、`receiveQueryData`) が持つ
 
 ## API の例
 
@@ -121,7 +121,7 @@ export type MutationResult<T, E = MutationError> =
   | { success: false; error: E; data?: never };
 ```
 
-`QueryProvider` は、渡された関数でクライアントを作る。サーバーではリクエストごとに作り、ブラウザでは1回だけ作る。コンポーネントは `useQueryClient()` でそのクライアントを受け取る。
+`QueryProvider` は、渡された関数でクライアントを作る。サーバーではリクエストごとに作り、ブラウザでは1回だけ作る。コンポーネントは `useQueryClient()` でそのクライアントを受け取る。SSR でサーバーのデータをブラウザに送るときは、関数ではなくサーバーとブラウザのエントリポイントで作ったクライアントを渡す (SSR の例)。
 
 ```tsx
 <QueryProvider client={makeQueryClient}>
@@ -617,6 +617,99 @@ describe("query component", () => {
 });
 ```
 
+### SSR
+
+サーバーの `fn` が API を呼ぶときも、ブラウザと同じく、ページの URL を相対 URL の基準にし、ユーザーの Cookie を送る。どちらもページのリクエストから分かるので、`api` (クライアントの準備) はサーバーではページのリクエストを読む。読む関数はサーバーのエントリポイントが渡すので、`api` とクエリの定義はサーバーとブラウザで同じものを使う。
+
+```ts
+// api.ts
+import ky from "ky";
+
+let readRequest: (() => Request | undefined) | undefined;
+
+export function readRequestWith(read: () => Request | undefined) {
+  readRequest = read;
+}
+
+export const api = ky.create({
+  prefix: "/api",
+  hooks: {
+    init: [
+      (options) => {
+        const request = readRequest?.();
+
+        if (request !== undefined) {
+          options.baseUrl = request.url;
+        }
+      },
+    ],
+    beforeRequest: [
+      ({ request }) => {
+        const cookie = readRequest?.()?.headers.get("cookie") ?? "";
+
+        if (cookie !== "") {
+          request.headers.set("cookie", cookie);
+        }
+      },
+    ],
+  },
+});
+```
+
+サーバーのエントリポイントでは受け取ったリクエストを [AsyncLocalStorage] に入れ、`run` に渡した関数の中で描画する。リクエストごとにクライアントを作り、React が描画した HTML のストリームを `injectQueryData` に通す。`injectQueryData` はサーバーで取得したデータを HTML に差し込む。
+
+```tsx
+// server.tsx
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import { QueryProvider, injectQueryData } from "@nkfr26/query";
+import { renderToReadableStream } from "react-dom/server";
+
+const requestStorage = new AsyncLocalStorage<Request>();
+
+readRequestWith(() => {
+  return requestStorage.getStore();
+});
+
+async function handler(request: Request) {
+  return await requestStorage.run(request, async () => {
+    const client = makeQueryClient();
+
+    const stream = await renderToReadableStream(
+      <QueryProvider client={client}>
+        <App />
+      </QueryProvider>,
+      { bootstrapScripts: ["/main.js"] }
+    );
+
+    return new Response(stream.pipeThrough(injectQueryData(client)), {
+      headers: { "content-type": "text/html" },
+    });
+  });
+}
+```
+
+ブラウザのエントリポイントでは `hydrateRoot` の前に `receiveQueryData` を呼ぶ。届いたデータはクライアントのキャッシュに入る。
+
+```tsx
+// main.tsx
+import { QueryProvider, receiveQueryData } from "@nkfr26/query";
+import { hydrateRoot } from "react-dom/client";
+
+const client = makeQueryClient();
+
+receiveQueryData(client);
+
+hydrateRoot(
+  document,
+  <QueryProvider client={client}>
+    <App />
+  </QueryProvider>
+);
+```
+
+`handler` と `hydrateRoot` の呼び出しは、React の [renderToReadableStream] と [hydrateRoot] のドキュメントの例を、2つのフックは ky の [hooks.init] と [hooks.beforeRequest] の例を元にした。React Router では `entry.server` と `entry.client` に、TanStack Start では `src/server.ts` と `src/client.tsx` に、同じものを書く。Start は処理中のリクエストを返す `getRequest()` を持つので、`requestStorage` を作らずに `readRequestWith(getRequest)` と書く。
+
 ## 設計判断
 
 ### 実装の前提
@@ -758,6 +851,7 @@ todoQueries                       ← 根 (名前空間)
     - この型エラーを出すため、ライブラリの型は、型を書かない `input` を `unknown` として受け取る。`input` が `never` や `any` になると、`({ signal }) => ...` と書いても型エラーにならない。実行時に、`undefined` の分割代入で TypeError になる。`defineQueries` の型パラメータの制約に `any` を使うと、`infinite` の `input` が `any` になる
 - クエリの `fn` が受け取る `context` は、TanStack の `QueryFunctionContext` と同じく `client` を含む
   - SSR ではリクエストごとにクライアントを作る。そのため、`fn` の中でキャッシュを触るときは、import したクライアントではなく `context.client` を使う
+  - リクエストの情報は `context` に入れない。アプリの `api` が読む (SSR の節)
 - 名前は TanStack に揃える。対象は `data`、`error`、`context`、`signal`、`client`、`pageParam`、`mutate`、`predicate`、updater の `old`。TanStack のドキュメントの例は updater で `old` か `oldData` を使う
   - `input` は TanStack の `variables` に当たるが、名前は `input` にする。この設計の値は1つで、数値や文字列のこともある。例: `describeScope` の結果は `{ input: 1 }` になる
   - `variables` は、GraphQL の名前付きの値の集まりから来た複数形なので、1つの値には合わない。tRPC と fate も `input` を使う
@@ -797,6 +891,7 @@ todoQueries                       ← 根 (名前空間)
     - 定義の `gcTime` は「ブラウザでデータを残す時間」で、データの性質を表す。サーバーで GC をどうするかは環境で決まることなので、クライアント全体の設定で決める
     - 定義の値を使うと、描画後に捨てるクライアントにタイマーが残る。[TanStack v6 のロードマップ]でも、`useQuery` に書いた値がサーバーでも使われる「documented gotcha」として議論されている
     - 長く動かすサーバーのクライアントで GC したい場合は、そのクライアントの `queries.gcTime` で設定する
+  - `receiveQueryData` で受け取ったまま一度も読まれないエントリも、クライアント全体の値だけを使う (SSR の節)
 - 例外として、`refetchOnWindowFocus` と `refetchOnReconnect` は、クライアント全体にだけ書く。細かい調整は `staleTime` に任せる
   - フォーカスや再接続での再取得を画面ごとに止めるときは、`staleTime: Infinity` を書く。定義では `staleTime` を長くして間隔を空ける。定義の `staleTime: Infinity` はミューテーションの後の既定の invalidate からも外れる (ミューテーションの節)
   - [TkDodo #10] も、再取得のフラグを切るのは意味があると分かっている場面だけにし、たいていは `staleTime` の調整で足りるとしている
@@ -1172,28 +1267,55 @@ todoQueries                       ← 根 (名前空間)
 ### SSR
 
 - 主な対象は、RSC を使わないストリーミング SSR にする。例: TanStack Start、React Router の framework mode
+- フレームワークごとの連携は作らない。どのフレームワークでも、サーバーとブラウザのエントリポイントから同じ関数を呼ぶ (SSR の例)
+  - `injectQueryData` と `receiveQueryData` を使える条件は、アプリがサーバーとブラウザのエントリポイントを書けることと、サーバーのエントリポイントで HTML のストリームを受け取れること。React Router と TanStack Start では、既定のエントリポイントに数行を足せば書ける
+  - TanStack はコアの `dehydrate` と `hydrate` を、フレームワークごとの連携 (TanStack Router の `setupRouterSsrQueryIntegration` など) から使う。HTML への埋め込みとシリアライズをフレームワークに任せるためで、連携をフレームワークごとに作り、保守することになる
 - サーバーではリクエストごとにクライアントを作り、ブラウザでは1つを使い続ける。モジュールに1つ作ると、サーバーでユーザー間のデータが混ざるため
 - `QueryProvider` の `client` は、作る関数とインスタンスの両方を受け付ける
   - 関数を渡すと、ライブラリが作り分ける。サーバーではリクエストごとに関数を呼び、ブラウザでは関数ごとに1回だけ呼んで使い続ける。TanStack が推奨する `getQueryClient` の作り分けを、アプリに書かせないため
   - `useState` で作る方式は使わない。Provider より上に Suspense の境界がないまま最初の描画が suspend すると、作り直されるため
-  - インスタンスを渡すと、アプリかフレームワークが作り分ける。インスタンスは、フレームワークがリクエストごとにルーターを作り、その loader と同じクライアントを使う場合と、テストで使う
+  - インスタンスを渡すと、アプリが作り分ける。データを送る SSR では、サーバーのエントリポイントでリクエストごとに作り、ブラウザのエントリポイントで1つ作る。`injectQueryData` と `receiveQueryData` にも同じクライアントを渡すため。テストでもインスタンスを渡す
+- サーバーの `fn` が使うリクエストの情報は、ライブラリでは扱わない。サーバーのエントリポイントで AsyncLocalStorage に入れたリクエストを、アプリの `api` が読む (SSR の例)
+  - サーバーの `fn` が API を呼ぶときは、ユーザーの Cookie を自分で付ける。Node の `fetch` は相対 URL を受け付けないので、基準にするページの URL も要る。どちらもリクエストからしか分からない
+  - `fn` は定義に書くので、TanStack の `queryFn` のように、呼ぶ側でリクエストを参照するクロージャを渡せない。リクエストの情報を `input` に入れると、エントリを比べる文字列に入り、ブラウザで作る文字列と一致しなくなる
+  - リクエストの情報を使うのは API を呼ぶところだけなので、`api` の中で扱う。`fn` はサーバーでもブラウザでも同じ `api` を呼び、どちらで動くかで書き分けない。ライブラリが `fn` に渡すと、すべての `fn` が渡された値を使う書き方になり、アプリはその型を `Register` で登録することになる
+  - AsyncLocalStorage に入れた値は、`run` に渡した関数の中で始まった非同期の処理から読める。シェルを送った後に再開する Suspense の境界の描画も、その中に入る
+  - loader で取得するときも `api` がリクエストを読むので、`run` は loader より前に呼ぶ。例: React Router では root の middleware で呼ぶ。TanStack Start は loader も描画も同じ AsyncLocalStorage の中で動かすので、`getRequest()` がどちらでも処理中のリクエストを返す
+  - AsyncLocalStorage は Node、Deno、Bun にあり、Cloudflare Workers では互換フラグで使える。ブラウザでは使わない。ブラウザの `api` はページと同じオリジンに送るので、Cookie はブラウザが付ける
+  - AsyncLocalStorage のない実行環境では、サーバーの `fn` からユーザーの Cookie を付けて API を呼べない。今はそのデータを読む部品をサーバーでは描画しない。部品を Suspense の境界で包み、サーバーでは throw させると、React はその部品をブラウザでだけ描画する ([Providing a fallback for server errors and client-only content])。リクエストの情報を `fn` に渡す仕組みを後から足しても、今の書き方は壊れない
+  - サーバーのクライアントで `queries.gcTime` を有限にすると、エントリごとのタイマーが、作られたときの AsyncLocalStorage の値を保持する。そのため、レスポンスを返した後も、タイマーが動くまでリクエストがメモリに残る ([High memory consumption on server])。既定の `Infinity` ではタイマーを作らない (オプションを書く場所の節)
 - サーバーで取得したデータは、ブラウザが hydrate する前にキャッシュへ入れる。入っていないと、ブラウザがもう一度取得し、取得が終わるまでそのデータを読む部分の hydrate が遅れる。その間も、サーバーが送った HTML は表示されたままになる
-- ライブラリとフレームワークの分担は、TanStack と同じにする
-  - ライブラリのコアは、キャッシュから送る中身を作る関数と、受け取った中身をキャッシュに入れる関数を持つ。TanStack の `dehydrate` と `hydrate` に当たる。TanStack と同じくクライアントのメソッドにはせず、フレームワークとの連携が import する。SSR を使わないアプリのバンドルには入らない (バンドルに入る処理の節)
-  - 送り方はフレームワークの仕組みに任せる。送り方とは、HTML への埋め込み、届いた順に流すこと、シリアライズを指す。ライブラリとフレームワークは、フレームワークごとの小さな連携でつなぐ。例: TanStack Start 用、React Router 用
+- ライブラリはサーバーで使う `injectQueryData` と、ブラウザで使う `receiveQueryData` を持つ
+  - `injectQueryData(client)` は HTML のストリームにつなぐ `TransformStream` を返す。この `TransformStream` がサーバーのキャッシュに入ったデータを `<script>` にして HTML に差し込む
+  - `receiveQueryData(client)` は `hydrateRoot` の前に呼ぶ。それまでに届いたデータをキャッシュに入れ、後から届くデータも届いた時点で入れる
+  - どちらもクライアントのメソッドにはしない。SSR を使わないアプリのバンドルに入れないため (バンドルに入る処理の節)
+- データはそれを読む HTML より先に届ける。React は HTML が届いた部分から hydrate し、そのときデータがなければ、ブラウザがもう一度取得するため
+  - シェルを描画する間に取得したデータは、`</head>` の前に入れる。シェルの中のスクリプトが hydrate を始める前に、キャッシュに入る。`document` ではなく要素に描画する場合は、ストリームの先頭に入れる
+  - 後から取得したデータは、React が次に HTML を書き出すときに、その先頭に入れる。Suspense の境界の中身と、それを表示する React のスクリプトより前になる
+  - 差し込むのは、タグを閉じる `>` の直後で、`<script>` や `<style>` などの中身、`template`、`svg`、`math` の外にある位置だけにする。React の出力は要素の途中でもチャンクに分かれるため
+  - レスポンスの送信が遅れると、1回の書き出しのチャンクが間を空けて `injectQueryData` に届き、書き出しの区切りを見誤ることがある。そのときは区切りとみなした場所の後で最初に来る、差し込める位置に入れる
+  - フレームワークが自分のスクリプトを差し込んだ後のストリームにも、同じ規則で差し込む
+  - 差し込んだ `<script>` は実行した後に自分を DOM から消す。React が描画していない要素を hydrate のときに残さないため
 - loader で取得したものも、サーバーの描画中に `useQuery` が取得したものも、取得が終わった順に送る。Suspense 前提なので、loader を使わずコンポーネントで取得するのが普通の書き方のため
+  - loader で取得したものを送るには、loader とサーバーのエントリポイントで同じクライアントを使う。リクエストごとのクライアントは、フレームワークがリクエストごとに値を渡す仕組みで受け渡す。例: React Router の middleware と `context`
 - サーバーで失敗したエントリは送らない。ブラウザでもう一度取得する
-  - React は、サーバーの描画でエラーが起きた Suspense の境界を、ブラウザでもう一度描画する (React のドキュメント)。失敗を送ると、届いたのが失敗から1秒以内なら、ブラウザは再取得せずに throw する (Suspense 前提の節の1秒の規則)。届く速さで動きが変わる
+  - React は、サーバーの描画でエラーが起きた Suspense の境界を、ブラウザでもう一度描画する ([Providing a fallback for server errors and client-only content])。失敗を送ると、届いたのが失敗から1秒以内なら、ブラウザは再取得せずに throw する (Suspense 前提の節の1秒の規則)。届く速さで動きが変わる
   - クエリのエラーは元のまま扱う。送ると、サーバーのエラーの中身がブラウザに渡る
   - TanStack も、既定では成功したクエリだけを送る (`defaultShouldDehydrateQuery`)。取得中に送ったクエリが後で失敗したときは、エラーの中身を伏せる (`shouldRedactErrors`)
-- 値のシリアライズはフレームワークのシリアライザに任せ、ライブラリは `JSON.stringify` を呼ばない。TanStack Start (seroval) と React Router (turbo-stream) は `Date` などをそのまま送れる。JSON しか送れない環境ではアプリ側で対処する
-- 送る中身の目印はエントリを比べるのに使う文字列にする (スコープの節)。ブラウザはその文字列でキャッシュに入れておく。`useQuery(entry)` が同じ文字列を作った時点でキャッシュに当たるので、文字列から定義に戻す変換は要らない
-- API の名前や連携の書き方は、連携を作るときに決める。TanStack の連携 (`setupRouterSsrQueryIntegration`) が受け持つ次の点も、そのときに決める
-  - Provider で包むのを連携が行うか。TanStack は既定で包み、`wrapQueryClient: false` で外せる
-  - クエリやミューテーションで投げた `redirect(...)` をルーターの移動に変えるか (TanStack の `handleRedirects`)
-- single-flight mutation を含む、サーバーからの再取得の指示と、RSC への対応も、フレームワークとの連携を作るときに検討する
+- 送る値は、既定では `JSON.stringify` で文字列にし、`<` などをエスケープして `<script>` に入れる。`Date` は文字列になり、`Map` と `Set` は中身が失われる
+  - JSON にできない値を送るときは、`injectQueryData` の `serialize` に、値を JavaScript の式の文字列にする関数を渡す。この関数が返す文字列は `<script>` にそのまま入るので、エスケープはこの関数が受け持つ。例: seroval の `serialize`、devalue の `uneval`。どちらもエスケープする
+  - ブラウザで値に戻す関数は要らない。`<script>` で式を実行した結果がそのまま値になるため
+  - フレームワークのシリアライザ (TanStack Start の seroval、React Router の turbo-stream) は使わない。フレームワークに依らずに送るため
+- CSP を使うページでは `injectQueryData` の `nonce` にページの nonce を渡す。`injectQueryData` は差し込む `<script>` にその nonce を付ける
+- 送るデータの目印はエントリを比べるのに使う文字列にする (スコープの節)。ブラウザはその文字列でキャッシュに入れておく。`useQuery(entry)` が同じ文字列を作った時点でキャッシュに当たるので、文字列から定義に戻す変換は要らない
+  - 受け取ったまま一度も読まれないエントリは、受け取ってからクライアント全体の `gcTime` が過ぎると消す。受け取った時点では文字列しか分からず、定義の `gcTime` を使えないため。`useQuery` か `client.query()` が同じ文字列のエントリを作った後は、ほかのエントリと同じく定義の `gcTime` に従う
+  - TanStack の `hydrate` も、受け取ったクエリをクライアントの既定のオプションで作る。そのため、読まれなければクライアント全体の `gcTime` で消える
+- クエリやミューテーションで投げた `redirect(...)` は、ほかのエラーと同じに扱い、ルーターの移動に変えない。投げ方も移動のさせ方もフレームワークごとに違うため。移動させたいときは、loader で `client.query()` を await する。`client.query()` は `fn` が投げた値で reject するので、loader が投げたことになり、ルーターが移動させる
+  - TanStack の連携はクエリとミューテーションで投げた `redirect(...)` をルーターの移動に変える (`handleRedirects`)
+- サーバーからの再取得の指示と RSC には対応しない
+  - サーバーからの再取得の指示の例は Solid Router の single-flight mutation。サーバーはミューテーションのレスポンスに、再取得したデータを入れて返す。再取得の往復を1回省ける。今は書けないので、往復を省きたいエントリは `updates` でレスポンスをキャッシュに書く。後から足しても今の書き方は壊れない
   - ミューテーションの `fn` からサーバー関数や action を呼ぶことは、今のままでできる。再取得の範囲は既定ではすべてで、ミューテーションの定義の `invalidates` で狭める
-  - single-flight mutation は Solid Router の仕組みを指す。サーバーはミューテーションのレスポンスに、再取得したデータを入れて返す。再取得の往復を1回省ける。後から足しても今の書き方は壊れない
+  - RSC のサーバーコンポーネントでは `useQuery` を使えず、サーバーコンポーネントで取得したデータをキャッシュに入れることもできない。今はキャッシュに入れたいデータをクライアントコンポーネントで取得する
 
 ### バンドルに入る処理
 
@@ -1202,7 +1324,7 @@ todoQueries                       ← 根 (名前空間)
   | --- | --- | --- |
   | 無限スクロール | ページを順に取る、全ページを順に再取得する、`fetchNextPage` で次のページを取る | `infinite` |
   | ミューテーション | ミューテーションの流れの 1〜6 | `defineMutation` が作る定義 |
-  | SSR | 送る中身を作る、受け取った中身をキャッシュに入れる | フレームワークとの連携が import する関数 (SSR の節) |
+  | SSR | サーバーのデータを HTML に差し込む、届いたデータをキャッシュに入れる | `injectQueryData` と `receiveQueryData` (SSR の節) |
   - `client.mutate` と `useMutation` は定義の処理を呼ぶだけにする。`clear()` の前に始まったミューテーションがキャッシュを変えない規則 (Suspense 前提の節) は、定義の処理が守る。クライアントは `clear()` を呼んだ回数を数え、定義の処理は始めたときの回数と比べる
   - 楽観的な値を受け取る処理は、ミューテーションを使わない画面にも入る。ミューテーションを後から読み込んでも、前から表示している `useQuery` に updater を配るため。`useQuery` は updater を `useOptimistic` で受け取り、クライアントは updater をエントリごとに持つ (楽観的更新の節)
   - 後から足す機能のうち、専用の import を伴うもの (定義の種類、定義、フック) も同じ形にする。オプションで足す機能の処理は、`select` と同じくクライアントか `useQuery` が持つ
@@ -1210,7 +1332,7 @@ todoQueries                       ← 根 (名前空間)
 - `defineQueries`、`infinite`、`defineMutation` は定義の値を返すだけにし、キャッシュにもクライアントにも触れない。関数の宣言には `#__NO_SIDE_EFFECTS__` の注釈を付ける
   - アプリのモジュールには、その画面で使わない定義も残る。例: `todoQueries` だけを使う画面が、`addTodo` も定義したモジュールを import する。注釈を読むバンドラは、戻り値を使わない `defineMutation(...)` などの呼び出しを消す。注釈がなければ、関数の中身に副作用がないと確かめられたときだけ消す。引数のプロパティを読む (スプレッドを含む) だけでも確かめられない。読んだプロパティが getter なら、何をするか分からないため。呼び出しが残ると、ミューテーションの処理も残る
   - 消える単位は名前空間とミューテーションの定義になる。名前空間の定義を1つでも使えば、同じ名前空間の定義はすべて入る。例: `todoQueries` に `infinite` の定義があれば、`todoQueries.detail` だけを使う画面にも、ページを順に取る処理が入る
-  - 使わない定義を消しても動きは変わらない。定義を名前で探す仕組みを持たないため。SSR でも、送る中身の目印から定義に戻す変換は要らない (SSR の節)
+  - 使わない定義を消しても動きは変わらない。定義を名前で探す仕組みを持たないため。SSR でも、送るデータの目印から定義に戻す変換は要らない (SSR の節)
 - ライブラリのモジュールは、読み込んだだけでは何もしない。1つのファイルにまとめて配ると、副作用のあるトップレベルの処理はバンドラが消せず、使わない画面にも残るため。例: フォーカスや再接続の監視は、モジュールを読み込んだ時点では始めない
   - 副作用がなくても、副作用がないとバンドラが確かめられない値は残る。トップレベルで関数を呼んで作る値には `/* @__PURE__ */` を付ける。例: `Object.freeze({ ... })`、`[...].map(...)`
 - アプリが呼ぶクライアントの操作は、すべてメソッドにする。[TanStack PR #12722] は操作を `query(client, options)` のような関数にし、使う操作だけを import させる
@@ -1233,7 +1355,7 @@ todoQueries                       ← 根 (名前空間)
 
 - SSR では `staleTime: 0` のままだと、サーバーで取得したデータがブラウザで表示された時点で古いとみなされ、もう一度取得される。TanStack と同じく既定値は 0 のままにし、SSR ではアプリ側で伸ばす (API の例の `makeQueryClient`)
   - 1秒の規則 (Suspense 前提の節) では防げない。サーバーで取得してからブラウザで表示するまでには、通信と hydrate の時間がかかる。1秒を超えることが多い
-  - hydrate で入れたエントリだけを特別に扱い、最初の表示で再取得しない仕組みは持たない。そのため、`staleTime` を 0 のままにして、hydrate した直後の表示だけ再取得しないことは書けない。再取得せずに使う幅は、1秒の規則と `staleTime` の2つで決める。後から足しても今の書き方は壊れない
+  - `receiveQueryData` で入れたエントリだけを特別に扱い、最初の表示で再取得しない仕組みは持たない。そのため、`staleTime` を 0 のままにして、hydrate した直後の表示だけ再取得しないことは書けない。再取得せずに使う幅は、1秒の規則と `staleTime` の2つで決める。後から足しても今の書き方は壊れない
 
 [fate]: https://fate.technology/
 [Solid Router の `query`]: https://docs.solidjs.com/reference/solid-router/data#query
@@ -1265,4 +1387,11 @@ todoQueries                       ← 根 (名前空間)
 [uhyo「Async React時代の宣言的UI 2」]: https://zenn.dev/uhyo/articles/async-react-debounce-2
 [uhyo「Async React時代の宣言的UI 3」]: https://zenn.dev/uhyo/articles/async-react-action-queue
 [React Labs (2025-04)]: https://react.dev/blog/2025/04/23/react-labs-view-transitions-activity-and-more
+[renderToReadableStream]: https://react.dev/reference/react-dom/server/renderToReadableStream
+[hydrateRoot]: https://react.dev/reference/react-dom/client/hydrateRoot
+[hooks.init]: https://github.com/sindresorhus/ky#hooksinit
+[hooks.beforeRequest]: https://github.com/sindresorhus/ky#hooksbeforerequest
+[AsyncLocalStorage]: https://nodejs.org/api/async_context.html#class-asynclocalstorage
+[Providing a fallback for server errors and client-only content]: https://react.dev/reference/react/Suspense#providing-a-fallback-for-server-errors-and-client-only-content
+[High memory consumption on server]: https://tanstack.com/query/latest/docs/framework/react/guides/ssr#high-memory-consumption-on-server
 [I don't know if my optimistic update is pending]: https://react.dev/reference/react/useOptimistic#i-dont-know-if-my-optimistic-update-is-pending
