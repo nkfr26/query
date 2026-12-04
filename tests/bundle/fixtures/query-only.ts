@@ -1,4 +1,5 @@
-import { createQueryClient, defineQueries } from "../../../src/index.ts";
+import { defineQueries } from "../../../src/index.ts";
+import { createTestClient } from "../../support/client.ts";
 
 const todoQueries = defineQueries("todos", {
   detail: async (id: number, { signal }) => {
@@ -8,6 +9,6 @@ const todoQueries = defineQueries("todos", {
   },
 });
 
-const client = createQueryClient();
+const client = createTestClient();
 
 await client.query(todoQueries.detail(1));

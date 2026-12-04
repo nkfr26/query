@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
-import { createQueryClient, defineMutation, QueryProvider, useMutation } from "../../src/index.ts";
+import { defineMutation, QueryProvider, useMutation } from "../../src/index.ts";
+import { createTestClient } from "../support/client.ts";
 
 const failure = new Error("401 Unauthorized");
 
@@ -18,10 +19,10 @@ const signIn = defineMutation({
 });
 
 function renderWithBoundary(ui: ReactNode) {
-  const client = createQueryClient({
+  const client = createTestClient({
     mutations: {
       toError: (error) => {
-        return new Error("unexpected", { cause: error });
+        return { kind: "unexpected", message: "unexpected", cause: error };
       },
     },
   });

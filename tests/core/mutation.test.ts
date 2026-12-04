@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
+import type { AppError } from "../../examples/todos/errors.ts";
 import { INTERNAL } from "../../src/core/types.ts";
-import { createQueryClient, defineMutation, defineQueries } from "../../src/index.ts";
+import { defineMutation, defineQueries } from "../../src/index.ts";
 import type { MutationResult, QueryClient, QueryEntry } from "../../src/index.ts";
+import { createTestClient } from "../support/client.ts";
 import { sleep } from "../support/sleep.ts";
 
 interface Todo {
@@ -71,7 +73,7 @@ describe("client.mutate", () => {
       return { id: 1, ...newTodo, done: false };
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     await client.query(todoQueries.list("all"));
     show(client, todoQueries.list("all"));
     const ended = vi.fn<() => void>();
@@ -93,7 +95,7 @@ describe("client.mutate", () => {
       return null;
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     await client.query(todoQueries.list("all"));
     await client.query(todoQueries.detail(1));
     await client.query(labelQueries.list());
@@ -124,7 +126,7 @@ describe("client.mutate", () => {
       invalidates: [labelQueries.list],
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     await client.query(todoQueries.list("all"));
     await client.query(labelQueries.list());
     show(client, todoQueries.list("all"));
@@ -149,7 +151,7 @@ describe("client.mutate", () => {
       },
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
 
     await Promise.all(
       [1, 2, 3].map(async (id) => {
@@ -180,7 +182,7 @@ describe("client.mutate", () => {
       invalidates: [],
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     await client.query(todoQueries.list("all"));
     show(client, todoQueries.list("all"));
     clearCalls(fns.list);
@@ -204,7 +206,7 @@ describe("client.mutate", () => {
       },
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     await client.query(todoQueries.detail(1));
     await client.query(todoQueries.detail(2));
     show(client, todoQueries.detail(1));
@@ -235,7 +237,7 @@ describe("client.mutate", () => {
       },
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     const waiting = client.query(todoQueries.detail(1));
 
     await client.mutate(updateTodo, { input: { ...todo(1), done: true } });
@@ -264,7 +266,7 @@ describe("client.mutate", () => {
       return { id: 2, ...newTodo, done: false };
     });
 
-    const client = createQueryClient({ queries: { onError } });
+    const client = createTestClient({ queries: { onError } });
     await client.query(todoQueries.list("all"));
     show(client, todoQueries.list("all"));
     fail = true;
@@ -288,23 +290,25 @@ describe("mutation errors", () => {
       throw failure;
     });
 
-    const client = createQueryClient({
+    const client = createTestClient({
       mutations: {
         toError: (error) => {
-          return new Error("conflict", { cause: error });
+          return { kind: "unexpected", message: "conflict", cause: error };
         },
       },
     });
 
     const result = await client.mutate(addTodo, { input: { title: "Do Laundry" } });
 
-    expect(result).toStrictEqual({ success: false, error: new Error("conflict") });
-    expect(result.error?.cause).toBe(failure);
+    expect(result).toStrictEqual({
+      success: false,
+      error: { kind: "unexpected", message: "conflict", cause: failure },
+    });
   });
 
   it("uses the definition's toError in place of the client's, with its return type", async () => {
-    const clientToError = vi.fn<() => Error>(() => {
-      return new Error("client");
+    const clientToError = vi.fn<() => AppError>(() => {
+      return { kind: "conflict", message: "client" };
     });
 
     const deleteTodo = defineMutation({
@@ -316,7 +320,7 @@ describe("mutation errors", () => {
       },
     });
 
-    const client = createQueryClient({ mutations: { toError: clientToError } });
+    const client = createTestClient({ mutations: { toError: clientToError } });
     const result = await client.mutate(deleteTodo, { input: 1 });
 
     expect(result).toStrictEqual({ success: false, error: { kind: "deleted" } });
@@ -332,11 +336,11 @@ describe("mutation errors", () => {
       throw thrown;
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     const result = await client.mutate(addTodo);
 
     expect(result.error).toStrictEqual(new Error("[object Object]"));
-    expect(result.error?.cause).toBe(thrown);
+    expect(result.error).toHaveProperty("cause", thrown);
     await expect(
       client.mutate(
         defineMutation(() => {
@@ -358,7 +362,7 @@ describe("mutation errors", () => {
       },
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     await client.query(todoQueries.list("all"));
     show(client, todoQueries.list("all"));
     clearCalls(fns.list);
@@ -383,7 +387,7 @@ describe("mutation errors", () => {
       invalidates: [],
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     await client.query(todoQueries.list("all"));
     await client.query(labelQueries.list());
     show(client, todoQueries.list("all"));
@@ -417,7 +421,7 @@ describe("mutation errors", () => {
       },
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     await client.query(todoQueries.list("all"));
     await client.query(todoQueries.detail(1));
     show(client, todoQueries.list("all"));
@@ -446,7 +450,7 @@ describe("a mutation and clear()", () => {
       updates,
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     const result = client.mutate(addTodo, { input: { title: "Do Laundry" } });
     client.clear();
     await client.query(todoQueries.list("all"));
@@ -479,7 +483,7 @@ describe("a mutation and clear()", () => {
       return null;
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     await client.query(todoQueries.list("all"));
     show(client, todoQueries.list("all"));
     const result = client.mutate(clearCompletedTodos);

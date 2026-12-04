@@ -13,8 +13,8 @@ import {
 
 import { todoQueries } from "../../examples/todos/queries.ts";
 import type { Todo } from "../../examples/todos/types.ts";
-import { createQueryClient } from "../../src/index.ts";
 import type { QueryEntry } from "../../src/index.ts";
+import { createTestClient } from "../support/client.ts";
 
 vi.mock(import("../../examples/todos/api.ts"), async (importOriginal) => {
   const mod = await importOriginal();
@@ -72,7 +72,7 @@ describe("the client methods example in SPEC.md", () => {
     const requests: string[] = [];
     serve(requests);
 
-    const client = createQueryClient();
+    const client = createTestClient();
     const todo: Todo = { id: 1, title: "Do Laundry", done: true };
     const deletedId = 2;
     const filters = "all";

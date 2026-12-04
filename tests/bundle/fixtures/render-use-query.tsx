@@ -1,7 +1,8 @@
 import { Suspense } from "react";
 import { createRoot } from "react-dom/client";
 
-import { createQueryClient, defineQueries, QueryProvider, useQuery } from "../../../src/index.ts";
+import { defineQueries, QueryProvider, useQuery } from "../../../src/index.ts";
+import { createTestClient } from "../../support/client.ts";
 
 const todoQueries = defineQueries("todos", {
   detail: async (id: number, { signal }) => {
@@ -18,7 +19,7 @@ function Todo() {
 }
 
 createRoot(document.body).render(
-  <QueryProvider client={createQueryClient}>
+  <QueryProvider client={createTestClient}>
     <Suspense>
       <Todo />
     </Suspense>

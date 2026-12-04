@@ -1,8 +1,17 @@
 import ky from "ky";
 
 import { createQueryClient } from "../../src/index.ts";
+import { getErrorMessage, toAppError } from "./errors.ts";
+import type { AppError } from "./errors.ts";
+import { toast } from "./toast.ts";
 
 export const api = ky.create({ prefix: "/api" });
+
+declare module "../../src/index.ts" {
+  interface Register {
+    mutationError: AppError;
+  }
+}
 
 export function makeQueryClient() {
   return createQueryClient({
@@ -10,6 +19,14 @@ export function makeQueryClient() {
       // with SSR, we usually want to set some default staleTime
       // above 0 to avoid refetching immediately on the client
       staleTime: 60 * 1000,
+      onError: (error, { hasData }) => {
+        // only show error toasts if we already have data in the cache
+        // which indicates a failed background update
+        if (hasData) {
+          toast.error(getErrorMessage(error, "Something went wrong"));
+        }
+      },
     },
+    mutations: { toError: toAppError },
   });
 }

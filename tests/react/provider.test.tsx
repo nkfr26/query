@@ -1,8 +1,9 @@
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createQueryClient, QueryProvider, useQueryClient } from "../../src/index.ts";
+import { QueryProvider, useQueryClient } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
+import { createTestClient } from "../support/client.ts";
 import { mount } from "../support/mount.tsx";
 import { sleep } from "../support/sleep.ts";
 
@@ -18,7 +19,7 @@ describe(QueryProvider, () => {
   });
 
   it("calls a client function once per function in a browser", async () => {
-    const makeClient = vi.fn<() => QueryClient>(createQueryClient);
+    const makeClient = vi.fn<() => QueryClient>(createTestClient);
     const seen: QueryClient[] = [];
 
     mount(
@@ -39,7 +40,7 @@ describe(QueryProvider, () => {
 
   it("calls a client function on every render on the server", () => {
     vi.stubGlobal("window", undefined);
-    const makeClient = vi.fn<() => QueryClient>(createQueryClient);
+    const makeClient = vi.fn<() => QueryClient>(createTestClient);
     const seen: QueryClient[] = [];
 
     const page = (
@@ -56,7 +57,7 @@ describe(QueryProvider, () => {
   });
 
   it("passes a client instance through as is", async () => {
-    const client = createQueryClient();
+    const client = createTestClient();
     const seen: QueryClient[] = [];
 
     mount(

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/tes
 import { INTERNAL } from "../../src/core/types.ts";
 import { createQueryClient, defineQueries } from "../../src/index.ts";
 import type { QueryClient, QueryClientOptions, QueryEntry } from "../../src/index.ts";
+import { createTestClient } from "../support/client.ts";
 
 interface Todo {
   id: number;
@@ -70,7 +71,7 @@ describe("client.query", () => {
     const fn = vi.fn<typeof fetchTodo>(fetchTodo);
 
     const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createQueryClient();
+    const client = createTestClient();
 
     const [first, second] = await Promise.all([
       client.query(todoQueries.detail(1)),
@@ -91,7 +92,7 @@ describe("client.query", () => {
     });
 
     const todoQueries = defineQueries("todos", { detail: { fn, staleTime: 5000 } });
-    const client = createQueryClient();
+    const client = createTestClient();
 
     await client.query(todoQueries.detail(1));
     title = "Buy Milk";
@@ -108,7 +109,7 @@ describe("client.query", () => {
   it("returns fresh data without waiting for a running fetch", async () => {
     const { fn, calls } = controlledFetches<Todo>();
     const todoQueries = defineQueries("todos", { detail: { fn, staleTime: 60_000 } });
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(todoQueries.detail(1), todo(1));
     client[INTERNAL].fetch(todoQueries.detail(1));
 
@@ -122,7 +123,7 @@ describe("client.query", () => {
   it("waits for the refetch of invalidated data, even with staleTime Infinity", async () => {
     const { fn, calls } = controlledFetches<Todo>();
     const todoQueries = defineQueries("todos", { detail: { fn, staleTime: 60_000 } });
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(todoQueries.detail(1), todo(1));
     const { unobserve } = observe(client, todoQueries.detail(1));
     const invalidated = client.invalidate(todoQueries.detail(1));
@@ -137,7 +138,7 @@ describe("client.query", () => {
   it("refetches data whose refetch after invalidate failed, even within staleTime", async () => {
     const { fn, calls } = controlledFetches<Todo>();
     const todoQueries = defineQueries("todos", { detail: { fn, staleTime: 60_000 } });
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(todoQueries.detail(1), todo(1));
     const { unobserve } = observe(client, todoQueries.detail(1));
     const invalidated = client.invalidate(todoQueries.detail(1));
@@ -154,7 +155,7 @@ describe("client.query", () => {
   it("refetches with the client staleTime of 0 by default", async () => {
     const fn = vi.fn<typeof fetchTodo>(fetchTodo);
     const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createQueryClient();
+    const client = createTestClient();
 
     await client.query(todoQueries.detail(1));
     await client.query(todoQueries.detail(1));
@@ -170,7 +171,7 @@ describe("client.query", () => {
       },
     });
 
-    await expect(createQueryClient().query(todoQueries.detail(1))).rejects.toBe(error);
+    await expect(createTestClient().query(todoQueries.detail(1))).rejects.toBe(error);
   });
 
   it("treats fn returning undefined as a failure", async () => {
@@ -184,7 +185,7 @@ describe("client.query", () => {
       },
     });
 
-    const client = createQueryClient({ queries: { onError } });
+    const client = createTestClient({ queries: { onError } });
 
     await expect(client.query(todoQueries.detail(1))).rejects.toThrow(Error);
     expect(client.get(todoQueries.detail(1))).toBeUndefined();
@@ -195,7 +196,7 @@ describe("client.query", () => {
     const todoQueries = defineQueries("todos", { detail: fetchTodo });
 
     const query = async () => {
-      await createQueryClient().query({
+      await createTestClient().query({
         ...todoQueries.detail(1),
         // @ts-expect-error select is a per-screen option of useQuery
         select: (data: Todo) => {
@@ -211,7 +212,7 @@ describe("client.query", () => {
 describe("client method types", () => {
   it("accept only the scope levels each method takes", () => {
     const todoQueries = defineQueries("todos", { detail: fetchTodo });
-    const client = createQueryClient();
+    const client = createTestClient();
 
     const misuse = async () => {
       // @ts-expect-error get takes a definition or an entry, not a namespace
@@ -238,7 +239,7 @@ describe("queries.onError", () => {
     const error = new Error("500 Internal Server Error");
     const { fn, calls } = controlledFetches<Todo>();
     const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createQueryClient({ queries: { onError } });
+    const client = createTestClient({ queries: { onError } });
 
     const waiters = [client.query(todoQueries.detail(1)), client.query(todoQueries.detail(1))];
     calls[0]?.reject(error);
@@ -256,7 +257,7 @@ describe("queries.onError", () => {
     const error = new Error("500 Internal Server Error");
     const { fn, calls } = controlledFetches<Todo>();
     const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createQueryClient({ queries: { onError } });
+    const client = createTestClient({ queries: { onError } });
     client.set(todoQueries.detail(1), todo(1));
 
     const refetch = client.query(todoQueries.detail(1));
@@ -276,7 +277,7 @@ describe("aborting a running fetch", () => {
   it("invalidate aborts, refetches, and gives waiters the new result", async () => {
     const { fn, calls } = controlledFetches<Todo>();
     const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createQueryClient();
+    const client = createTestClient();
 
     const waiter = client.query(todoQueries.detail(1));
     const invalidated = client.invalidate(todoQueries.detail(1));
@@ -295,7 +296,7 @@ describe("aborting a running fetch", () => {
   it("settles the promise of an aborted fetch only when the refetch that replaced it ends", async () => {
     const { fn, calls } = controlledFetches<Todo>();
     const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createQueryClient();
+    const client = createTestClient();
     const { promise } = client[INTERNAL].fetch(todoQueries.detail(1));
     const settled = vi.fn<() => void>();
     void promise.then(settled);
@@ -319,7 +320,7 @@ describe("aborting a running fetch", () => {
   it("set aborts without refetching and gives waiters the written value", async () => {
     const { fn, calls } = controlledFetches<Todo>();
     const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createQueryClient();
+    const client = createTestClient();
 
     const waiter = client.query(todoQueries.detail(1));
     client.set(todoQueries.detail(1), todo(1, "written"));
@@ -354,7 +355,7 @@ describe("aborting a running fetch", () => {
       detail: fn,
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
 
     const detail = client.query(todoQueries.detail(1));
     const list = client.query(todoQueries.list());
@@ -379,7 +380,7 @@ describe("client.invalidate", () => {
   it("refetches shown entries, marks the rest stale, and resolves after the refetch", async () => {
     const fn = vi.fn<typeof fetchTodo>(fetchTodo);
     const todoQueries = defineQueries("todos", { detail: { fn, staleTime: Infinity } });
-    const client = createQueryClient();
+    const client = createTestClient();
     await client.query(todoQueries.detail(1));
     await client.query(todoQueries.detail(2));
     observe(client, todoQueries.detail(1));
@@ -416,7 +417,7 @@ describe("client.invalidate", () => {
       },
     });
 
-    const client = createQueryClient({ queries: { onError } });
+    const client = createTestClient({ queries: { onError } });
     await client.query(todoQueries.detail(1));
     observe(client, todoQueries.detail(1));
     fail = true;
@@ -432,7 +433,7 @@ describe("client.invalidate", () => {
     });
 
     const todoQueries = defineQueries("todos", { list: fn });
-    const client = createQueryClient();
+    const client = createTestClient();
 
     for (const filters of ["all", "done"]) {
       client.set(todoQueries.list(filters), []);
@@ -465,7 +466,7 @@ describe("client.get and client.set", () => {
       },
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(todoQueries.detail(1), todo(1));
     await client.query(todoQueries.detail(2));
     await client.query(todoQueries.detail(3)).catch(() => {});
@@ -501,7 +502,7 @@ describe("client.get and client.set", () => {
       },
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(todoQueries.list("all"), [todo(1)]);
     await client.query(todoQueries.list("failed")).catch(() => {});
     observe(client, todoQueries.list("shown"));
@@ -527,7 +528,7 @@ describe("client.get and client.set", () => {
       },
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
     const first = await client.query(todoQueries.list());
 
     await expect(client.query(todoQueries.list())).resolves.toBe(first);
@@ -548,7 +549,7 @@ describe("gcTime", () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", {});
     const todoQueries = defineQueries("todos", { detail: fetchTodo });
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(todoQueries.detail(1), todo(1));
 
     vi.advanceTimersByTime(5 * 60 * 1000 - 1);
@@ -561,7 +562,7 @@ describe("gcTime", () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", {});
     const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 0 } });
-    const client = createQueryClient({ queries: { gcTime: Infinity } });
+    const client = createTestClient({ queries: { gcTime: Infinity } });
     client.set(todoQueries.detail(1), todo(1));
 
     vi.advanceTimersByTime(999);
@@ -575,7 +576,7 @@ describe("gcTime", () => {
     vi.stubGlobal("window", {});
     const thirtyDays = 30 * 24 * 60 * 60 * 1000;
     const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: thirtyDays } });
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(todoQueries.detail(1), todo(1));
 
     vi.advanceTimersByTime(2 ** 31 - 2);
@@ -588,7 +589,7 @@ describe("gcTime", () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", {});
     const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 1000 } });
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(todoQueries.detail(1), todo(1));
     const { unobserve } = observe(client, todoQueries.detail(1));
 
@@ -602,7 +603,7 @@ describe("gcTime", () => {
   it("ignores the definition gcTime on the server and keeps entries by default", () => {
     vi.useFakeTimers();
     const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 1000 } });
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(todoQueries.detail(1), todo(1));
 
     vi.advanceTimersByTime(24 * 60 * 60 * 1000);
@@ -613,7 +614,7 @@ describe("gcTime", () => {
   it("uses the client gcTime on the server, never below 1 second", () => {
     vi.useFakeTimers();
     const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 60 * 1000 } });
-    const client = createQueryClient({ queries: { gcTime: 0 } });
+    const client = createTestClient({ queries: { gcTime: 0 } });
     client.set(todoQueries.detail(1), todo(1));
 
     vi.advanceTimersByTime(999);
@@ -629,7 +630,7 @@ describe("notifications", () => {
   it("are urgent only for a fetch starting and for clear, batched in a microtask", async () => {
     const { fn, calls } = controlledFetches<Todo>();
     const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createQueryClient();
+    const client = createTestClient();
     const { notifications } = observe(client, todoQueries.detail(1));
 
     const waiter = client.query(todoQueries.detail(1));
@@ -666,7 +667,7 @@ describe("notifications", () => {
       },
     });
 
-    const client = createQueryClient();
+    const client = createTestClient();
 
     await client.query(todoQueries.detail(1));
     vi.advanceTimersByTime(500);
@@ -687,7 +688,7 @@ describe("notifications", () => {
   it("keeps a shown entry empty after clear so it can fetch again", async () => {
     const fn = vi.fn<typeof fetchTodo>(fetchTodo);
     const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createQueryClient();
+    const client = createTestClient();
     await client.query(todoQueries.detail(1));
     observe(client, todoQueries.detail(1));
 
@@ -702,13 +703,13 @@ describe("notifications", () => {
 
 describe(createQueryClient, () => {
   it("stores the refetch flags for the React layer, true by default", () => {
-    expect(createQueryClient()[INTERNAL]).toMatchObject({
+    expect(createTestClient()[INTERNAL]).toMatchObject({
       staleTime: 0,
       refetchOnWindowFocus: true,
       refetchOnReconnect: true,
     });
     expect(
-      createQueryClient({
+      createTestClient({
         queries: { staleTime: 60 * 1000, refetchOnWindowFocus: false, refetchOnReconnect: false },
       })[INTERNAL]
     ).toMatchObject({

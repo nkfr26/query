@@ -4,14 +4,11 @@ import { ErrorBoundary } from "react-error-boundary";
 import type { FallbackProps } from "react-error-boundary";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
-import {
-  createQueryClient,
-  defineQueries,
-  QueryProvider,
-  useQueries,
-  useQuery,
-} from "../../src/index.ts";
-import type { QueryClient, QueryClientOptions, QueryEntry } from "../../src/index.ts";
+import { toAppError } from "../../examples/todos/errors.ts";
+import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
+import type { QueryClient, QueryEntry } from "../../src/index.ts";
+import { createTestClient } from "../support/client.ts";
+import type { TestClientOptions } from "../support/client.ts";
 import { mount } from "../support/mount.tsx";
 import { sleep } from "../support/sleep.ts";
 
@@ -104,10 +101,10 @@ function show(client: QueryClient, ui: ReactNode, invalidate = false) {
   };
 }
 
-function showStale(options: QueryClientOptions, staleTime?: number) {
+function showStale(options: TestClientOptions, staleTime?: number) {
   vi.useFakeTimers({ toFake: ["Date"] });
   const { fn, todoQueries } = scripted(todo("Buy Milk"));
-  const client = createQueryClient(options);
+  const client = createTestClient(options);
   client.set(todoQueries.detail(1), todo("Do Laundry"));
 
   function Title() {
@@ -134,7 +131,7 @@ describe("useQuery reading", () => {
 
   it("suspends until the data arrives and does not fetch again after showing it", async () => {
     const { fn, todoQueries } = scripted(todo("Do Laundry"));
-    const view = show(createQueryClient(), <TodoText entry={todoQueries.detail(1)} />);
+    const view = show(createTestClient(), <TodoText entry={todoQueries.detail(1)} />);
 
     expect(view.text()).toBe("");
     await vi.waitFor(() => {
@@ -148,7 +145,7 @@ describe("useQuery reading", () => {
   it("throws a failure without data, and within 1 second throws it again without fetching", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const { fn, todoQueries } = scripted(new Error("boom"), todo("Do Laundry"));
-    const view = show(createQueryClient(), <TodoText entry={todoQueries.detail(1)} />);
+    const view = show(createTestClient(), <TodoText entry={todoQueries.detail(1)} />);
 
     await vi.waitFor(() => {
       expect(view.text()).toBe("retry after boom");
@@ -170,7 +167,7 @@ describe("useQuery reading", () => {
 
   it("fetches again at once when onReset invalidates", async () => {
     const { fn, todoQueries } = scripted(new Error("boom"), todo("Do Laundry"));
-    const client = createQueryClient();
+    const client = createTestClient();
     const view = show(client, <TodoText entry={todoQueries.detail(1)} />, true);
 
     await vi.waitFor(() => {
@@ -186,7 +183,7 @@ describe("useQuery reading", () => {
 
   it("keeps the data and fills error when a refetch fails", async () => {
     const { todoQueries } = scripted(new Error("boom"));
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(todoQueries.detail(1), todo("Do Laundry"));
     const view = show(client, <TodoText entry={todoQueries.detail(1)} />);
     await vi.waitFor(() => {
@@ -203,7 +200,7 @@ describe("useQuery reading", () => {
   it("uses the staleTime written for the screen", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const { fn, todoQueries } = scripted(todo("Buy Milk"));
-    const client = createQueryClient({ queries: { staleTime: 60 * 1000 } });
+    const client = createTestClient({ queries: { staleTime: 60 * 1000 } });
     client.set(todoQueries.detail(1), todo("Do Laundry"));
     later(10 * 60 * 1000);
 
@@ -259,7 +256,7 @@ describe("reading several entries", () => {
       return <p>{`${left}${right}`}</p>;
     }
 
-    const view = show(createQueryClient(), <Pair />);
+    const view = show(createTestClient(), <Pair />);
     await sleep(5);
 
     expect(started).toStrictEqual(["left", "right"]);
@@ -273,7 +270,7 @@ describe("reading several entries", () => {
 describe("re-rendering", () => {
   it("does not commit a component that reads only data when isFetching changes", async () => {
     const { todoQueries } = scripted(todo("Do Laundry"));
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(todoQueries.detail(1), todo("Do Laundry"));
     const commits = { data: 0, fetching: 0 };
 
@@ -321,7 +318,7 @@ describe("re-rendering", () => {
 
   it("commits a selecting component only when the selected value changes", async () => {
     const { todoQueries } = scripted(todo("Do Laundry"));
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(todoQueries.detail(1), todo("Do Laundry"));
     let commits = 0;
 
@@ -428,7 +425,11 @@ describe("refetching on focus and reconnect", () => {
 
     expect(addEventListener).not.toHaveBeenCalled();
 
-    mount(<fresh.QueryProvider client={fresh.createQueryClient()} />);
+    mount(
+      <fresh.QueryProvider
+        client={fresh.createQueryClient({ mutations: { toError: toAppError } })}
+      />
+    );
     await sleep(20);
 
     expect(addEventListener).toHaveBeenCalledWith(

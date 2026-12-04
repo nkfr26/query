@@ -1,8 +1,9 @@
 import { startTransition, Suspense, useTransition } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createQueryClient, defineQueries, QueryProvider, useQuery } from "../../src/index.ts";
+import { defineQueries, QueryProvider, useQuery } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
+import { createTestClient } from "../support/client.ts";
 import { CommitLog, mount } from "../support/mount.tsx";
 import { sleep } from "../support/sleep.ts";
 
@@ -117,7 +118,7 @@ describe("delivering cache changes", () => {
 
   it("holds a change back until an unrelated Action ends", async () => {
     const { letters } = controlledQueries();
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(letters.letter(1), "A");
     const { log, finishAction, click } = render(client, letters.letter(1));
     await vi.waitFor(() => {
@@ -146,7 +147,7 @@ describe("delivering cache changes", () => {
 
   it("shows a change at once when no Action runs", async () => {
     const { letters } = controlledQueries();
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(letters.letter(1), "A");
     const { log } = render(client, letters.letter(1));
     await vi.waitFor(() => {
@@ -164,7 +165,7 @@ describe("delivering cache changes", () => {
 
   it("shows a fetch starting during an Action, and its result after the Action", async () => {
     const { letters, calls } = controlledQueries();
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(letters.letter(1), "A");
     const { log, finishAction, click } = render(client, letters.letter(1));
     await vi.waitFor(() => {
@@ -198,7 +199,7 @@ describe("delivering cache changes", () => {
 
   it("suspends at once on clear() even while an Action runs", async () => {
     const { letters, calls } = controlledQueries();
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(letters.letter(1), "A");
     const { log, click } = render(client, letters.letter(1));
     await vi.waitFor(() => {
@@ -219,7 +220,7 @@ describe("delivering cache changes", () => {
 
   it("catches up on mount with a change made while the first render yields", async () => {
     const { letters } = controlledQueries();
-    const client = createQueryClient();
+    const client = createTestClient();
     client.set(letters.letter(1), "A");
     const log: string[] = [];
 

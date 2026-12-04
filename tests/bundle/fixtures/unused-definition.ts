@@ -1,4 +1,5 @@
-import { createQueryClient, defineQueries } from "../../../src/index.ts";
+import { defineQueries } from "../../../src/index.ts";
+import { createTestClient } from "../../support/client.ts";
 
 defineQueries("unused-marker", {
   list: () => {
@@ -12,4 +13,4 @@ const todoQueries = defineQueries("used-marker", {
   },
 });
 
-await createQueryClient().query(todoQueries.list());
+await createTestClient().query(todoQueries.list());
