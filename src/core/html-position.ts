@@ -35,8 +35,6 @@ const RAW_TEXT = new Set(["script", "style", "title", "textarea"]);
 
 const FOREIGN = new Set(["svg", "math"]);
 
-const LONGEST_NAME = "textarea".length;
-
 function isSpace(byte: number): boolean {
   return byte === 0x20 || byte === 0x0a || byte === 0x09 || byte === 0x0c || byte === 0x0d;
 }
@@ -157,7 +155,7 @@ export function trackHtml(): HtmlPosition {
       } else if (isSpace(byte) || byte === SLASH) {
         state = "attributes";
         slash = byte === SLASH;
-      } else if (name.length <= LONGEST_NAME) {
+      } else {
         name += String.fromCodePoint(lower(byte));
       }
     },
@@ -183,7 +181,6 @@ export function trackHtml(): HtmlPosition {
     },
     unquoted: (byte) => {
       if (byte === GT) {
-        slash = false;
         closeTag();
       } else if (isSpace(byte)) {
         state = "attributes";
@@ -237,17 +234,10 @@ export function trackHtml(): HtmlPosition {
         state = "attributes";
         end = true;
         read.attributes(byte);
-      } else if (
-        rawTextEndMatched < rawTextEndTag.length &&
-        lower(byte) === rawTextEndTag.codePointAt(rawTextEndMatched)
-      ) {
+      } else if (lower(byte) === rawTextEndTag.codePointAt(rawTextEndMatched)) {
         rawTextEndMatched += 1;
       } else {
         rawTextEndMatched = byte === LT ? 1 : 0;
-      }
-
-      if (rawTextEndMatched === 1) {
-        tagStart = offset;
       }
     },
   };
