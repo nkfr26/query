@@ -1,6 +1,14 @@
-import type { QueryEntry } from "../core/types.ts";
+import type { InfiniteQueryEntry, QueryEntry } from "../core/types.ts";
 import { useResults } from "./use-queries.ts";
-import type { QueryResult, Select } from "./use-queries.ts";
+import type { InfiniteQueryResult, QueryResult, Select } from "./use-queries.ts";
+
+export function useQuery<T, S = T>(
+  options: InfiniteQueryEntry<T> & { readonly select?: (data: T) => S }
+): InfiniteQueryResult<S, T>;
+
+export function useQuery<T, S = T>(
+  options: QueryEntry<T> & { readonly select?: (data: T) => S }
+): QueryResult<S, T>;
 
 export function useQuery<T, S = T>(
   options: QueryEntry<T> & { readonly select?: (data: T) => S }
@@ -10,7 +18,8 @@ export function useQuery<T, S = T>(
   const select = options.select as Select | undefined;
   const [result] = useResults([options], select);
 
-  // SAFETY: the result reads this entry's data, through select when it is given.
+  // SAFETY: the result reads this entry's data, through select when it is given, and has
+  // fetchNextPage and hasNextPage when the entry is infinite.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return result as QueryResult<S, T>;
 }

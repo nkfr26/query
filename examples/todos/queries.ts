@@ -1,6 +1,6 @@
-import { defineQueries } from "../../src/index.ts";
+import { defineQueries, infinite } from "../../src/index.ts";
 import { api } from "./api.ts";
-import type { Label, Todo } from "./types.ts";
+import type { Label, ProjectPage, Todo } from "./types.ts";
 
 export const todoQueries = defineQueries("todos", {
   list: async (filters: string, { signal, client }) => {
@@ -28,4 +28,19 @@ export const labelQueries = defineQueries("labels", {
     // rarely changes, so the automatic invalidation after mutations skips it
     staleTime: Infinity,
   },
+});
+
+export const projectQueries = defineQueries("projects", {
+  // an infinite query is one entry that is fetched page by page
+  list: infinite({
+    fn: async (_, { signal, pageParam }) => {
+      return await api
+        .get("projects", { searchParams: { cursor: pageParam }, signal })
+        .json<ProjectPage>();
+    },
+    initialPageParam: 0,
+    getNextPageParam: ({ lastPage }) => {
+      return lastPage.nextCursor;
+    },
+  }),
 });

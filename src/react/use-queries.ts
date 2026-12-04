@@ -1,14 +1,14 @@
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- the hooks hold data of any entry; useQuery and useQueries give it the entry's type */
 import { startTransition, use, useEffect, useEffectEvent, useOptimistic, useState } from "react";
 
-import type { QueryClientInternals } from "../core/client.ts";
+import type { QueryClient, QueryClientInternals } from "../core/client.ts";
 import type { Prediction } from "../core/optimistic.ts";
 import { isStale } from "../core/record.ts";
 import type { Fetch, Settled, Snapshot } from "../core/record.ts";
 import { report } from "../core/report.ts";
 import { share } from "../core/share.ts";
 import { ENTRY, INTERNAL } from "../core/types.ts";
-import type { QueryEntry } from "../core/types.ts";
+import type { QueryBehavior, QueryEntry } from "../core/types.ts";
 import { useQueryClient } from "./provider.tsx";
 
 export interface QueryResult<D, C = D> {
@@ -17,6 +17,13 @@ export interface QueryResult<D, C = D> {
   readonly error: unknown;
   readonly isFetching: boolean;
 }
+
+export interface InfiniteQueryResult<D, C = D> extends QueryResult<D, C> {
+  readonly fetchNextPage: () => Promise<void>;
+  readonly hasNextPage: boolean;
+}
+
+type View = QueryResult<unknown> & { readonly hasNextPage?: boolean };
 
 export type Select = (data: unknown) => unknown;
 
@@ -30,11 +37,14 @@ interface Delivered {
 }
 
 interface Slot {
-  readonly tracked: Set<keyof QueryResult<unknown>>;
+  readonly tracked: Set<keyof View>;
   selection:
     | { readonly data: unknown; readonly select: Select; readonly result: unknown }
     | undefined;
   delivered: Snapshot<unknown> | undefined;
+  nextPage:
+    | { readonly key: string; readonly client: QueryClient; readonly fetch: () => Promise<void> }
+    | undefined;
 }
 
 interface Rendered {
@@ -105,11 +115,41 @@ const fulfilled: Promise<void> =
   Object.assign(Promise.resolve(), { status: "fulfilled", value: undefined });
 
 function slotAt(slots: Slot[], index: number): Slot {
-  return (slots[index] ??= { tracked: new Set(), selection: undefined, delivered: undefined });
+  return (slots[index] ??= {
+    tracked: new Set(),
+    selection: undefined,
+    delivered: undefined,
+    nextPage: undefined,
+  });
 }
 
 function keyOf(entry: QueryEntry): string {
   return entry[ENTRY].key;
+}
+
+function behaviorOf(entry: QueryEntry): QueryBehavior | undefined {
+  return entry[ENTRY].definition.behavior;
+}
+
+function nextPageOf(
+  slot: Slot,
+  client: QueryClient,
+  entry: QueryEntry,
+  behavior: QueryBehavior
+): () => Promise<void> {
+  const key = keyOf(entry);
+
+  if (slot.nextPage?.key !== key || slot.nextPage.client !== client) {
+    slot.nextPage = {
+      key,
+      client,
+      fetch: async () => {
+        await behavior.fetchNextPage(client, entry);
+      },
+    };
+  }
+
+  return slot.nextPage.fetch;
 }
 
 function hasData(snapshot: Snapshot<unknown>): snapshot is DataSnapshot {
@@ -155,28 +195,34 @@ function viewOf(
   slot: Slot,
   { settled, fetch }: DataSnapshot,
   select: Select | undefined,
+  behavior: QueryBehavior | undefined,
   data: unknown = settled.data
-): QueryResult<unknown> {
-  return {
+): View {
+  const view = {
     data: selected(slot, data, select),
     confirmed: settled.data,
     error: settled.error,
     isFetching: fetch !== null,
   };
+
+  return behavior === undefined
+    ? view
+    : { ...view, hasNextPage: behavior.hasNextPage(settled.data) };
 }
 
 function changed(
   slot: Slot,
   previous: Snapshot<unknown> | undefined,
   next: Snapshot<unknown>,
-  select: Select | undefined
+  select: Select | undefined,
+  behavior: QueryBehavior | undefined
 ): boolean {
   if (previous === undefined || !hasData(previous) || !hasData(next)) {
     return previous !== next;
   }
 
-  const before = viewOf(slot, previous, select);
-  const after = viewOf(slot, next, select);
+  const before = viewOf(slot, previous, select, behavior);
+  const after = viewOf(slot, next, select, behavior);
 
   return [...slot.tracked].some((property) => {
     return !Object.is(before[property], after[property]);
@@ -185,13 +231,14 @@ function changed(
 
 function advance(
   slot: Slot,
+  entry: QueryEntry,
   previous: Snapshot<unknown> | undefined,
   next: Snapshot<unknown>,
   select: Select | undefined
 ): boolean {
   slot.delivered = next;
 
-  return changed(slot, previous, next, select);
+  return changed(slot, previous, next, select, behaviorOf(entry));
 }
 
 function withFetchOf(snapshot: Snapshot<unknown>) {
@@ -202,10 +249,14 @@ function withFetchOf(snapshot: Snapshot<unknown>) {
   };
 }
 
-function track(slot: Slot, result: QueryResult<unknown>): QueryResult<unknown> {
+function track(
+  slot: Slot,
+  result: View,
+  fetchNextPage: (() => Promise<void>) | undefined
+): QueryResult<unknown> {
   const { tracked } = slot;
 
-  return {
+  const tracking = {
     get data() {
       tracked.add("data");
 
@@ -227,6 +278,20 @@ function track(slot: Slot, result: QueryResult<unknown>): QueryResult<unknown> {
       return result.isFetching;
     },
   };
+
+  return fetchNextPage === undefined
+    ? tracking
+    : Object.defineProperties(tracking, {
+        fetchNextPage: { value: fetchNextPage, enumerable: true },
+        hasNextPage: {
+          get: () => {
+            tracked.add("hasNextPage");
+
+            return result.hasNextPage;
+          },
+          enumerable: true,
+        },
+      });
 }
 
 function useRendered(
@@ -293,13 +358,15 @@ export function useResults(
   const deliver = useEffectEvent(
     (
       slot: Slot,
-      key: string,
+      entry: QueryEntry,
       apply: (previous: Snapshot<unknown> | undefined) => Snapshot<unknown>,
       urgent: boolean
     ) => {
-      if (!advance(slot, slot.delivered, apply(slot.delivered), select)) {
+      if (!advance(slot, entry, slot.delivered, apply(slot.delivered), select)) {
         return;
       }
+
+      const key = keyOf(entry);
 
       const update = (previous: readonly Delivered[]) => {
         return previous.map((item) => {
@@ -326,12 +393,12 @@ export function useResults(
       return observe(entry, {
         deliver: (snapshot, urgent) => {
           if (urgent) {
-            deliver(slot, key, withFetchOf(snapshot), true);
+            deliver(slot, entry, withFetchOf(snapshot), true);
           }
 
           deliver(
             slot,
-            key,
+            entry,
             () => {
               return snapshot;
             },
@@ -353,7 +420,12 @@ export function useResults(
     const latest = rendered.map(({ entry, key, slot, snapshot }) => {
       const current = read(entry);
 
-      return { entry, key, snapshot: current, moved: advance(slot, snapshot, current, select) };
+      return {
+        entry,
+        key,
+        snapshot: current,
+        moved: advance(slot, entry, snapshot, current, select),
+      };
     });
 
     const reordered =
@@ -404,10 +476,15 @@ export function useResults(
   const generation = clears();
 
   return rendered.map((item) => {
-    const { slot, snapshot } = item;
-    const data = predicted(item, layers, held(item.entry), generation);
+    const { entry, slot, snapshot } = item;
+    const behavior = behaviorOf(entry);
+    const data = predicted(item, layers, held(entry), generation);
 
-    return track(slot, viewOf(slot, snapshot, select, data));
+    return track(
+      slot,
+      viewOf(slot, snapshot, select, behavior, data),
+      behavior === undefined ? undefined : nextPageOf(slot, client, entry, behavior)
+    );
   });
 }
 
