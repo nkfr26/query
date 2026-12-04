@@ -439,6 +439,83 @@ describe("mutation errors", () => {
   });
 });
 
+function heldCounts(client: QueryClient, ...entries: QueryEntry[]) {
+  return entries.map((entry) => {
+    return client[INTERNAL].held(entry).length;
+  });
+}
+
+describe("the updaters a mutation holds", () => {
+  it("holds the updater only for the entry its set names while fn runs", async () => {
+    const { todoQueries } = fetchedQueries();
+    const sent = Promise.withResolvers<null>();
+
+    const updateTodo = defineMutation(async (_id: number) => {
+      return await sent.promise;
+    });
+
+    const client = createTestClient();
+
+    const result = updateTodo[INTERNAL](client, {
+      input: 1,
+      optimistic: ({ set }) => {
+        set(todoQueries.detail(1), (old) => {
+          return { ...old, done: true };
+        });
+      },
+    });
+
+    expect(heldCounts(client, todoQueries.detail(1), todoQueries.detail(2))).toStrictEqual([1, 0]);
+
+    sent.resolve(null);
+    await result;
+  });
+
+  it("after fn succeeds, holds the updater only for entries whose refetch is running", async () => {
+    const refetch = Promise.withResolvers<Todo>();
+    let first = true;
+
+    const todoQueries = defineQueries("todos", {
+      detail: async (id: number) => {
+        if (first || id !== 1) {
+          first = false;
+
+          return todo(id);
+        }
+
+        return await refetch.promise;
+      },
+    });
+
+    const toggleTodo = defineMutation((_id: number) => {
+      return null;
+    });
+
+    const client = createTestClient();
+    await client.query(todoQueries.detail(1));
+    await client.query(todoQueries.detail(2));
+    show(client, todoQueries.detail(1));
+
+    const result = toggleTodo[INTERNAL](client, {
+      input: 1,
+      optimistic: ({ set }) => {
+        set(todoQueries.detail, (old) => {
+          return { ...old, done: true };
+        });
+      },
+    });
+
+    await sleep(0);
+
+    expect(heldCounts(client, todoQueries.detail(1), todoQueries.detail(2))).toStrictEqual([1, 0]);
+
+    refetch.resolve(todo(1));
+    await result;
+
+    expect(heldCounts(client, todoQueries.detail(1))).toStrictEqual([0]);
+  });
+});
+
 describe("a mutation and clear()", () => {
   it("writes and invalidates nothing after clear(), and still returns the result", async () => {
     const { fns, todoQueries } = fetchedQueries();

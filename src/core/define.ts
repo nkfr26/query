@@ -3,6 +3,7 @@ import { DEFINITION, ENTRY, INTERNAL, NAMESPACE } from "./types.ts";
 import type {
   DefinitionInput,
   DefinitionOptionKey,
+  DefinitionOptions,
   DefinitionState,
   QueryEntry,
   QueryNamespace,
@@ -21,7 +22,7 @@ export function createEntry<T, I>(definition: DefinitionState<T, I>, input: I): 
 }
 
 function createDefinition<T, I>(namespace: string, name: string, input: DefinitionInput<I, T>) {
-  const options = "fn" in input ? input : { fn: input };
+  const options: DefinitionOptions<I, T> = "fn" in input ? input : { fn: input };
 
   const definition: DefinitionState<T, I> = {
     namespace,
@@ -29,7 +30,7 @@ function createDefinition<T, I>(namespace: string, name: string, input: Definiti
     fn: options.fn,
     staleTime: options.staleTime,
     gcTime: options.gcTime,
-    behavior: "fn" in input ? input[INTERNAL] : undefined,
+    behavior: options[INTERNAL],
   };
 
   return Object.assign(

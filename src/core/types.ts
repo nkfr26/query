@@ -35,7 +35,7 @@ export interface QueryBehavior<T = unknown, I = unknown> {
 }
 /* oxlint-enable typescript/method-signature-style */
 
-interface DefinitionOptions<I, T> {
+export interface DefinitionOptions<I, T> {
   fn: QueryFn<I, T>;
   staleTime?: number;
   gcTime?: number;
