@@ -494,6 +494,7 @@ function TodoList({ filters }: { filters: string }) {
 フォームライブラリ (Formisch など) の送信処理では、`mutate` を直接呼び、返る `MutationResult` を `await` で待つ。
 
 ```tsx
+const form = useForm({ schema: newTodoSchema });
 const { mutate: add } = useMutation(addTodo);
 const navigate = useNavigate();
 

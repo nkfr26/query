@@ -1,5 +1,5 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
-  "supportEntry": ["scripts/**/*.ts"],
+  "supportEntry": ["scripts/**/*.ts", "examples/todos/main.tsx"],
   "ignoreDependencies": ["oxlint-plugin-react-doctor"]
 }

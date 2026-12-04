@@ -1,6 +1,3 @@
-// The page loads this browser entry point with a script tag (`bootstrapScripts` in server.tsx),
-// so no module imports it.
-// fallow-ignore-file unused-file
 import { hydrateRoot } from "react-dom/client";
 
 import { QueryProvider, receiveQueryData } from "../../src/index.ts";
