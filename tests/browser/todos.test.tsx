@@ -44,7 +44,7 @@ describe("TodoListPage in Chromium", () => {
       </QueryProvider>
     );
 
-    await expect.element(page.getByText("Do Laundry")).toBeInTheDocument();
+    await expect.element(page.getByText(/Do Laundry/u)).toBeInTheDocument();
   });
 
   it("shows the error, and shows the list after Try again", async () => {
@@ -64,7 +64,7 @@ describe("TodoListPage in Chromium", () => {
     worker.resetHandlers();
     await page.getByRole("button", { name: "Try again" }).click();
 
-    await expect.element(page.getByText("Do Laundry")).toBeInTheDocument();
+    await expect.element(page.getByText(/Do Laundry/u)).toBeInTheDocument();
     expect(navigator.userAgent).toContain("Chrome");
   });
 });

@@ -5,6 +5,7 @@ import type { FallbackProps } from "react-error-boundary";
 import { useQuery, useQueryClient } from "../../src/index.ts";
 import { AddTodoForm } from "./add-todo-form.tsx";
 import { todoQueries } from "./queries.ts";
+import { ToggleTodoButton } from "./toggle-todo-button.tsx";
 
 function TodoListSkeleton() {
   return <p>Loading...</p>;
@@ -20,6 +21,7 @@ function TodoList({ filters }: { filters: string }) {
         return (
           <li key={todo.id} style={{ opacity: confirmedTodos.has(todo) ? 1 : 0.5 }}>
             {todo.title}
+            <ToggleTodoButton todo={todo} />
           </li>
         );
       })}

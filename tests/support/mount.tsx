@@ -25,13 +25,19 @@ export function mount(ui: ReactNode): HTMLElement {
   return container;
 }
 
+function textOf(element: HTMLElement): string {
+  return element.textContent;
+}
+
 export function CommitLog({
   log,
   selector = "p",
+  describe = textOf,
   children,
 }: {
   readonly log: string[];
   readonly selector?: string;
+  readonly describe?: (element: HTMLElement) => string;
   readonly children: ReactNode;
 }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
@@ -46,13 +52,7 @@ export function CommitLog({
           }
         );
 
-        log.push(
-          shown
-            .map((element) => {
-              return element.textContent;
-            })
-            .join(" | ")
-        );
+        log.push(shown.map(describe).join(" | "));
       }}
     >
       <div ref={ref}>{children}</div>

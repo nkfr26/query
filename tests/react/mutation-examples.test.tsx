@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { delay, http, HttpResponse } from "msw";
 import type { ReactElement } from "react";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { makeQueryClient } from "../../examples/todos/api.ts";
 import { CreateTodoPage } from "../../examples/todos/create-todo-page.tsx";
@@ -9,7 +9,7 @@ import { navigations } from "../../examples/todos/router.ts";
 import { TodoListPage } from "../../examples/todos/todo-list-page.tsx";
 import { QueryProvider } from "../../src/index.ts";
 import { CommitLog, mount } from "../support/mount.tsx";
-import { afterPending, todosHandlers } from "../support/todos-server.ts";
+import { afterPending, describeTodo, todosHandlers } from "../support/todos-server.ts";
 import { server } from "./vitest.setup.ts";
 
 async function renderWithClient(ui: ReactElement) {
@@ -32,7 +32,7 @@ describe("AddTodoForm", () => {
     const log: string[] = [];
     mount(
       <QueryProvider client={makeQueryClient()}>
-        <CommitLog log={log} selector="button, li">
+        <CommitLog log={log} selector="form button, li" describe={describeTodo}>
           <TodoListPage filters="all" />
         </CommitLog>
       </QueryProvider>
@@ -42,8 +42,11 @@ describe("AddTodoForm", () => {
     typeTitle("Buy Milk");
     fireEvent.click(screen.getByRole("button", { name: "Create Todo" }));
 
-    await expect(screen.findByText("Buy Milk")).resolves.toBeInTheDocument();
-    expect(afterPending(log)).toBe("Create Todo | Do Laundry | Buy Milk");
+    await vi.waitFor(() => {
+      expect(afterPending(log)).toBe(
+        "Create Todo | Do Laundry (Mark as done) | Buy Milk (Mark as done)"
+      );
+    });
   });
 
   it("shows the error that toError returns", async () => {

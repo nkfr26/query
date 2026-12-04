@@ -6,7 +6,7 @@ import { makeQueryClient } from "../../examples/todos/api.ts";
 import { TodoListPage } from "../../examples/todos/todo-list-page.tsx";
 import { QueryProvider } from "../../src/index.ts";
 import { CommitLog, mount } from "../support/mount.tsx";
-import { afterPending, todosHandlers } from "../support/todos-server.ts";
+import { afterPending, describeTodo, todosHandlers } from "../support/todos-server.ts";
 
 vi.mock(import("../../examples/todos/api.ts"), async (importOriginal) => {
   const mod = await importOriginal();
@@ -33,19 +33,22 @@ describe("AddTodoForm in Chromium", () => {
     const log: string[] = [];
     mount(
       <QueryProvider client={makeQueryClient()}>
-        <CommitLog log={log} selector="button, li">
+        <CommitLog log={log} selector="form button, li" describe={describeTodo}>
           <TodoListPage filters="all" />
         </CommitLog>
       </QueryProvider>
     );
-    await expect.element(page.getByText("Do Laundry")).toBeInTheDocument();
+    await expect.element(page.getByText(/Do Laundry/u)).toBeInTheDocument();
 
     await page.getByRole("textbox").fill("Buy Milk");
     await page.getByRole("button", { name: "Create Todo" }).click();
 
-    await expect.element(page.getByText("Buy Milk")).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Create Todo" })).toBeEnabled();
-    expect(log).toContain("Adding todo... | Do Laundry");
-    expect(afterPending(log)).toBe("Create Todo | Do Laundry | Buy Milk");
+    expect(log).toContain(
+      "Adding todo... | Do Laundry (Mark as done) | Buy Milk (Mark as done, unconfirmed)"
+    );
+    expect(afterPending(log)).toBe(
+      "Create Todo | Do Laundry (Mark as done) | Buy Milk (Mark as done)"
+    );
   });
 });

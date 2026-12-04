@@ -3,6 +3,17 @@ import * as v from "valibot";
 
 import type { Todo } from "../../examples/todos/types.ts";
 
+export function describeTodo(element: HTMLElement): string {
+  if (element.tagName !== "LI") {
+    return element.textContent;
+  }
+
+  const title = element.firstChild?.textContent ?? "";
+  const toggle = element.querySelector("button")?.textContent ?? "";
+
+  return `${title} (${toggle}${element.style.opacity === "0.5" ? ", unconfirmed" : ""})`;
+}
+
 export function afterPending(log: readonly string[]): string | undefined {
   const start = log.findIndex((line) => {
     return line.startsWith("Adding todo...");
@@ -27,6 +38,23 @@ export function todosHandlers(todos: Todo[]) {
       todos.push(todo);
 
       return HttpResponse.json(todo, { status: 201 });
+    }),
+    http.put("*/api/todos/:id", async ({ request }) => {
+      const todo = v.parse(
+        v.object({ id: v.number(), title: v.string(), done: v.boolean() }),
+        await request.json()
+      );
+
+      await delay(30);
+      todos.splice(
+        todos.findIndex(({ id }) => {
+          return id === todo.id;
+        }),
+        1,
+        todo
+      );
+
+      return HttpResponse.json(todo);
     }),
   ];
 }

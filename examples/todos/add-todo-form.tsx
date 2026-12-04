@@ -4,6 +4,7 @@ import * as v from "valibot";
 import { useMutation } from "../../src/index.ts";
 import type { AppError } from "./errors.ts";
 import { addTodo } from "./mutations.ts";
+import { todoQueries } from "./queries.ts";
 
 const newTodoSchema = v.object({ title: v.string() });
 
@@ -19,7 +20,14 @@ export function AddTodoForm() {
     <form
       action={(formData) => {
         const { title } = v.parse(newTodoSchema, Object.fromEntries(formData));
-        add({ input: { title } });
+        add({
+          input: { title },
+          optimistic: ({ set }) => {
+            set(todoQueries.list("all"), (old) => {
+              return [...old, { id: -1, title, done: false }];
+            });
+          },
+        });
       }}
     >
       <input name="title" />
