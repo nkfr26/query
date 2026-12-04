@@ -34,6 +34,8 @@ const MUTATION_MARKER = "reportError";
 
 const INFINITE_MARKER = "getNextPageParam";
 
+const SSR_MARKER = "updatedAt";
+
 describe("bundle", () => {
   it("measures an app that uses only defineQueries and createQueryClient", async () => {
     const code = await bundle("query-only.ts");
@@ -43,6 +45,15 @@ describe("bundle", () => {
     expect(code).not.toContain("react");
     expect(code).not.toContain(MUTATION_MARKER);
     expect(code).not.toContain(INFINITE_MARKER);
+    expect(code).not.toContain(SSR_MARKER);
+  });
+
+  it("measures an app that sends and receives the cache for SSR", async () => {
+    const code = await bundle("with-ssr.ts");
+    const bytes = gzipSync(code).length;
+
+    console.log(`with-ssr.ts: ${bytes} bytes min+gzip`);
+    expect(code).toContain(SSR_MARKER);
   });
 
   it("measures an app that uses an infinite query", async () => {

@@ -12,6 +12,8 @@ export type Settled<T> =
       readonly invalidated?: true;
     };
 
+export type SettledData<T> = Extract<Settled<T>, { readonly kind: "data" }>;
+
 export type FetchTarget = "refetch" | "next-page";
 
 export interface Fetch {
