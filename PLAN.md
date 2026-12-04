@@ -22,7 +22,7 @@ Q1 設定 (書き手が当てる) ─────────────┘    
 | Q6 | Q5 | `src/core/optimistic.ts`、`src/react/use-query.ts`、`src/core/mutation.ts`、`tests/**/optimistic*` | あり |
 | Q7 | Q4 | `src/core/infinite.ts`、`tests/**/infinite*`、`examples/todos/projects.tsx`、`tests/bundle/**` | なし |
 | Q8 | Q4 | `src/core/hydration.ts`、`src/react/provider.tsx`、`tests/**/ssr*` | なし |
-| Q9 | Q8 | `src/core/transfer.ts`、`src/core/hydration.ts`、`src/core/index.ts`、`tests/**/ssr*`、`tests/bundle/fixtures/with-ssr.ts`、`examples/todos/api.ts`、`examples/todos/server.tsx`、`examples/todos/main.tsx` | あり |
+| Q9 | Q8 | `src/core/transfer.ts`、`src/core/html-position.ts`、`src/core/hydration.ts`、`src/core/client.ts`、`src/core/record.ts`、`src/core/index.ts`、`tests/**/ssr*`、`tests/bundle/**`、`examples/todos/**` | あり |
 
 Q5、Q7、Q8 は Q4 の後で並行できる。機能の処理は機能のモジュールが持つ規則 (SPEC「バンドルに入る処理」) があるので、触るファイルはほぼ分かれる。重なるのは `src/index.ts` の export と、クライアントの内部 API (`client[INTERNAL]`) だけになる。内部 API は Q4 のレビューで固め、Q5 以降は足すだけにする。並行するときは単位ごとに worktree を分け、`impl` への取り込みは1つずつ行う。
 
@@ -176,18 +176,20 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 
 ## Q9 SSR のデータの受け渡し (書き手のレビュー待ち)
 
-- [ ] 依存: Q8
-- [ ] 触るファイル: `src/core/transfer.ts`、`src/core/hydration.ts`、`src/core/index.ts`、`tests/**/ssr*`、`tests/bundle/fixtures/with-ssr.ts`、`examples/todos/api.ts`、`examples/todos/server.tsx`、`examples/todos/main.tsx`
-- [ ] 変更: `injectQueryData(client, { serialize, nonce })` と `receiveQueryData(client)` を作って公開する (SPEC の「SSR」の例と、設計判断の「SSR」)。Q8 の内部の関数を使い、次を含む
-  - シェルのデータは `</head>` の前に、要素に描画する場合はストリームの先頭に入れる。後から取得したデータは、React が次に HTML を書き出すときの先頭に入れ、書き出しの途中には入れない。区切りの見分け方は実装で決める
+- [x] 依存: Q8
+- [x] 触るファイル: `src/core/transfer.ts`、`src/core/html-position.ts`、`src/core/hydration.ts`、`src/core/client.ts`、`src/core/record.ts`、`src/core/index.ts`、`tests/**/ssr*`、`tests/bundle/**`、`examples/todos/api.ts`、`examples/todos/app.tsx`、`examples/todos/server.tsx`、`examples/todos/main.tsx`
+- [x] 変更: `injectQueryData(client, { serialize, nonce })` と `receiveQueryData(client)` を作って公開する (SPEC の「SSR」の例と、設計判断の「SSR」)。Q8 の内部の関数を使い、次を含む
+  - シェルのデータは `</head>` の前に、要素に描画する場合はストリームの先頭に入れる。後から取得したデータは、React が次に HTML を書き出すときの先頭に入れ、書き出しの途中には入れない。書き出しの区切りは、チャンクの後に macrotask が1つ過ぎても次のチャンクが来ないことで見分ける
+  - レスポンスの送信が遅れると、1回の書き出しのチャンクが macrotask をまたいで届き、区切りを見誤る。そのため、差し込むのはタグを閉じる `>` の直後で、`<script>` などの生テキスト、`template`、`svg`、`math` の外の位置だけにし、区切りがその位置でなければ次のその位置に入れる (`src/core/html-position.ts`)
   - まだ送っていないエントリだけを送り、失敗したエントリは送らない
   - 既定では `JSON.stringify` の結果の `<` などをエスケープして入れる。`serialize` を渡すと、その戻り値をそのまま入れる。`nonce` は差し込む `<script>` に付ける。差し込んだ `<script>` は実行した後に自分を消す
   - `receiveQueryData` は、呼んだ時点までに届いたデータと、後から届くデータをキャッシュに入れる。受け取ったまま一度も読まれないエントリは、受け取ってからクライアント全体の `gcTime` が過ぎると消す。Q8 では `clear()` まで残っていた
   - 例のアプリの `api.ts` に SPEC の SSR の例のフックを足し、`server.tsx` と `main.tsx` を置く
-- [ ] 見える結果: SPEC の SSR の例 (`api.ts`、`server.tsx`、`main.tsx`) がそのまま型検査を通り、動く
-- [ ] 単体: `document` に描画するとシェルのデータが `</head>` の前に入り、要素に描画するとストリームの先頭に入る。React の出力が要素の途中でチャンクに分かれても、データは境界の中身より前に入り、要素の途中には入らない。同じエントリを二度送らず、失敗したエントリを送らない。`</script>` を含む文字列を送っても `<script>` が途中で閉じない。`serialize` の戻り値がそのまま入り、`nonce` が付く。`hydrateRoot` の前に届いたデータも後から届いたデータも、`receiveQueryData` がキャッシュに入れる。受け取ったまま読まれないエントリは、クライアント全体の `gcTime` の後に消える。その前に `useQuery` で読むと、定義の `gcTime` に従う。例の `api` を AsyncLocalStorage の `run` の中で呼ぶと、そのリクエストの URL と Cookie で送り、2つのリクエストを同時に処理しても混ざらない
-- [ ] 実ブラウザ: `server.tsx` の形でストリーミングで描画したページを開くと、ブラウザから API へのリクエストが出ない。遅い Suspense の境界も、届いた時点で hydrate される。差し込んだ `<script>` が DOM に残らない。nonce の CSP を付けたページでも動く
-- [ ] 性能: `query-only.ts` に送受信の目印が入らない。`with-ssr.ts` を2つの公開の関数を使う入口にし、バイト数を記録する
+  - シェルを送るタイマーの中で起きた例外は、ストリームのエラーにする。`transformer.cancel` を呼ばない実行環境では、取り消した後のタイマーの `enqueue` が捕まらない例外になり、Node のプロセスを落とすため
+- [x] 見える結果: SPEC の SSR の例 (`api.ts`、`server.tsx`、`main.tsx`) がそのまま型検査を通り、動く。`server.tsx` の `handler` は Node で、`main.tsx` の手順は実ブラウザのテストで動かした
+- [x] 単体: `document` に描画するとシェルのデータが `</head>` の前に入り、要素に描画するとストリームの先頭に入る。React の出力が要素の途中でチャンクに分かれても、データは境界の中身より前に入り、要素の途中には入らない。同じエントリを二度送らず、失敗したエントリを送らない。`</script>` を含む文字列を送っても `<script>` が途中で閉じない。`serialize` の戻り値がそのまま入り、`nonce` が付く。`hydrateRoot` の前に届いたデータも後から届いたデータも、`receiveQueryData` がキャッシュに入れる。受け取ったまま読まれないエントリは、クライアント全体の `gcTime` の後に消える。その前に `useQuery` で読むと、定義の `gcTime` に従う。例の `api` を AsyncLocalStorage の `run` の中で呼ぶと、そのリクエストの URL と Cookie で送り、2つのリクエストを同時に処理しても混ざらない
+- [x] 実ブラウザ: `server.tsx` の形でストリーミングで描画したページを開くと、ブラウザから API へのリクエストが出ない。遅い Suspense の境界も、届いた時点で hydrate される。差し込んだ `<script>` が DOM に残らない。nonce の CSP を付けたページでも動く。React Router 8.5.3、TanStack Start 1.170.0、Hono 4.13.23 + Vite の spike でも、試作を公開の関数に替えて同じ結果になった
+- [x] 性能: `query-only.ts` に送受信の目印が入らない。`with-ssr.ts` を2つの公開の関数を使う入口にし、バイト数を記録する。`query-only.ts` は 2739 bytes (Q8 の 2698 bytes から +41。受け取ったエントリのタイマーの分)、`with-ssr.ts` は 4396 bytes、`receiveQueryData` だけを使う入口は 2933 bytes (一時的な入口で計測)
 
 ## 進め方
 
