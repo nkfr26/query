@@ -47,6 +47,9 @@ describe("AddTodoForm", () => {
         "Create Todo | Do Laundry (Mark as done) | Buy Milk (Mark as done)"
       );
     });
+    expect(log).toContain(
+      "Adding todo... | Do Laundry (Mark as done) | Buy Milk (Mark as done, unconfirmed)"
+    );
   });
 
   it("shows the error that toError returns", async () => {

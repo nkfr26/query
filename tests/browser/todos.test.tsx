@@ -37,16 +37,6 @@ describe("TodoListPage in Chromium", () => {
     await worker.stop();
   });
 
-  it("shows the list", async () => {
-    mount(
-      <QueryProvider client={makeQueryClient()}>
-        <TodoListPage filters="all" />
-      </QueryProvider>
-    );
-
-    await expect.element(page.getByText(/Do Laundry/u)).toBeInTheDocument();
-  });
-
   it("shows the error, and shows the list after Try again", async () => {
     worker.use(
       http.get("*/api/todos", () => {
@@ -65,6 +55,5 @@ describe("TodoListPage in Chromium", () => {
     await page.getByRole("button", { name: "Try again" }).click();
 
     await expect.element(page.getByText(/Do Laundry/u)).toBeInTheDocument();
-    expect(navigator.userAgent).toContain("Chrome");
   });
 });

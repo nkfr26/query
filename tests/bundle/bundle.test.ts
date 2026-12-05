@@ -13,7 +13,7 @@ async function bundle(fixture: string): Promise<string> {
       minify: true,
       rolldownOptions: {
         input: fileURLToPath(new URL(`fixtures/${fixture}`, import.meta.url)),
-        external: ["react", "react-dom/client", "react/jsx-runtime"],
+        external: ["react", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime"],
       },
     },
   });
@@ -30,7 +30,8 @@ async function bundle(fixture: string): Promise<string> {
     .join("");
 }
 
-const MUTATION_MARKER = "reportError";
+// useQuery also reports an updater that throws, so reportError is no mark of mutation code.
+const MUTATION_MARKER = "invalidates";
 
 const INFINITE_MARKER = "getNextPageParam";
 
@@ -69,11 +70,15 @@ describe("bundle", () => {
     expect(code).not.toContain(MUTATION_MARKER);
   });
 
-  it("measures an app that renders useQuery, without React itself", async () => {
-    const bytes = gzipSync(await bundle("render-use-query.tsx")).length;
+  it("measures an app that renders useQuery, without React itself or unused features", async () => {
+    const code = await bundle("render-use-query.tsx");
+    const bytes = gzipSync(code).length;
 
     console.log(`render-use-query.tsx: ${bytes} bytes min+gzip`);
-    expect(bytes).toBeGreaterThan(0);
+    expect(code).not.toContain(MUTATION_MARKER);
+    expect(code).not.toContain(INFINITE_MARKER);
+    expect(code).not.toContain(SSR_MARKER);
+    expect(code).not.toContain(TRANSFER_MARKER);
   });
 
   it("drops a defineQueries call whose result is unused", async () => {
