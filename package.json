@@ -33,7 +33,8 @@
     "prepare": "vp config",
     "fix": "ultracite fix",
     "fallow": "fallow",
-    "mutation": "fallow mutation src"
+    "mutation": "git diff main...HEAD -- src | fallow mutation --diff-stdin",
+    "mutation:all": "fallow mutation src"
   },
   "devDependencies": {
     "@formisch/react": "^1.2.0",

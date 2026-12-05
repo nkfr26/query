@@ -1,5 +1,6 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
   "supportEntry": ["scripts/**/*.ts", "examples/todos/main.tsx"],
-  "ignoreDependencies": ["oxlint-plugin-react-doctor"]
+  "ignoreDependencies": ["oxlint-plugin-react-doctor"],
+  "mutation": { "runnerProjects": ["node", "dom"] }
 }
