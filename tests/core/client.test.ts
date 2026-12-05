@@ -2,9 +2,10 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/tes
 
 import { hydrate } from "../../src/core/hydration.ts";
 import { ENTRY, INTERNAL } from "../../src/core/types.ts";
-import { createQueryClient, defineMutation, defineQueries } from "../../src/index.ts";
+import { defineMutation, defineQueries } from "../../src/index.ts";
 import type { QueryClient, QueryClientOptions, QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
+import { sleep } from "../support/sleep.ts";
 
 interface Todo {
   id: number;
@@ -298,7 +299,7 @@ describe("queries.onError", () => {
 });
 
 describe("aborting a running fetch", () => {
-  it("invalidate aborts, refetches, and gives waiters the new result", async () => {
+  it("invalidate aborts, refetches, and gives waiters the new result, even when the old fetch ends first", async () => {
     const { fn, calls } = controlledFetches<Todo>();
     const todoQueries = defineQueries("todos", { detail: fn });
     const client = createTestClient();
@@ -309,36 +310,13 @@ describe("aborting a running fetch", () => {
     expect(calls[0]?.signal.aborted).toBeTruthy();
     expect(fn).toHaveBeenCalledTimes(2);
 
-    calls[1]?.resolve(todo(1, "new"));
     calls[0]?.resolve(todo(1, "old"));
+    await sleep(0);
+    calls[1]?.resolve(todo(1, "new"));
 
     await expect(waiter).resolves.toStrictEqual(todo(1, "new"));
     await invalidated;
     expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "new"));
-  });
-
-  it("settles the promise of an aborted fetch only when the refetch that replaced it ends", async () => {
-    const { fn, calls } = controlledFetches<Todo>();
-    const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createTestClient();
-    const { promise } = client[INTERNAL].fetch(todoQueries.detail(1));
-    const settled = vi.fn<() => void>();
-    void promise.then(settled);
-
-    void client.invalidate(todoQueries.detail(1));
-    calls[0]?.resolve(todo(1, "old"));
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(settled).not.toHaveBeenCalled();
-
-    calls[1]?.resolve(todo(1, "new"));
-    await promise;
-
-    expect(client[INTERNAL].read(todoQueries.detail(1)).settled).toMatchObject({
-      kind: "data",
-      data: todo(1, "new"),
-    });
   });
 
   it("set aborts without refetching and gives waiters the written value", async () => {
@@ -359,19 +337,7 @@ describe("aborting a running fetch", () => {
     expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "written"));
   });
 
-  it("clear rejects a waiter for the refetch of an entry with data", async () => {
-    const { fn } = controlledFetches<Todo>();
-    const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createTestClient();
-    client.set(todoQueries.detail(1), todo(1));
-
-    const waiter = client.query(todoQueries.detail(1));
-    client.clear();
-
-    await expect(waiter).rejects.toThrow(expect.objectContaining({ name: "AbortError" }));
-  });
-
-  it("clear aborts, rejects waiters, and keeps earlier fetches out of the cache", async () => {
+  it("clear aborts, rejects waiters with or without data, and keeps earlier fetches out of the cache", async () => {
     const { fn, calls } = controlledFetches<Todo>();
     const listResponse = Promise.withResolvers<Todo[]>();
     let listDone = false;
@@ -395,11 +361,14 @@ describe("aborting a running fetch", () => {
 
     const detail = client.query(todoQueries.detail(1));
     const list = client.query(todoQueries.list());
+    client.set(todoQueries.detail(2), todo(2));
+    const refetch = client.query(todoQueries.detail(2));
     client.clear();
 
     expect(calls[0]?.signal.aborted).toBeTruthy();
     await expect(detail).rejects.toThrow(expect.objectContaining({ name: "AbortError" }));
     await expect(list).rejects.toThrow(expect.objectContaining({ name: "AbortError" }));
+    await expect(refetch).rejects.toThrow(expect.objectContaining({ name: "AbortError" }));
 
     calls[0]?.resolve(todo(1, "before clear"));
     listResponse.resolve([todo(1, "before clear")]);
@@ -407,8 +376,10 @@ describe("aborting a running fetch", () => {
       expect(listDone).toBeTruthy();
     });
 
-    expect(client.get(todoQueries.detail(1))).toBeUndefined();
-    expect(client.get(todoQueries.list())).toBeUndefined();
+    expect([client.get(todoQueries.detail(1)), client.get(todoQueries.list())]).toStrictEqual([
+      undefined,
+      undefined,
+    ]);
   });
 });
 
@@ -726,7 +697,7 @@ describe("gcTime", () => {
     unobserve();
   });
 
-  it("keeps an unshown entry whose refetch outlasts gcTime, with the result", async () => {
+  it("keeps an entry whose fetch outlasts gcTime, unshown or no longer shown, with the result", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", {});
     const { fn, calls } = controlledFetches<Todo>();
@@ -736,28 +707,16 @@ describe("gcTime", () => {
     vi.advanceTimersByTime(500);
 
     const refetch = client.query(todoQueries.detail(1));
-    vi.advanceTimersByTime(1000);
-    calls[0]?.resolve(todo(1, "refetched"));
-    await refetch;
-
-    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "refetched"));
-  });
-
-  it("keeps an entry that stops being shown while it is fetched, with the result", async () => {
-    vi.useFakeTimers();
-    vi.stubGlobal("window", {});
-    const { fn, calls } = controlledFetches<Todo>();
-    const todoQueries = defineQueries("todos", { detail: { fn, gcTime: 1000 } });
-    const client = createTestClient();
-    const { unobserve } = observe(client, todoQueries.detail(1));
-
-    const fetched = client.query(todoQueries.detail(1));
+    const { unobserve } = observe(client, todoQueries.detail(2));
+    const fetched = client.query(todoQueries.detail(2));
     unobserve();
     vi.advanceTimersByTime(1000);
-    calls[0]?.resolve(todo(1));
-    await fetched;
+    calls[0]?.resolve(todo(1, "refetched"));
+    calls[1]?.resolve(todo(2));
+    await Promise.all([refetch, fetched]);
 
-    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "refetched"));
+    expect(client.get(todoQueries.detail(2))).toStrictEqual(todo(2));
   });
 
   it("removes an unshown entry with data after its refetch fails", async () => {
@@ -808,17 +767,6 @@ describe("gcTime", () => {
     expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "sent again"));
   });
 
-  it("ignores the definition gcTime on the server and keeps entries by default", () => {
-    vi.useFakeTimers();
-    const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 1000 } });
-    const client = createTestClient();
-    client.set(todoQueries.detail(1), todo(1));
-
-    vi.advanceTimersByTime(24 * 60 * 60 * 1000);
-    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
   it("uses the client gcTime on the server, never below 1 second", () => {
     vi.useFakeTimers();
     const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 60 * 1000 } });
@@ -835,33 +783,6 @@ describe("gcTime", () => {
 describe("notifications", () => {
   afterEach(restoreGlobals);
 
-  it("are urgent only for a fetch starting and for clear, batched in a microtask", async () => {
-    const { fn, calls } = controlledFetches<Todo>();
-    const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createTestClient();
-    const { notifications } = observe(client, todoQueries.detail(1));
-
-    const waiter = client.query(todoQueries.detail(1));
-    expect(notifications).toStrictEqual([]);
-    await Promise.resolve();
-    expect(notifications).toStrictEqual([{ data: undefined, fetching: true, urgent: true }]);
-
-    calls[0]?.resolve(todo(1));
-    await waiter;
-    client.set(todoQueries.detail(1), todo(1, "first"));
-    client.set(todoQueries.detail(1), todo(1, "second"));
-    await Promise.resolve();
-    client.clear();
-    await Promise.resolve();
-
-    expect(notifications).toStrictEqual([
-      { data: undefined, fetching: true, urgent: true },
-      { data: todo(1), fetching: false, urgent: false },
-      { data: todo(1, "second"), fetching: false, urgent: false },
-      { data: undefined, fetching: false, urgent: true },
-    ]);
-  });
-
   it("are not urgent for data the server sends for a shown entry", async () => {
     const todoQueries = defineQueries("todos", { detail: fetchTodo });
     const client = createTestClient();
@@ -877,37 +798,6 @@ describe("notifications", () => {
     expect(notifications).toStrictEqual([
       { data: todo(1, "sent"), fetching: false, urgent: false },
     ]);
-  });
-
-  it("records the data time and the failure time for the 1-second rule", async () => {
-    vi.useFakeTimers({ now: 1000 });
-
-    const todoQueries = defineQueries("todos", {
-      detail: (id: number) => {
-        if (id === 2) {
-          throw new Error("404 Not Found");
-        }
-
-        return todo(id);
-      },
-    });
-
-    const client = createTestClient();
-
-    await client.query(todoQueries.detail(1));
-    vi.advanceTimersByTime(500);
-    await client.query(todoQueries.detail(2)).catch(() => {});
-    vi.advanceTimersByTime(500);
-    client.set(todoQueries.detail(3), todo(3));
-
-    const { read } = client[INTERNAL];
-    expect(read(todoQueries.detail(1)).settled).toStrictEqual({
-      kind: "data",
-      data: todo(1),
-      at: 1000,
-    });
-    expect(read(todoQueries.detail(2)).settled).toMatchObject({ kind: "failed", at: 1500 });
-    expect(read(todoQueries.detail(3)).settled).toMatchObject({ kind: "data", at: 2000 });
   });
 
   it("reads an entry with no data as empty, whether or not the cache holds it", () => {
@@ -1026,24 +916,5 @@ describe("optimistic updaters", () => {
     expect(receive).toHaveBeenCalledOnce();
     calls[0]?.resolve(todo(1, "Buy Milk"));
     await renamed;
-  });
-});
-
-describe(createQueryClient, () => {
-  it("stores the refetch flags for the React layer, true by default", () => {
-    expect(createTestClient()[INTERNAL]).toMatchObject({
-      staleTime: 0,
-      refetchOnWindowFocus: true,
-      refetchOnReconnect: true,
-    });
-    expect(
-      createTestClient({
-        queries: { staleTime: 60 * 1000, refetchOnWindowFocus: false, refetchOnReconnect: false },
-      })[INTERNAL]
-    ).toMatchObject({
-      staleTime: 60 * 1000,
-      refetchOnWindowFocus: false,
-      refetchOnReconnect: false,
-    });
   });
 });

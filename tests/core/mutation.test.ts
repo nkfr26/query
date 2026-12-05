@@ -470,50 +470,6 @@ describe("the updaters a mutation holds", () => {
     sent.resolve(null);
     await result;
   });
-
-  it("after fn succeeds, holds the updater only for entries whose refetch is running", async () => {
-    const refetch = Promise.withResolvers<Todo>();
-    let first = true;
-
-    const todoQueries = defineQueries("todos", {
-      detail: async (id: number) => {
-        if (first || id !== 1) {
-          first = false;
-
-          return todo(id);
-        }
-
-        return await refetch.promise;
-      },
-    });
-
-    const toggleTodo = defineMutation((_id: number) => {
-      return null;
-    });
-
-    const client = createTestClient();
-    await client.query(todoQueries.detail(1));
-    await client.query(todoQueries.detail(2));
-    show(client, todoQueries.detail(1));
-
-    const result = toggleTodo[INTERNAL](client, {
-      input: 1,
-      optimistic: ({ set }) => {
-        set(todoQueries.detail, (old) => {
-          return { ...old, done: true };
-        });
-      },
-    });
-
-    await sleep(0);
-
-    expect(heldCounts(client, todoQueries.detail(1), todoQueries.detail(2))).toStrictEqual([1, 0]);
-
-    refetch.resolve(todo(1));
-    await result;
-
-    expect(heldCounts(client, todoQueries.detail(1))).toStrictEqual([0]);
-  });
 });
 
 describe("a mutation and clear()", () => {

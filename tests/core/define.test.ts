@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
+import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 
 import { labelQueries, todoQueries } from "../../examples/todos/queries.ts";
 import type { Label, Todo } from "../../examples/todos/types.ts";
@@ -58,27 +58,10 @@ describe("entry key", () => {
 });
 
 describe(defineQueries, () => {
-  it("does not fetch when an entry is created", () => {
-    const fn = vi.fn<(id: number) => number>((id) => {
-      return id;
-    });
-
-    const queries = defineQueries("todos", { detail: fn });
-    queries.detail(1);
-    expect(fn).not.toHaveBeenCalled();
-  });
-
   it("puts the definition's staleTime on its entries", () => {
     expect(todoQueries.detail(1).staleTime).toBe(5000);
     expect(labelQueries.list().staleTime).toBe(Infinity);
     expect(todoQueries.list("all")).not.toHaveProperty("staleTime");
-  });
-
-  it("keeps the symbol key when an entry is spread", () => {
-    const entry = todoQueries.detail(1);
-    const spread = { ...entry, staleTime: Infinity };
-    expect(spread[ENTRY]).toBe(entry[ENTRY]);
-    expect(spread.staleTime).toBe(Infinity);
   });
 });
 

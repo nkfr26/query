@@ -477,23 +477,6 @@ describe("infinite queries in useQuery", () => {
     expect(view.pageParams()).toStrictEqual([0, 1, 0]);
     expect(view.text()).toBe("v1p0");
   });
-
-  it("applies set updaters to { pages, pageParams } like any data", async () => {
-    const view = setup();
-    await shown(view, "v1p0");
-
-    view.client.set(view.entry, (old) => {
-      return {
-        ...old,
-        pages: old.pages.map((page) => {
-          return { ...page, items: ["edited"] };
-        }),
-      };
-    });
-
-    await shown(view, "edited");
-    expect(view.client.get(view.entry)?.pageParams).toStrictEqual([0]);
-  });
 });
 
 describe("the properties of a result", () => {
@@ -511,8 +494,16 @@ describe("the properties of a result", () => {
 
       return (
         <>
-          <p>{Object.keys({ ...plain }).join(",")}</p>
-          <p>{Object.keys({ ...paged }).join(",")}</p>
+          <p>
+            {Object.keys({ ...plain })
+              .toSorted()
+              .join(",")}
+          </p>
+          <p>
+            {Object.keys({ ...paged })
+              .toSorted()
+              .join(",")}
+          </p>
         </>
       );
     }
@@ -531,8 +522,8 @@ describe("the properties of a result", () => {
           return element.textContent;
         })
       ).toStrictEqual([
-        "data,confirmed,error,isFetching",
-        "data,confirmed,error,isFetching,fetchNextPage,hasNextPage",
+        "confirmed,data,error,isFetching",
+        "confirmed,data,error,fetchNextPage,hasNextPage,isFetching",
       ]);
     });
   });

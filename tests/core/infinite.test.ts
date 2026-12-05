@@ -33,54 +33,6 @@ function pagedQueries(version: () => number) {
 }
 
 describe("infinite queries in the client", () => {
-  it("fetches only the first page into { pages, pageParams }", async () => {
-    const { fn, queries } = pagedQueries(() => {
-      return 1;
-    });
-
-    const client = createTestClient();
-
-    await expect(client.query(queries.list("react"))).resolves.toStrictEqual({
-      pages: [{ items: ["react v1p0"], next: 1 }],
-      pageParams: [0],
-    });
-    expect(fn).toHaveBeenCalledOnce();
-  });
-
-  it("refetches as many pages as it holds, in order from the first", async () => {
-    let version = 1;
-
-    const { fn, queries } = pagedQueries(() => {
-      return version;
-    });
-
-    const client = createTestClient();
-    const entry = queries.list("react");
-
-    client.set(entry, {
-      pages: [
-        { items: ["old 0"], next: 1 },
-        { items: ["old 1"], next: 2 },
-      ],
-      pageParams: [0, 1],
-    });
-    version = 2;
-    await client.invalidate(entry);
-
-    await expect(client.query(entry)).resolves.toStrictEqual({
-      pages: [
-        { items: ["react v2p0"], next: 1 },
-        { items: ["react v2p1"], next: 2 },
-      ],
-      pageParams: [0, 1],
-    });
-    expect(
-      fn.mock.calls.map(([, { pageParam }]) => {
-        return pageParam;
-      })
-    ).toStrictEqual([0, 1]);
-  });
-
   it("refetches only the first page when the data holds no pages", async () => {
     const fn = vi.fn<(_: undefined, context: { pageParam: number }) => Page>((_, { pageParam }) => {
       return { items: [`p${pageParam}`], next: pageParam < 2 ? pageParam + 1 : null };

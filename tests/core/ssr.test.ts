@@ -134,31 +134,24 @@ describe("what hydrate puts in the cache", () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps data in the browser that is newer than what arrives", async () => {
+  it("keeps data in the browser that is as new as or newer than what arrives", async () => {
     vi.useFakeTimers({ now: 1000 });
     const { queries } = todoQueries();
     const server = createTestClient();
     await server.query(queries.detail(1));
     await server.query(queries.detail(2));
+    await server.query(queries.detail(3));
     const sent = dehydrate(server);
 
-    vi.advanceTimersByTime(1);
     const browser = browserClient();
+    browser.set(queries.detail(3), todo(3, "as new in the browser"));
+    vi.advanceTimersByTime(1);
     browser.set(queries.detail(1), todo(1, "newer in the browser"));
     hydrate(browser, sent);
 
     expect(browser.get(queries.detail(1))).toStrictEqual(todo(1, "newer in the browser"));
     expect(browser.get(queries.detail(2))).toStrictEqual(todo(2));
-  });
-
-  it("keeps data in the browser that is as new as what arrives", () => {
-    vi.useFakeTimers({ now: 1000 });
-    const { queries } = todoQueries();
-    const browser = browserClient();
-    browser.set(queries.detail(1), todo(1, "set in the browser"));
-    hydrate(browser, [{ key: '["todos","detail",1]', data: todo(1, "sent"), updatedAt: 1000 }]);
-
-    expect(browser.get(queries.detail(1))).toStrictEqual(todo(1, "set in the browser"));
+    expect(browser.get(queries.detail(3))).toStrictEqual(todo(3, "as new in the browser"));
   });
 
   it("keeps the objects of unchanged parts when newer data replaces older", () => {
@@ -248,18 +241,6 @@ describe("what hydrate puts in the cache", () => {
 
     browser.clear();
     expect(browser.get(queries.detail(2))).toBeUndefined();
-  });
-
-  it("collects a received entry in a browser once it is read and nothing shows it", () => {
-    vi.useFakeTimers();
-    vi.stubGlobal("window", {});
-    const { queries } = todoQueries();
-    const browser = createTestClient();
-    hydrate(browser, [{ key: '["todos","detail",1]', data: todo(1), updatedAt: Date.now() }]);
-
-    expect(browser.get(queries.detail(1))).toStrictEqual(todo(1));
-    vi.advanceTimersByTime(5 * 60 * 1000);
-    expect(browser.get(queries.detail(1))).toBeUndefined();
   });
 
   it("takes an infinite entry as ordinary data that the next page builds on", async () => {

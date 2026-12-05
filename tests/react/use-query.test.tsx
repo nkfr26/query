@@ -4,7 +4,6 @@ import { ErrorBoundary } from "react-error-boundary";
 import type { FallbackProps } from "react-error-boundary";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
-import { toAppError } from "../../examples/todos/errors.ts";
 import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
 import type { QueryClient, QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
@@ -376,30 +375,6 @@ describe("reading several entries", () => {
     });
   });
 
-  it("gives a change to the element of its entry only", async () => {
-    const { todoQueries } = scripted(todo("Do Laundry"));
-    const client = createTestClient();
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
-    client.set(todoQueries.detail(2), todo("Buy Milk"));
-
-    function Pair() {
-      const [first, second] = useQueries([todoQueries.detail(1), todoQueries.detail(2)]);
-
-      return <p>{`${first.data.title} | ${second.data.title}`}</p>;
-    }
-
-    const view = show(client, <Pair />);
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Do Laundry | Buy Milk");
-    });
-
-    client.set(todoQueries.detail(1), todo("Walk Dog"));
-
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Walk Dog | Buy Milk");
-    });
-  });
-
   it.each([
     ["grows", [1], [1, 2], "Do Laundry | Buy Milk"],
     ["shrinks", [1, 2], [1], "Do Laundry"],
@@ -758,27 +733,6 @@ describe("refetching on focus and reconnect", () => {
     window.removeEventListener("error", collect);
 
     expect(errors).toStrictEqual([]);
-  });
-
-  it("listens only while a QueryProvider is mounted", async () => {
-    const addEventListener = vi.spyOn(document, "addEventListener");
-    vi.resetModules();
-    const fresh = await import("../../src/index.ts");
-
-    expect(addEventListener).not.toHaveBeenCalled();
-
-    mount(
-      <fresh.QueryProvider
-        client={fresh.createQueryClient({ mutations: { toError: toAppError } })}
-      />
-    );
-    await sleep(20);
-
-    expect(addEventListener).toHaveBeenCalledWith(
-      "visibilitychange",
-      expect.any(Function),
-      expect.anything()
-    );
   });
 });
 

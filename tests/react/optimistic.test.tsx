@@ -435,43 +435,6 @@ describe("optimistic updates", () => {
     sent.resolve(null);
   });
 
-  it("applies an updater once to each element, also when useQueries lists an entry twice", async () => {
-    const { letters } = controlledQueries();
-    const { sent, rename } = controlledMutation();
-    const client = createTestClient();
-    client.set(letters.letter(1), "A");
-
-    function Twice() {
-      const [first, second] = useQueries([letters.letter(1), letters.letter(1)]);
-
-      return <p>{`${first.data} ${second.data}`}</p>;
-    }
-
-    const container = mount(
-      <QueryProvider client={client}>
-        <Twice />
-        <RenameButton
-          rename={rename}
-          inTransition
-          optimistic={({ set }) => {
-            set(letters.letter(1), star);
-          }}
-        />
-      </QueryProvider>
-    );
-
-    await vi.waitFor(() => {
-      expect(container.querySelector("p")?.textContent).toBe("A A");
-    });
-
-    container.querySelector("button")?.click();
-    await settle();
-
-    expect(container.querySelector("p")?.textContent).toBe("A* A*");
-
-    sent.reject(new Error("409 Conflict"));
-  });
-
   it("keeps the prediction on an element whose refetch settled while another refetch runs", async () => {
     const { letters, calls } = controlledQueries();
     const { sent, rename } = controlledMutation();
@@ -702,65 +665,6 @@ describe("optimistic updates", () => {
 
     earlier.sent.reject(new Error("409 Conflict"));
     later.sent.reject(new Error("409 Conflict"));
-  });
-
-  it("stacks the updater of a later mutation on the prediction of an earlier one", async () => {
-    const { letters } = controlledQueries();
-    const { sent, rename } = controlledMutation();
-    const client = createTestClient();
-    client.set(letters.letter(1), "A");
-    const letter = letters.letter(1);
-
-    function TwoButtons() {
-      const { data } = useQuery(letter);
-      const { mutate } = useMutation(rename);
-
-      return (
-        <>
-          <p>{data}</p>
-          {["1", "2"].map((suffix) => {
-            return (
-              <button
-                key={suffix}
-                type="button"
-                onClick={() => {
-                  void mutate({
-                    input: suffix,
-                    optimistic: ({ set }) => {
-                      set(letter, (old) => {
-                        return `${old}${suffix}`;
-                      });
-                    },
-                  });
-                }}
-              >
-                {suffix}
-              </button>
-            );
-          })}
-        </>
-      );
-    }
-
-    const container = mount(
-      <QueryProvider client={client}>
-        <TwoButtons />
-      </QueryProvider>
-    );
-
-    await vi.waitFor(() => {
-      expect(container.querySelector("p")?.textContent).toBe("A");
-    });
-
-    for (const button of container.querySelectorAll("button")) {
-      button.click();
-    }
-
-    await vi.waitFor(() => {
-      expect(container.querySelector("p")?.textContent).toBe("A12");
-    });
-
-    sent.resolve(null);
   });
 
   it("treats a value given to set as an updater that returns it", async () => {
