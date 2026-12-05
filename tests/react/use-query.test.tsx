@@ -1,4 +1,4 @@
-import { Profiler, Suspense } from "react";
+import { Profiler, startTransition, Suspense, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import type { FallbackProps } from "react-error-boundary";
@@ -9,7 +9,7 @@ import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/in
 import type { QueryClient, QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import type { TestClientOptions } from "../support/client.ts";
-import { mount } from "../support/mount.tsx";
+import { CommitLog, mount } from "../support/mount.tsx";
 import { sleep } from "../support/sleep.ts";
 
 interface Todo {
@@ -124,6 +124,16 @@ function focus() {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
+function FocusOnCommit({ ids }: { readonly ids: readonly number[] }) {
+  useLayoutEffect(() => {
+    if (ids.length === 1) {
+      focus();
+    }
+  }, [ids]);
+
+  return null;
+}
+
 describe("useQuery reading", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -140,6 +150,106 @@ describe("useQuery reading", () => {
     await sleep(50);
 
     expect(fn).toHaveBeenCalledOnce();
+  });
+
+  it("keeps suspending when clear() aborts the fetch that a mounting component waits on", async () => {
+    const client = createTestClient();
+    let calls = 0;
+
+    const letterQueries = defineQueries("letters", {
+      letter: async (_id: number) => {
+        calls += 1;
+
+        if (calls === 1) {
+          queueMicrotask(() => {
+            client.clear();
+          });
+        }
+
+        await sleep(20);
+
+        return `letter ${calls}`;
+      },
+    });
+
+    function Letter() {
+      const { data } = useQuery(letterQueries.letter(1));
+
+      return <p>{data}</p>;
+    }
+
+    const log: string[] = [];
+
+    startTransition(() => {
+      mount(
+        <QueryProvider client={client}>
+          <CommitLog log={log}>
+            <Suspense fallback={<p>loading</p>}>
+              <Letter />
+            </Suspense>
+          </CommitLog>
+        </QueryProvider>
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("letter 2");
+    });
+    expect(
+      log.filter((line) => {
+        return line !== "loading";
+      })
+    ).toStrictEqual(["letter 2"]);
+  });
+
+  it("shows data that arrives while it waits again after clear(), without suspending further", async () => {
+    const client = createTestClient();
+    let calls = 0;
+
+    const letterQueries = defineQueries("letters", {
+      letter: async (_id: number, context) => {
+        calls += 1;
+
+        if (calls === 1) {
+          queueMicrotask(() => {
+            client.clear();
+          });
+        }
+
+        if (calls === 2) {
+          context.client.set(letterQueries.letter(1), "pushed");
+        }
+
+        await sleep(20);
+
+        return `letter ${calls}`;
+      },
+    });
+
+    function Letter() {
+      const { data } = useQuery(letterQueries.letter(1));
+
+      return <p>{data}</p>;
+    }
+
+    const log: string[] = [];
+
+    startTransition(() => {
+      mount(
+        <QueryProvider client={client}>
+          <CommitLog log={log}>
+            <Suspense fallback={<p>loading</p>}>
+              <Letter />
+            </Suspense>
+          </CommitLog>
+        </QueryProvider>
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toMatch(/^letter/u);
+    });
+    expect(log).toContain("pushed");
   });
 
   it("throws a failure without data, and within 1 second throws it again without fetching", async () => {
@@ -265,6 +375,74 @@ describe("reading several entries", () => {
       expect(view.text()).toBe("L2");
     });
   });
+
+  it("gives a change to the element of its entry only", async () => {
+    const { todoQueries } = scripted(todo("Do Laundry"));
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo("Do Laundry"));
+    client.set(todoQueries.detail(2), todo("Buy Milk"));
+
+    function Pair() {
+      const [first, second] = useQueries([todoQueries.detail(1), todoQueries.detail(2)]);
+
+      return <p>{`${first.data.title} | ${second.data.title}`}</p>;
+    }
+
+    const view = show(client, <Pair />);
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do Laundry | Buy Milk");
+    });
+
+    client.set(todoQueries.detail(1), todo("Walk Dog"));
+
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Walk Dog | Buy Milk");
+    });
+  });
+
+  it.each([
+    ["grows", [1], [1, 2], "Do Laundry | Buy Milk"],
+    ["shrinks", [1, 2], [1], "Do Laundry"],
+  ])("follows an entry list that %s", async (_, before, after, expected) => {
+    const { todoQueries } = scripted(todo("Do Laundry"));
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo("Do Laundry"));
+    client.set(todoQueries.detail(2), todo("Buy Milk"));
+
+    function Titles() {
+      const [ids, setIds] = useState(before);
+
+      const results = useQueries(
+        ids.map((id) => {
+          return todoQueries.detail(id);
+        })
+      );
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            startTransition(() => {
+              setIds(after);
+            });
+          }}
+        >
+          {results
+            .map(({ data }) => {
+              return data.title;
+            })
+            .join(" | ")}
+        </button>
+      );
+    }
+
+    const view = show(client, <Titles />);
+    await sleep(20);
+    view.retry();
+    await sleep(20);
+
+    expect(view.text()).toBe(expected);
+  });
 });
 
 describe("re-rendering", () => {
@@ -358,6 +536,113 @@ describe("re-rendering", () => {
     expect(commits).toBe(2);
     expect(container.textContent).toBe("Buy Milk");
   });
+
+  it("commits a component that reads confirmed whenever the data changes, despite select", async () => {
+    const { todoQueries } = scripted(todo("Do Laundry"));
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo("Do Laundry"));
+
+    function Status() {
+      const { data, confirmed } = useQuery({
+        ...todoQueries.detail(1),
+        select: (item) => {
+          return item.title;
+        },
+      });
+
+      return <p>{`${data} done=${confirmed.done}`}</p>;
+    }
+
+    const view = show(client, <Status />);
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do Laundry done=false");
+    });
+
+    client.set(todoQueries.detail(1), todo("Do Laundry", true));
+
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do Laundry done=true");
+    });
+  });
+
+  it("does not run a stable select again when only the component re-renders", async () => {
+    const { todoQueries } = scripted(todo("Do Laundry"));
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo("Do Laundry"));
+
+    const pickTitle = vi.fn<(item: Todo) => string>((item) => {
+      return item.title;
+    });
+
+    function Title() {
+      const [clicks, setClicks] = useState(0);
+      const { data } = useQuery({ ...todoQueries.detail(1), select: pickTitle });
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            setClicks(clicks + 1);
+          }}
+        >
+          {`${data} ${clicks}`}
+        </button>
+      );
+    }
+
+    const view = show(client, <Title />);
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do Laundry 0");
+    });
+    await sleep(20);
+    const calls = pickTitle.mock.calls.length;
+
+    view.retry();
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do Laundry 1");
+    });
+
+    expect(pickTitle).toHaveBeenCalledTimes(calls);
+  });
+
+  it("runs a new select on the same data", async () => {
+    const { todoQueries } = scripted(todo("Do Laundry"));
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo("Do Laundry"));
+
+    function Prefix() {
+      const [length, setLength] = useState(2);
+
+      const { data } = useQuery({
+        ...todoQueries.detail(1),
+        select: (item) => {
+          return item.title.slice(0, length);
+        },
+      });
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            setLength(length + 3);
+          }}
+        >
+          {data}
+        </button>
+      );
+    }
+
+    const view = show(client, <Prefix />);
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do");
+    });
+
+    view.retry();
+
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do La");
+    });
+  });
 });
 
 describe("refetching on focus and reconnect", () => {
@@ -416,6 +701,63 @@ describe("refetching on focus and reconnect", () => {
     await sleep(20);
 
     expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it("refetches on a focus that comes while an entry leaves useQueries", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { fn, todoQueries } = scripted(todo("Buy Milk"));
+    const client = createTestClient();
+    client.set(todoQueries.detail(2), todo("Walk Dog"));
+    client.set(todoQueries.detail(1), todo("Do Laundry"));
+
+    function Titles() {
+      const [ids, setIds] = useState([1, 2]);
+
+      const results = useQueries(
+        ids.map((id) => {
+          return todoQueries.detail(id);
+        })
+      );
+
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              startTransition(() => {
+                setIds([1]);
+              });
+            }}
+          >
+            {results
+              .map(({ data }) => {
+                return data.title;
+              })
+              .join(" | ")}
+          </button>
+          <FocusOnCommit ids={ids} />
+        </>
+      );
+    }
+
+    const errors: unknown[] = [];
+
+    const collect = (event: ErrorEvent) => {
+      errors.push(event.error);
+    };
+
+    window.addEventListener("error", collect);
+    const view = show(client, <Titles />);
+    await sleep(20);
+    later(1000);
+    view.retry();
+
+    await vi.waitFor(() => {
+      expect(fn).toHaveBeenCalledWith(2, expect.anything());
+    });
+    window.removeEventListener("error", collect);
+
+    expect(errors).toStrictEqual([]);
   });
 
   it("listens only while a QueryProvider is mounted", async () => {

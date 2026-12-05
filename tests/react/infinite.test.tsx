@@ -1,4 +1,4 @@
-import { Suspense, useTransition } from "react";
+import { Suspense, useState, useTransition } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
@@ -310,6 +310,157 @@ describe("infinite queries in useQuery", () => {
     });
   });
 
+  it("commits a component that reads only hasNextPage when the last page arrives", async () => {
+    const { queries } = pagedQueries({ version: 1, step: 1, last: 1, failing: new Set() });
+    const entry = queries.list();
+
+    function More() {
+      const { hasNextPage } = useQuery(entry);
+
+      return <p>{String(hasNextPage)}</p>;
+    }
+
+    function Loader() {
+      const { fetchNextPage } = useQuery(entry);
+      const [, startTransition] = useTransition();
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            startTransition(async () => {
+              await fetchNextPage();
+            });
+          }}
+        >
+          load
+        </button>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={createTestClient()}>
+        <Suspense>
+          <More />
+          <Loader />
+        </Suspense>
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("true");
+    });
+
+    container.querySelector("button")?.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("false");
+    });
+  });
+
+  it("keeps fetchNextPage the same function while the entry and the client stay", async () => {
+    const { queries } = pagedQueries({ version: 1, step: 1, last: 3, failing: new Set() });
+    const entry = queries.list();
+    const seen = new Set<() => Promise<void>>();
+
+    function Pages() {
+      const { data, fetchNextPage } = useQuery(entry);
+      const [, startTransition] = useTransition();
+      seen.add(fetchNextPage);
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            startTransition(async () => {
+              await fetchNextPage();
+            });
+          }}
+        >
+          {data.pages.length}
+        </button>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={createTestClient()}>
+        <Suspense>
+          <Pages />
+        </Suspense>
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toBe("1");
+    });
+
+    container.querySelector("button")?.click();
+    await vi.waitFor(() => {
+      expect(container.textContent).toBe("2");
+    });
+
+    expect(seen.size).toBe(1);
+  });
+
+  it("fetches the next page into the client that the QueryProvider holds now", async () => {
+    const { queries } = pagedQueries({ version: 1, step: 1, last: 3, failing: new Set() });
+    const entry = queries.list();
+    const first = createTestClient();
+    const second = createTestClient();
+    await first.query(entry);
+    await second.query(entry);
+
+    function Pages() {
+      const { fetchNextPage } = useQuery(entry);
+      const [, startTransition] = useTransition();
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            startTransition(async () => {
+              await fetchNextPage();
+            });
+          }}
+        >
+          load
+        </button>
+      );
+    }
+
+    function App() {
+      const [client, setClient] = useState(first);
+
+      return (
+        <QueryProvider client={client}>
+          <Suspense>
+            <Pages />
+          </Suspense>
+          <button
+            type="button"
+            onClick={() => {
+              setClient(second);
+            }}
+          >
+            switch
+          </button>
+        </QueryProvider>
+      );
+    }
+
+    const container = mount(<App />);
+    await sleep(20);
+    const [load, switchClient] = container.querySelectorAll("button");
+    switchClient?.click();
+    await sleep(20);
+    load?.click();
+
+    await vi.waitFor(() => {
+      expect(second.get(entry)?.pages).toHaveLength(2);
+    });
+    expect(first.get(entry)?.pages).toHaveLength(1);
+  });
+
   it("does not fetch a next page after clear() for a call made before it", async () => {
     const view = setup();
     await shown(view, "v1p0");
@@ -342,6 +493,48 @@ describe("infinite queries in useQuery", () => {
 
     await shown(view, "edited");
     expect(view.client.get(view.entry)?.pageParams).toStrictEqual([0]);
+  });
+});
+
+describe("the properties of a result", () => {
+  it("has fetchNextPage and hasNextPage only for an infinite entry, also when spread", async () => {
+    const { queries } = pagedQueries({ version: 1, step: 1, last: 3, failing: new Set() });
+
+    const todoQueries = defineQueries("todos", {
+      detail: (id: number) => {
+        return { id };
+      },
+    });
+
+    function Keys() {
+      const [plain, paged] = useQueries([todoQueries.detail(1), queries.list()]);
+
+      return (
+        <>
+          <p>{Object.keys({ ...plain }).join(",")}</p>
+          <p>{Object.keys({ ...paged }).join(",")}</p>
+        </>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={createTestClient()}>
+        <Suspense>
+          <Keys />
+        </Suspense>
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        [...container.querySelectorAll("p")].map((element) => {
+          return element.textContent;
+        })
+      ).toStrictEqual([
+        "data,confirmed,error,isFetching",
+        "data,confirmed,error,isFetching,fetchNextPage,hasNextPage",
+      ]);
+    });
   });
 });
 

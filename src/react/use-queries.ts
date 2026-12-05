@@ -41,7 +41,7 @@ interface Slot {
   selection:
     | { readonly data: unknown; readonly select: Select; readonly result: unknown }
     | undefined;
-  delivered: Snapshot<unknown> | undefined;
+  delivered: Snapshot<unknown>;
   nextPage:
     | { readonly key: string; readonly client: QueryClient; readonly fetch: () => Promise<void> }
     | undefined;
@@ -114,11 +114,11 @@ const fulfilled: Promise<void> =
   /* @__PURE__ */
   Object.assign(Promise.resolve(), { status: "fulfilled", value: undefined });
 
-function slotAt(slots: Slot[], index: number): Slot {
+function slotAt(slots: Slot[], index: number, delivered: Snapshot<unknown>): Slot {
   return (slots[index] ??= {
     tracked: new Set(),
     selection: undefined,
-    delivered: undefined,
+    delivered,
     nextPage: undefined,
   });
 }
@@ -212,12 +212,12 @@ function viewOf(
 
 function changed(
   slot: Slot,
-  previous: Snapshot<unknown> | undefined,
+  previous: Snapshot<unknown>,
   next: Snapshot<unknown>,
   select: Select | undefined,
   behavior: QueryBehavior | undefined
 ): boolean {
-  if (previous === undefined || !hasData(previous) || !hasData(next)) {
+  if (!hasData(previous) || !hasData(next)) {
     return previous !== next;
   }
 
@@ -232,7 +232,7 @@ function changed(
 function advance(
   slot: Slot,
   entry: QueryEntry,
-  previous: Snapshot<unknown> | undefined,
+  previous: Snapshot<unknown>,
   next: Snapshot<unknown>,
   select: Select | undefined
 ): boolean {
@@ -242,8 +242,8 @@ function advance(
 }
 
 function withFetchOf(snapshot: Snapshot<unknown>) {
-  return (previous: Snapshot<unknown> | undefined): Snapshot<unknown> => {
-    return previous !== undefined && hasData(previous) && hasData(snapshot)
+  return (previous: Snapshot<unknown>): Snapshot<unknown> => {
+    return hasData(previous) && hasData(snapshot)
       ? { ...previous, fetch: snapshot.fetch }
       : snapshot;
   };
@@ -311,7 +311,7 @@ function useRendered(
       fetchFor(entry, snapshot, fetch);
     }
 
-    return { entry, key, slot: slotAt(slots, index), snapshot };
+    return { entry, key, slot: slotAt(slots, index, snapshot), snapshot };
   });
 
   const rendered: Rendered[] = [];
@@ -359,7 +359,7 @@ export function useResults(
     (
       slot: Slot,
       entry: QueryEntry,
-      apply: (previous: Snapshot<unknown> | undefined) => Snapshot<unknown>,
+      apply: (previous: Snapshot<unknown>) => Snapshot<unknown>,
       urgent: boolean
     ) => {
       if (!advance(slot, entry, slot.delivered, apply(slot.delivered), select)) {

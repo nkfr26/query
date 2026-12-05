@@ -1,7 +1,7 @@
-import { startTransition, Suspense, useTransition } from "react";
+import { startTransition, Suspense, useState, useTransition } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { defineQueries, QueryProvider, useQuery } from "../../src/index.ts";
+import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { CommitLog, mount } from "../support/mount.tsx";
@@ -195,6 +195,187 @@ describe("delivering cache changes", () => {
     });
 
     expect(log[3]).toBe("data=B fetching=false pending=false");
+  });
+
+  it("shows a fetch starting during an Action with the data from before the Action", async () => {
+    const { letters, calls } = controlledQueries();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    const { log, finishAction, click } = render(client, letters.letter(1));
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click("upload");
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(2);
+    });
+    client.set(letters.letter(1), "B");
+    await sleep(20);
+    void client.invalidate(letters.letter(1));
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(3);
+    });
+
+    expect(log[2]).toBe("data=A fetching=true pending=true");
+
+    calls[0]?.resolve("C");
+    finishAction(undefined);
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=C fetching=false pending=false");
+    });
+  });
+
+  it("holds back a change to the entry a useQuery switched to until an Action ends", async () => {
+    const { letters } = controlledQueries();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    client.set(letters.letter(2), "B");
+    const log: string[] = [];
+    const action = Promise.withResolvers<undefined>();
+    actions.add(action.resolve);
+
+    function SwitchingLetter() {
+      const [id, setId] = useState(1);
+      const [clicks, setClicks] = useState(0);
+      const { data } = useQuery(letters.letter(id));
+      const [isPending, startUpload] = useTransition();
+
+      return (
+        <>
+          <p>{`data=${data} pending=${isPending} clicks=${clicks}`}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setId(2);
+            }}
+          >
+            switch
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              startUpload(async () => {
+                await action.promise;
+              });
+            }}
+          >
+            upload
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setClicks(clicks + 1);
+            }}
+          >
+            click
+          </button>
+        </>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <CommitLog log={log}>
+          <SwitchingLetter />
+        </CommitLog>
+      </QueryProvider>
+    );
+
+    await sleep(20);
+    const [switchLetter, upload, clickOnce] = container.querySelectorAll("button");
+
+    switchLetter?.click();
+    await sleep(20);
+    upload?.click();
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=B pending=true clicks=0");
+    });
+    client.set(letters.letter(2), "B2");
+    await sleep(20);
+    clickOnce?.click();
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toContain("clicks=1");
+    });
+
+    expect(log.at(-1)).toBe("data=B pending=true clicks=1");
+
+    action.resolve(undefined);
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=B2 pending=false clicks=1");
+    });
+  });
+
+  it("holds back a change to each element of useQueries until an Action ends", async () => {
+    const { letters } = controlledQueries();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    client.set(letters.letter(2), "B");
+    const log: string[] = [];
+    const action = Promise.withResolvers<undefined>();
+    actions.add(action.resolve);
+
+    function Pair() {
+      const [first, second] = useQueries([letters.letter(1), letters.letter(2)]);
+      const [clicks, setClicks] = useState(0);
+      const [isPending, startUpload] = useTransition();
+
+      return (
+        <>
+          <p>{`${first.data} ${second.data} pending=${isPending} clicks=${clicks}`}</p>
+          <button
+            type="button"
+            onClick={() => {
+              startUpload(async () => {
+                await action.promise;
+              });
+            }}
+          >
+            upload
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setClicks(clicks + 1);
+            }}
+          >
+            click
+          </button>
+        </>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <CommitLog log={log}>
+          <Pair />
+        </CommitLog>
+      </QueryProvider>
+    );
+
+    await sleep(20);
+    const [upload, clickOnce] = container.querySelectorAll("button");
+    client.set(letters.letter(1), "A2");
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("A2 B pending=false clicks=0");
+    });
+    upload?.click();
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("A2 B pending=true clicks=0");
+    });
+    client.set(letters.letter(2), "B2");
+    await sleep(20);
+    clickOnce?.click();
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toContain("clicks=1");
+    });
+
+    expect(log.at(-1)).toBe("A2 B pending=true clicks=1");
+
+    action.resolve(undefined);
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("A2 B2 pending=false clicks=1");
+    });
   });
 
   it("suspends at once on clear() even while an Action runs", async () => {

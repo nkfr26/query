@@ -12,7 +12,7 @@ import {
 } from "../../src/index.ts";
 import type { QueryClient, QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
-import { CommitLog, mount } from "../support/mount.tsx";
+import { changes, CommitLog, mount } from "../support/mount.tsx";
 import { sleep } from "../support/sleep.ts";
 
 type Optimistic = (context: { readonly set: QueryClient["set"] }) => void;
@@ -433,6 +433,275 @@ describe("optimistic updates", () => {
     });
 
     sent.resolve(null);
+  });
+
+  it("applies an updater once to each element, also when useQueries lists an entry twice", async () => {
+    const { letters } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+
+    function Twice() {
+      const [first, second] = useQueries([letters.letter(1), letters.letter(1)]);
+
+      return <p>{`${first.data} ${second.data}`}</p>;
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <Twice />
+        <RenameButton
+          rename={rename}
+          inTransition
+          optimistic={({ set }) => {
+            set(letters.letter(1), star);
+          }}
+        />
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("A A");
+    });
+
+    container.querySelector("button")?.click();
+    await settle();
+
+    expect(container.querySelector("p")?.textContent).toBe("A* A*");
+
+    sent.reject(new Error("409 Conflict"));
+  });
+
+  it("keeps the prediction on an element whose refetch settled while another refetch runs", async () => {
+    const { letters, calls } = controlledQueries();
+    const { sent, rename } = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    client.set(letters.letter(2), "B");
+
+    function Pair() {
+      const [first, second] = useQueries([letters.letter(1), letters.letter(2)]);
+      const [clicks, setClicks] = useState(0);
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            setClicks(clicks + 1);
+          }}
+        >
+          {`${first.data} ${second.data} clicks=${clicks}`}
+        </button>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <Pair />
+        <RenameButton
+          rename={rename}
+          inTransition
+          optimistic={({ set }) => {
+            set(letters.letter, star);
+          }}
+        />
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("button")?.textContent).toBe("A B clicks=0");
+    });
+    const [pair, renameButton] = container.querySelectorAll("button");
+
+    renameButton?.click();
+    await settle();
+    sent.resolve(null);
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(2);
+    });
+    calls[1]?.resolve("B2");
+    await settle();
+    pair?.click();
+    await vi.waitFor(() => {
+      expect(pair?.textContent).toContain("clicks=1");
+    });
+
+    expect(pair?.textContent).toBe("A* B* clicks=1");
+  });
+
+  it("keeps the prediction of a failed mutation while an earlier one runs", async () => {
+    const { letters } = controlledQueries();
+    const earlier = controlledMutation();
+    const later = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    const letter = letters.letter(1);
+
+    function TwoButtons() {
+      const { data } = useQuery(letter);
+      const { mutate: first } = useMutation(earlier.rename);
+      const { mutate: second } = useMutation(later.rename);
+      const [clicks, setClicks] = useState(0);
+
+      return (
+        <>
+          <p>{`${data} clicks=${clicks}`}</p>
+          {(
+            [
+              ["1", first],
+              ["2", second],
+            ] as const
+          ).map(([suffix, mutate]) => {
+            return (
+              <button
+                key={suffix}
+                type="button"
+                onClick={() => {
+                  void mutate({
+                    input: suffix,
+                    optimistic: ({ set }) => {
+                      set(letter, (old) => {
+                        return `${old}${suffix}`;
+                      });
+                    },
+                  });
+                }}
+              >
+                {suffix}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              setClicks(clicks + 1);
+            }}
+          >
+            click
+          </button>
+        </>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <TwoButtons />
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("A clicks=0");
+    });
+    const [one, two, clickOnce] = container.querySelectorAll("button");
+
+    one?.click();
+    two?.click();
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("A12 clicks=0");
+    });
+    later.sent.reject(new Error("409 Conflict"));
+    await settle();
+    clickOnce?.click();
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toContain("clicks=1");
+    });
+
+    expect(container.querySelector("p")?.textContent).toBe("A12 clicks=1");
+
+    earlier.sent.reject(new Error("409 Conflict"));
+  });
+
+  it("applies the updaters it holds and those that arrived while showing another entry", async () => {
+    const { letters } = controlledQueries();
+    const earlier = controlledMutation();
+    const later = controlledMutation();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    client.set(letters.letter(2), "B");
+    const log: string[] = [];
+
+    function Switching() {
+      const [id, setId] = useState(1);
+      const { data } = useQuery(letters.letter(id));
+      const { mutate: first } = useMutation(earlier.rename);
+      const { mutate: second } = useMutation(later.rename);
+
+      return (
+        <>
+          <p>{data}</p>
+          <button
+            type="button"
+            onClick={() => {
+              void first({
+                input: "1",
+                optimistic: ({ set }) => {
+                  set(letters.letter(1), (old) => {
+                    return `${old}1`;
+                  });
+                },
+              });
+            }}
+          >
+            first
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void second({
+                input: "2",
+                optimistic: ({ set }) => {
+                  set(letters.letter(1), (old) => {
+                    return `${old}2`;
+                  });
+                },
+              });
+            }}
+          >
+            second
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setId(id === 1 ? 2 : 1);
+            }}
+          >
+            switch
+          </button>
+        </>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <CommitLog log={log}>
+          <Switching />
+        </CommitLog>
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("A");
+    });
+    const [first, second, switchLetter] = container.querySelectorAll("button");
+
+    first?.click();
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("A1");
+    });
+    switchLetter?.click();
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("B");
+    });
+    second?.click();
+    await settle();
+    const shown = log.length;
+    switchLetter?.click();
+    await settle();
+
+    expect(changes(log.slice(shown))).toStrictEqual(["A12"]);
+
+    earlier.sent.reject(new Error("409 Conflict"));
+    later.sent.reject(new Error("409 Conflict"));
   });
 
   it("stacks the updater of a later mutation on the prediction of an earlier one", async () => {
