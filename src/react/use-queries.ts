@@ -243,9 +243,7 @@ function advance(
 
 function withFetchOf(snapshot: Snapshot<unknown>) {
   return (previous: Snapshot<unknown>): Snapshot<unknown> => {
-    return hasData(previous) && hasData(snapshot)
-      ? { ...previous, fetch: snapshot.fetch }
-      : snapshot;
+    return hasData(snapshot) ? { ...previous, fetch: snapshot.fetch } : snapshot;
   };
 }
 

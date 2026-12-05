@@ -399,6 +399,74 @@ describe("delivering cache changes", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("reads the latest cache after clear() until the Action ends, also once a fetch starts", async () => {
+    const { letters, calls } = controlledQueries();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    const log: string[] = [];
+    const action = Promise.withResolvers<undefined>();
+    actions.add(action.resolve);
+
+    function Status() {
+      const { data, isFetching } = useQuery(letters.letter(1));
+
+      return <p>{`data=${data} fetching=${isFetching}`}</p>;
+    }
+
+    function UploadButton() {
+      const [isPending, startUpload] = useTransition();
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            startUpload(async () => {
+              await action.promise;
+            });
+          }}
+        >
+          {`pending=${isPending}`}
+        </button>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <CommitLog log={log} selector="p, button">
+          <Suspense fallback={<p>loading</p>}>
+            <Status />
+          </Suspense>
+          <UploadButton />
+        </CommitLog>
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=A fetching=false | pending=false");
+    });
+    container.querySelector("button")?.click();
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=A fetching=false | pending=true");
+    });
+    client.clear();
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    calls[0]?.resolve("B");
+    await sleep(20);
+    void client.invalidate(letters.letter(1));
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=B fetching=true | pending=true");
+    });
+    calls[1]?.resolve("C");
+    await sleep(20);
+    void client.invalidate(letters.letter(1));
+
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=C fetching=true | pending=true");
+    });
+  });
+
   it("catches up on mount with a change made while the first render yields", async () => {
     const { letters } = controlledQueries();
     const client = createTestClient();
