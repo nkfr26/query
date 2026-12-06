@@ -1,12 +1,7 @@
-import { defineMutation, defineQueries } from "../../../src/index.ts";
+import { defineMutation } from "../../../src/index.ts";
+import { todoQueries } from "./queries.ts";
 
-export const todoQueries = defineQueries("todos", {
-  detail: async (id: number, { signal }) => {
-    const response = await fetch(`/api/todos/${id}`, { signal });
-
-    return await response.text();
-  },
-});
+export { todoQueries };
 
 export const addTodo = defineMutation({
   fn: async (title: string) => {
