@@ -3,8 +3,8 @@ import { delay, http, HttpResponse } from "msw";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { AddTodoPage } from "../../examples/todos/add-todo-page.tsx";
 import { makeQueryClient } from "../../examples/todos/api.ts";
-import { CreateTodoPage } from "../../examples/todos/create-todo-page.tsx";
 import { navigations } from "../../examples/todos/router.ts";
 import { TodoListPage } from "../../examples/todos/todo-list-page.tsx";
 import { QueryProvider } from "../../src/index.ts";
@@ -40,11 +40,11 @@ describe("AddTodoForm", () => {
     await expect(screen.findByText("Do Laundry")).resolves.toBeInTheDocument();
 
     typeTitle("Buy Milk");
-    fireEvent.click(screen.getByRole("button", { name: "Create Todo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Todo" }));
 
     await vi.waitFor(() => {
       expect(afterPending(log)).toBe(
-        "Create Todo | Do Laundry (Mark as done) | Buy Milk (Mark as done)"
+        "Add Todo | Do Laundry (Mark as done) | Buy Milk (Mark as done)"
       );
     });
     expect(log).toContain(
@@ -65,7 +65,7 @@ describe("AddTodoForm", () => {
     await expect(screen.findByText("Do Laundry")).resolves.toBeInTheDocument();
 
     typeTitle("Buy Milk");
-    fireEvent.click(screen.getByRole("button", { name: "Create Todo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Todo" }));
 
     await expect(screen.findByText("Buy Milk is already on the list")).resolves.toBeInTheDocument();
   });
@@ -78,10 +78,10 @@ describe("the Formisch example", () => {
 
   it("awaits mutate in the submit handler and navigates to the new todo", async () => {
     server.use(...todosHandlers([{ id: 1, title: "Do Laundry", done: false }]));
-    await renderWithClient(<CreateTodoPage />);
+    await renderWithClient(<AddTodoPage />);
 
     typeTitle("Buy Milk");
-    fireEvent.click(screen.getByRole("button", { name: "Create Todo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Todo" }));
 
     await expect
       .poll(() => {
@@ -101,10 +101,10 @@ describe("the Formisch example", () => {
         );
       })
     );
-    await renderWithClient(<CreateTodoPage />);
+    await renderWithClient(<AddTodoPage />);
 
     typeTitle("Buy Milk");
-    fireEvent.click(screen.getByRole("button", { name: "Create Todo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Todo" }));
 
     await expect(screen.findByText("title is taken")).resolves.toBeInTheDocument();
     expect(navigations).toStrictEqual([]);

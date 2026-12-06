@@ -7,10 +7,6 @@ import { AddTodoForm } from "./add-todo-form.tsx";
 import { todoQueries } from "./queries.ts";
 import { ToggleTodoButton } from "./toggle-todo-button.tsx";
 
-function TodoListSkeleton() {
-  return <p>Loading...</p>;
-}
-
 function TodoList({ filters }: { filters: string }) {
   const { data: todos, confirmed } = useQuery(todoQueries.list(filters));
   const confirmedTodos = new Set(confirmed);
@@ -52,7 +48,7 @@ export function TodoListPage({ filters }: { filters: string }) {
         }}
         FallbackComponent={TodoListError}
       >
-        <Suspense fallback={<TodoListSkeleton />}>
+        <Suspense fallback={<p>Loading...</p>}>
           <TodoList filters={filters} />
         </Suspense>
       </ErrorBoundary>

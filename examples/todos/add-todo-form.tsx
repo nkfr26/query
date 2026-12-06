@@ -2,15 +2,10 @@ import { useActionState } from "react";
 import * as v from "valibot";
 
 import { useMutation } from "../../src/index.ts";
-import type { AppError } from "./errors.ts";
 import { addTodo } from "./mutations.ts";
 import { todoQueries } from "./queries.ts";
 
-const newTodoSchema = v.object({ title: v.string() });
-
-function ErrorMessage({ error }: { error: AppError }) {
-  return <p role="alert">{error.message}</p>;
-}
+const NewTodoSchema = v.object({ title: v.string() });
 
 export function AddTodoForm() {
   const { action } = useMutation(addTodo);
@@ -19,7 +14,7 @@ export function AddTodoForm() {
   return (
     <form
       action={(formData) => {
-        const { title } = v.parse(newTodoSchema, Object.fromEntries(formData));
+        const { title } = v.parse(NewTodoSchema, Object.fromEntries(formData));
         add({
           input: { title },
           optimistic: ({ set }) => {
@@ -32,9 +27,9 @@ export function AddTodoForm() {
     >
       <input name="title" />
       <button type="submit" disabled={isPending}>
-        {isPending ? "Adding todo..." : "Create Todo"}
+        {isPending ? "Adding todo..." : "Add Todo"}
       </button>
-      {result?.error && <ErrorMessage error={result.error} />}
+      {result?.error && <p role="alert">{result.error.message}</p>}
     </form>
   );
 }

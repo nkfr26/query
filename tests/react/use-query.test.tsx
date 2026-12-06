@@ -1,15 +1,26 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { Profiler, startTransition, Suspense, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import type { FallbackProps } from "react-error-boundary";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
-import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
-import type { QueryClient, QueryEntry } from "../../src/index.ts";
+import { defineQueries, infinite, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
+import type {
+  InfiniteData,
+  InfiniteQueryDefinition,
+  InfiniteQueryResult,
+  QueryClient,
+  QueryContext,
+  QueryDefinition,
+  QueryEntry,
+  QueryResult,
+  Updater,
+} from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import type { TestClientOptions } from "../support/client.ts";
 import { CommitLog, mount } from "../support/mount.tsx";
-import { sleep } from "../support/sleep.ts";
 
 interface Todo {
   id: number;
@@ -39,6 +50,16 @@ function scripted(...outcomes: (Todo | Error)[]) {
 function todo(title: string, done = false): Todo {
   return { id: 1, title, done };
 }
+
+async function fetchTodo(id: number, { signal }: QueryContext): Promise<Todo> {
+  signal.throwIfAborted();
+
+  return await Promise.resolve({ ...todo("Do Laundry"), id });
+}
+
+const markDone: Updater<Todo, number> = (old) => {
+  return { ...old, done: true };
+};
 
 function later(ms: number) {
   vi.setSystemTime(Date.now() + ms);
@@ -469,6 +490,29 @@ describe("re-rendering", () => {
     expect(commits).toStrictEqual({ data: 1, fetching: 3 });
   });
 
+  it("renders a component that reads only isFetching again after clear(), so it fetches anew", async () => {
+    const { fn, todoQueries } = scripted(todo("Do Laundry"), todo("Buy Milk"));
+    const client = createTestClient();
+
+    function Fetching() {
+      const { isFetching } = useQuery(todoQueries.detail(1));
+
+      return <p>{String(isFetching)}</p>;
+    }
+
+    const view = show(client, <Fetching />);
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("false");
+    });
+    await sleep(20);
+
+    client.clear();
+
+    await vi.waitFor(() => {
+      expect(fn).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("commits a selecting component only when the selected value changes", async () => {
     const { todoQueries } = scripted(todo("Do Laundry"));
     const client = createTestClient();
@@ -618,6 +662,38 @@ describe("re-rendering", () => {
       expect(view.text()).toBe("Do La");
     });
   });
+
+  it("throws to the Error Boundary when select throws on new data", async () => {
+    const { todoQueries } = scripted(todo("Do Laundry"));
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo("Do Laundry"));
+
+    function Title() {
+      const { data } = useQuery({
+        ...todoQueries.detail(1),
+        select: (item) => {
+          if (item.done) {
+            throw new Error("a done todo has no title");
+          }
+
+          return item.title;
+        },
+      });
+
+      return <p>{data}</p>;
+    }
+
+    const view = show(client, <Title />);
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do Laundry");
+    });
+
+    client.set(todoQueries.detail(1), todo("Do Laundry", true));
+
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("retry after a done todo has no title");
+    });
+  });
 });
 
 describe("refetching on focus and reconnect", () => {
@@ -757,6 +833,36 @@ describe("useQuery types", () => {
       useQueries([{ ...todoQueries.detail(1), gcTime: 1000 }]);
       // @ts-expect-error useQuery takes an entry, not a definition
       useQuery(todoQueries.detail);
+    };
+
+    expectTypeOf(useTypeChecks).toBeFunction();
+  });
+
+  it("names the fn context, the definitions, the updater, and the results", () => {
+    const todoQueries = defineQueries("todos", {
+      detail: fetchTodo,
+      pages: infinite({
+        fn: async (_, { pageParam }) => {
+          return await Promise.resolve([pageParam]);
+        },
+        initialPageParam: 0,
+        getNextPageParam: ({ lastPageParam }) => {
+          return lastPageParam + 1;
+        },
+      }),
+    });
+
+    const useTypeChecks = (client: QueryClient) => {
+      client.set(todoQueries.detail, markDone);
+
+      expectTypeOf(todoQueries.detail).toEqualTypeOf<QueryDefinition<Todo, number>>();
+      expectTypeOf(todoQueries.pages).toEqualTypeOf<
+        InfiniteQueryDefinition<InfiniteData<number[], number>>
+      >();
+      expectTypeOf(useQuery(todoQueries.detail(1))).toEqualTypeOf<QueryResult<Todo>>();
+      expectTypeOf(useQuery(todoQueries.pages())).toEqualTypeOf<
+        InfiniteQueryResult<InfiniteData<number[], number>>
+      >();
     };
 
     expectTypeOf(useTypeChecks).toBeFunction();

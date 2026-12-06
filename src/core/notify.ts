@@ -1,22 +1,22 @@
 export function createNotifier<R>(
   deliver: (record: R, urgent: boolean) => void
 ): (record: R, urgent: boolean) => void {
-  let pending: Map<R, boolean> | undefined;
+  let queue: Map<R, boolean> | undefined;
 
   return (record, urgent) => {
-    if (pending === undefined) {
-      const batch = new Map<R, boolean>();
-      pending = batch;
+    if (queue === undefined) {
+      const originalQueue = new Map<R, boolean>();
+      queue = originalQueue;
 
       queueMicrotask(() => {
-        pending = undefined;
+        queue = undefined;
 
-        for (const [changed, changedUrgently] of batch) {
+        for (const [changed, changedUrgently] of originalQueue) {
           deliver(changed, changedUrgently);
         }
       });
     }
 
-    pending.set(record, urgent || pending.get(record) === true);
+    queue.set(record, urgent || queue.get(record) === true);
   };
 }

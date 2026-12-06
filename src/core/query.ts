@@ -1,6 +1,8 @@
 import type { Prediction } from "./optimistic.ts";
 import type { QueryEntry } from "./types.ts";
 
+export const MIN_SUSPENSE_TIME_MS = 1000;
+
 export type Settled<T> =
   | { readonly kind: "empty" }
   | { readonly kind: "failed"; readonly error: unknown; readonly at: number }
@@ -35,7 +37,7 @@ export interface Snapshot<T> {
 }
 
 type Deliver<T> = {
-  // oxlint-disable-next-line typescript/method-signature-style -- the method form makes `snapshot` bivariant, so a record of any data type fits `CacheRecord<unknown, unknown>`
+  // oxlint-disable-next-line typescript/method-signature-style -- the method form makes `snapshot` bivariant, so a query of any data type fits `Query<unknown, unknown>`
   method(snapshot: Snapshot<T>, urgent: boolean): void;
 }["method"];
 
@@ -45,7 +47,7 @@ export interface Observer<T> {
   readonly staleTime: () => number;
 }
 
-export interface CacheRecord<T, I> {
+export interface Query<T, I> {
   readonly entry: QueryEntry<T, I>;
   settled: Settled<T>;
   invalidated: boolean;
@@ -54,18 +56,24 @@ export interface CacheRecord<T, I> {
   gc: ReturnType<typeof setTimeout> | undefined;
 }
 
-export function snapshotOf<T, I>({ settled, invalidated, fetch }: CacheRecord<T, I>): Snapshot<T> {
+export function getSnapshot<T, I>({ settled, invalidated, fetch }: Query<T, I>): Snapshot<T> {
   return { settled, invalidated, fetch: fetch?.promise ?? null };
 }
 
-export function isStale<T>({ settled, invalidated }: Snapshot<T>, staleTime: number): boolean {
+export function isStaleByTime<T>(
+  { settled, invalidated }: Snapshot<T>,
+  staleTime: number
+): boolean {
   if (settled.kind === "empty" || invalidated) {
     return true;
   }
 
   if (settled.kind === "failed") {
-    return Date.now() - settled.at >= 1000;
+    return Date.now() - settled.at >= MIN_SUSPENSE_TIME_MS;
   }
 
-  return settled.invalidated === true || Date.now() - settled.at >= Math.max(1000, staleTime);
+  return (
+    settled.invalidated === true ||
+    Date.now() - settled.at >= Math.max(MIN_SUSPENSE_TIME_MS, staleTime || 0)
+  );
 }

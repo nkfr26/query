@@ -1,2 +1,2 @@
 vp staged
-vp exec fallow audit
+vp run audit

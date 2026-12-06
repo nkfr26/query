@@ -1,8 +1,7 @@
-import { isUpdater } from "./client.ts";
-import type { QueryClient, QueryClientInternals, ToError } from "./client.ts";
-import type { OptimisticCall, OptimisticSet } from "./optimistic.ts";
-import { report } from "./report.ts";
-import { covers } from "./scope.ts";
+import type { OptimisticLayer, OptimisticWrite } from "./optimistic.ts";
+import { isUpdater } from "./query-client.ts";
+import type { QueryClient, QueryClientInternals, ToError } from "./query-client.ts";
+import { attempt } from "./report-global-error.ts";
 import { ENTRY, INTERNAL } from "./types.ts";
 import type {
   MutationDefinition,
@@ -11,6 +10,7 @@ import type {
   OptimisticMutationCall,
   QueryScope,
 } from "./types.ts";
+import { matchQuery } from "./utils.ts";
 
 type MutationFn<I, R> = (input: I) => R;
 
@@ -35,21 +35,23 @@ function isScopeList<I, R>(invalidates: Invalidates<I, R>): invalidates is reado
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- the default receives whatever the mutation's fn threw
 function toErrorByDefault(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error), { cause: error });
+  return error instanceof Error
+    ? error
+    : new Error(Object(error) === error ? undefined : String(error), { cause: error });
 }
 
 function predict(
   optimistic: OptimisticMutationCall<unknown>["optimistic"],
   clears: number,
   done: Promise<undefined>
-): OptimisticCall | undefined {
+): OptimisticLayer | undefined {
   if (optimistic === undefined) {
     return undefined;
   }
 
-  const sets: OptimisticSet[] = [];
+  const sets: OptimisticWrite[] = [];
 
-  try {
+  return attempt((): OptimisticLayer => {
     optimistic({
       set: (scope, value) => {
         const updater = isUpdater(value)
@@ -61,27 +63,22 @@ function predict(
         // SAFETY: the updater only ever runs on the data and input of the entries in its scope,
         // which have the types it was written for.
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-        sets.push({ scope, updater: updater as OptimisticSet["updater"] });
+        sets.push({ scope, updater: updater as OptimisticWrite["updater"] });
       },
     });
-  } catch (error) {
-    report(error);
 
-    return undefined;
-  }
-
-  return { sets, clears, done, keys: "all" };
+    return { sets, clears, done, keys: "all" };
+  });
 }
 
 async function invalidateAfter<I, R>(
   internals: QueryClientInternals,
   { invalidates, updates }: MutationOptions<I, R, unknown>,
   context: { readonly input: I; readonly data: Awaited<R> },
-  prediction: OptimisticCall | undefined
+  prediction: OptimisticLayer | undefined
 ): Promise<void> {
   const written = new Set<string>();
   const refetching = new Set<string>();
-  let scopes: readonly QueryScope[] | undefined;
 
   if (prediction !== undefined) {
     prediction.keys = refetching;
@@ -92,7 +89,7 @@ async function invalidateAfter<I, R>(
       return scope;
     }) ?? [];
 
-  try {
+  const scopes = attempt((): readonly QueryScope[] | undefined => {
     updates?.({
       ...context,
       set: (scope, value) => {
@@ -101,12 +98,11 @@ async function invalidateAfter<I, R>(
         }
       },
     });
-    scopes =
-      invalidates === undefined || isScopeList(invalidates) ? invalidates : invalidates(context);
-  } catch (error) {
-    report(error);
-    scopes = undefined;
-  }
+
+    return invalidates === undefined || isScopeList(invalidates)
+      ? invalidates
+      : invalidates(context);
+  });
 
   await internals.invalidate(
     [...(scopes ?? [undefined]), ...targets],
@@ -114,7 +110,7 @@ async function invalidateAfter<I, R>(
       const { key, definition } = entry[ENTRY];
 
       const targeted = targets.some((scope) => {
-        return covers(scope, entry);
+        return matchQuery(scope, entry);
       });
 
       return (
@@ -130,7 +126,7 @@ async function invalidateAfter<I, R>(
   );
 }
 
-async function send<I, R, E>(
+async function execute<I, R, E>(
   definition: MutationOptions<I, R, E>,
   internals: QueryClientInternals,
   input: I
@@ -179,7 +175,7 @@ export function defineMutation<I = void, R = unknown, E = MutationError>(
       }
 
       try {
-        const result = await send(definition, internals, input);
+        const result = await execute(definition, internals, input);
 
         if (result.success && internals.clears() === clears) {
           await invalidateAfter(internals, definition, { input, data: result.data }, prediction);

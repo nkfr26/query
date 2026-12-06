@@ -1,19 +1,21 @@
-import { gcDelay } from "./client.ts";
-import type { QueryClient } from "./client.ts";
-import type { Received, SettledData } from "./record.ts";
-import { share } from "./share.ts";
+import { gcDelay } from "./query-client.ts";
+import type { QueryClient } from "./query-client.ts";
+import type { Received, SettledData } from "./query.ts";
 import { INTERNAL } from "./types.ts";
+import { freezeInDevelopment, replaceEqualDeep } from "./utils.ts";
 
-export interface DehydratedEntry {
+export interface DehydratedQuery {
   readonly key: string;
   readonly data: unknown;
-  readonly updatedAt: number;
+  readonly at: number;
 }
 
-export function dehydrate(client: QueryClient): DehydratedEntry[] {
-  return [...client[INTERNAL].records].flatMap(([key, { settled }]) => {
+export type DehydratedState = readonly DehydratedQuery[];
+
+export function dehydrate(client: QueryClient): DehydratedQuery[] {
+  return [...client[INTERNAL].queries].flatMap(([key, { settled }]) => {
     return settled.kind === "data" && !("error" in settled) && settled.invalidated !== true
-      ? [{ key, data: settled.data, updatedAt: settled.at }]
+      ? [{ key, data: settled.data, at: settled.at }]
       : [];
   });
 }
@@ -36,24 +38,29 @@ function holdUntilRead(
   received.set(key, { settled, gc });
 }
 
-export function hydrate(client: QueryClient, entries: readonly DehydratedEntry[]): void {
-  const { records, received, changed, gcTime } = client[INTERNAL];
+export function hydrate(client: QueryClient, dehydratedState: DehydratedState): void {
+  const { queries, received, changed, gcTime } = client[INTERNAL];
   const delay = gcDelay(gcTime);
 
-  for (const { key, data, updatedAt } of entries) {
-    const record = records.get(key);
+  for (const { key, data, at } of dehydratedState) {
+    const query = queries.get(key);
     const arrived = received.get(key);
-    const current = record?.settled ?? arrived?.settled;
+    const current = query?.settled ?? arrived?.settled;
 
-    if (current?.kind !== "data" || current.at < updatedAt) {
+    if (current?.kind !== "data" || current.at < at) {
       const previous = current?.kind === "data" ? current.data : undefined;
-      const settled = { kind: "data", data: share(previous, data), at: updatedAt } as const;
 
-      if (record === undefined) {
+      const settled = {
+        kind: "data",
+        data: freezeInDevelopment(replaceEqualDeep(previous, data)),
+        at,
+      } as const;
+
+      if (query === undefined) {
         holdUntilRead(received, key, settled, delay);
       } else {
-        record.settled = settled;
-        changed(record);
+        query.settled = settled;
+        changed(query);
       }
     }
   }

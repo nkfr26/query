@@ -1,4 +1,6 @@
-export { QueryProvider, useQueryClient } from "./provider.tsx";
+export { QueryProvider, useQueryClient } from "./query-provider.tsx";
+
+export type { InfiniteQueryResult, QueryResult } from "./use-base-query.ts";
 
 export { useMutation } from "./use-mutation.ts";
 

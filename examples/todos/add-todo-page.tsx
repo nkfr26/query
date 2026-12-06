@@ -5,10 +5,10 @@ import { useMutation } from "../../src/index.ts";
 import { addTodo } from "./mutations.ts";
 import { useNavigate } from "./router.ts";
 
-const newTodoSchema = v.object({ title: v.pipe(v.string(), v.nonEmpty()) });
+const NewTodoSchema = v.object({ title: v.pipe(v.string(), v.nonEmpty()) });
 
-export function CreateTodoPage() {
-  const form = useForm({ schema: newTodoSchema });
+export function AddTodoPage() {
+  const form = useForm({ schema: NewTodoSchema });
   const { mutate: add } = useMutation(addTodo);
   const navigate = useNavigate();
 
@@ -21,11 +21,7 @@ export function CreateTodoPage() {
         if (result.success) {
           navigate({ to: "/todos/$todoId", params: { todoId: String(result.data.id) } });
         } else if (result.error.kind === "validation") {
-          const titleErrors = result.error.fields["title"];
-
-          if (titleErrors) {
-            setErrors(form, { path: ["title"], errors: titleErrors });
-          }
+          setErrors(form, { path: ["title"], errors: result.error.fields["title"] ?? null });
         }
       }}
     >
@@ -39,7 +35,7 @@ export function CreateTodoPage() {
           );
         }}
       </Field>
-      <button type="submit">Create Todo</button>
+      <button type="submit">Add Todo</button>
     </Form>
   );
 }

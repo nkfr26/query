@@ -1,19 +1,10 @@
-import { createEntry } from "./define.ts";
+import { createEntry } from "./define-queries.ts";
 import { createNotifier } from "./notify.ts";
 import { predictionFor } from "./optimistic.ts";
-import type { OptimisticCall, Prediction } from "./optimistic.ts";
-import { isStale, snapshotOf } from "./record.ts";
-import type {
-  CacheRecord,
-  Fetch,
-  FetchTarget,
-  Observer,
-  Received,
-  Settled,
-  Snapshot,
-} from "./record.ts";
-import { covers } from "./scope.ts";
-import { share } from "./share.ts";
+import type { OptimisticLayer, Prediction } from "./optimistic.ts";
+import { MIN_SUSPENSE_TIME_MS, getSnapshot, isStaleByTime } from "./query.ts";
+import type { Fetch, FetchTarget, Observer, Query, Received, Settled, Snapshot } from "./query.ts";
+import { attempt } from "./report-global-error.ts";
 import { ENTRY, INTERNAL } from "./types.ts";
 import type {
   MutationArgs,
@@ -26,6 +17,7 @@ import type {
   QueryScope,
   Register,
 } from "./types.ts";
+import { freezeInDevelopment, matchQuery, replaceEqualDeep } from "./utils.ts";
 
 export type Updater<T, I> = (old: T, context: { readonly input: I }) => T;
 
@@ -70,13 +62,13 @@ export interface QueryClientInternals {
     skip: (entry: QueryEntry) => boolean,
     onRefetch?: (key: string, settled: Promise<void>) => void
   ) => Promise<void>;
-  readonly hold: (call: OptimisticCall) => void;
-  readonly release: (call: OptimisticCall) => void;
+  readonly hold: (call: OptimisticLayer) => void;
+  readonly release: (call: OptimisticLayer) => void;
   readonly held: (entry: QueryEntry) => Prediction[];
   readonly clears: () => number;
-  readonly records: ReadonlyMap<string, CacheRecord<unknown, unknown>>;
+  readonly queries: ReadonlyMap<string, Query<unknown, unknown>>;
   readonly received: Map<string, Received>;
-  readonly changed: (record: CacheRecord<unknown, unknown>) => void;
+  readonly changed: (query: Query<unknown, unknown>) => void;
   readonly toError: ToError<MutationError> | undefined;
   readonly staleTime: number;
   readonly gcTime: number;
@@ -112,64 +104,66 @@ export interface QueryClient {
 const MAX_TIMEOUT = 2 ** 31 - 1;
 
 export function gcDelay(time: number): number | undefined {
-  return time === Infinity ? undefined : Math.min(Math.max(1000, time), MAX_TIMEOUT);
+  return time === Infinity
+    ? undefined
+    : Math.min(Math.max(MIN_SUSPENSE_TIME_MS, time || 0), MAX_TIMEOUT);
 }
 
 export function isUpdater<T, I>(value: T | Updater<T, I>): value is Updater<T, I> {
   return typeof value === "function";
 }
 
-function abort(record: CacheRecord<unknown, unknown>) {
-  const { fetch } = record;
-  record.fetch = null;
+function cancel(query: Query<unknown, unknown>) {
+  const { fetch } = query;
+  query.fetch = null;
   fetch?.controller.abort();
 }
 
 export function createQueryClient(
   ...args: Registered extends true ? [options: QueryClientOptions] : [options?: QueryClientOptions]
 ): QueryClient {
-  const { queries = {}, mutations } = args[0] ?? {};
-  const server = typeof window === "undefined";
+  const { queries: defaultOptions = {}, mutations } = args[0] ?? {};
+  const isServer = typeof window === "undefined";
 
   const {
     staleTime = 0,
-    gcTime = server ? Infinity : 5 * 60 * 1000,
+    gcTime = isServer ? Infinity : 5 * 60 * 1000,
     refetchOnWindowFocus = true,
     refetchOnReconnect = true,
     onError,
-  } = queries;
+  } = defaultOptions;
 
-  const records = new Map<string, CacheRecord<unknown, unknown>>();
+  const queries = new Map<string, Query<unknown, unknown>>();
   const received = new Map<string, Received>();
-  const calls = new Set<OptimisticCall>();
+  const optimisticLayers = new Set<OptimisticLayer>();
   let lifetime = new AbortController();
-  let clears = 0;
+  let generation = 0;
 
-  const notify = createNotifier((record: CacheRecord<unknown, unknown>, urgent) => {
-    const snapshot = snapshotOf(record);
+  const notify = createNotifier((query: Query<unknown, unknown>, urgent) => {
+    const snapshot = getSnapshot(query);
 
-    for (const observer of record.observers) {
+    for (const observer of query.observers) {
       observer.deliver(snapshot, urgent);
     }
   });
 
-  function scheduleGc(record: CacheRecord<unknown, unknown>) {
-    clearTimeout(record.gc);
+  function scheduleGc(query: Query<unknown, unknown>) {
+    clearTimeout(query.gc);
 
-    const { definition, key } = record.entry[ENTRY];
-    const delay = gcDelay((server ? undefined : definition.gcTime) ?? gcTime);
+    const { definition, key } = query.entry[ENTRY];
+    const delay = gcDelay((isServer ? undefined : definition.gcTime) ?? gcTime);
 
-    if (record.observers.size === 0 && record.fetch === null && delay !== undefined) {
-      record.gc = setTimeout(() => {
-        records.delete(key);
+    if (query.observers.size === 0 && query.fetch === null && delay !== undefined) {
+      query.gc = setTimeout(() => {
+        queries.delete(key);
       }, delay);
     }
   }
 
-  function addRecord<T, I>(entry: QueryEntry<T, I>, settled: Settled<T>): CacheRecord<T, I> {
+  function add<T, I>(entry: QueryEntry<T, I>, settled: Settled<T>): Query<T, I> {
     const { definition, input, key } = entry[ENTRY];
 
-    const record: CacheRecord<T, I> = {
+    const query: Query<T, I> = {
       entry: createEntry(definition, input),
       settled,
       invalidated: false,
@@ -178,12 +172,12 @@ export function createQueryClient(
       gc: undefined,
     };
 
-    records.set(key, record);
+    queries.set(key, query);
 
-    return record;
+    return query;
   }
 
-  function claim(entry: QueryEntry): CacheRecord<unknown, unknown> | undefined {
+  function takeHydrationValue(entry: QueryEntry): Query<unknown, unknown> | undefined {
     const { key } = entry[ENTRY];
     const arrived = received.get(key);
 
@@ -193,54 +187,64 @@ export function createQueryClient(
 
     clearTimeout(arrived.gc);
     received.delete(key);
-    const record = addRecord(entry, arrived.settled);
-    scheduleGc(record);
+    const query = add(entry, arrived.settled);
+    scheduleGc(query);
 
-    return record;
+    return query;
   }
 
-  function recordsIn<T, I>(
+  function findAll<T, I>(
     scope?: QueryScope | QueryEntry<T, I> | QueryDefinition<T, I>
-  ): CacheRecord<T, I>[] {
-    let found: CacheRecord<unknown, unknown>[];
+  ): Query<T, I>[] {
+    let found: Query<unknown, unknown>[];
 
     if (scope === undefined) {
-      found = [...records.values()];
+      found = [...queries.values()];
     } else if (ENTRY in scope) {
-      const record = records.get(scope[ENTRY].key) ?? claim(scope);
-      found = record === undefined ? [] : [record];
+      const query = queries.get(scope[ENTRY].key) ?? takeHydrationValue(scope);
+      found = query === undefined ? [] : [query];
     } else {
-      found = [...records.values()].filter(({ entry }) => {
-        return covers(scope, entry);
+      found = [...queries.values()].filter(({ entry }) => {
+        return matchQuery(scope, entry);
       });
     }
 
-    // SAFETY: a record's key names its definition and input, so the records in the scope of a
+    // SAFETY: a query's key names its definition and input, so the queries in the scope of a
     // definition or an entry hold that definition's data and input types.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    return found as CacheRecord<T, I>[];
+    return found as Query<T, I>[];
   }
 
-  function ensureRecord<T, I>(entry: QueryEntry<T, I>): CacheRecord<T, I> {
-    const [existing] = recordsIn(entry);
+  function build<T, I>(entry: QueryEntry<T, I>): Query<T, I> {
+    const [existing] = findAll(entry);
 
-    return existing ?? addRecord(entry, { kind: "empty" });
+    return existing ?? add(entry, { kind: "empty" });
   }
 
-  function write<T, I>(record: CacheRecord<T, I>, data: T): readonly string[] {
+  function invalidateReceived() {
+    for (const [key, arrived] of received) {
+      received.set(key, { ...arrived, settled: { ...arrived.settled, invalidated: true } });
+    }
+  }
+
+  function setData<T, I>(query: Query<T, I>, data: T): readonly string[] {
     if (data === undefined) {
       return [];
     }
 
-    abort(record);
+    cancel(query);
 
-    const previous = record.settled.kind === "data" ? record.settled.data : undefined;
-    record.settled = { kind: "data", data: share(previous, data), at: Date.now() };
-    record.invalidated = false;
-    notify(record, false);
-    scheduleGc(record);
+    const previous = query.settled.kind === "data" ? query.settled.data : undefined;
+    query.settled = {
+      kind: "data",
+      data: freezeInDevelopment(replaceEqualDeep(previous, data)),
+      at: Date.now(),
+    };
+    query.invalidated = false;
+    notify(query, false);
+    scheduleGc(query);
 
-    return [record.entry[ENTRY].key];
+    return [query.entry[ENTRY].key];
   }
 
   function set<T, I>(
@@ -248,26 +252,30 @@ export function createQueryClient(
     value: T | Updater<T, I>
   ): readonly string[] {
     if (!isUpdater(value) && ENTRY in scope) {
-      return write(ensureRecord(scope), value);
+      return setData(build(scope), value);
     }
 
-    return recordsIn(scope).flatMap((record) => {
-      const { entry, settled } = record;
+    if (!(ENTRY in scope)) {
+      invalidateReceived();
+    }
+
+    return findAll(scope).flatMap((query) => {
+      const { entry, settled } = query;
 
       return settled.kind === "data"
-        ? write(
-            record,
+        ? setData(
+            query,
             isUpdater(value) ? value(settled.data, { input: entry[ENTRY].input }) : value
           )
         : [];
     });
   }
 
-  async function run<T, I>(record: CacheRecord<T, I>, fetch: Fetch) {
-    const { definition, input, key } = record.entry[ENTRY];
+  async function run<T, I>(query: Query<T, I>, fetch: Fetch) {
+    const { definition, input, key } = query.entry[ENTRY];
     const { behavior } = definition;
     const { signal } = lifetime;
-    const { settled } = record;
+    const { settled } = query;
     let outcome: { readonly data: T } | { readonly error: unknown };
 
     const context: QueryContext = {
@@ -297,31 +305,31 @@ export function createQueryClient(
       outcome = { error };
     }
 
-    if (record.fetch !== fetch) {
+    if (query.fetch !== fetch) {
       return;
     }
 
-    record.fetch = null;
+    query.fetch = null;
 
     if ("data" in outcome) {
-      write(record, outcome.data);
+      setData(query, outcome.data);
 
       return;
     }
 
-    const current = record.settled;
+    const current = query.settled;
     const { error } = outcome;
-    record.settled =
+    query.settled =
       current.kind === "data" ? { ...current, error } : { kind: "failed", error, at: Date.now() };
-    notify(record, false);
-    scheduleGc(record);
-    onError?.(error, { entry: record.entry, hasData: current.kind === "data" });
+    notify(query, false);
+    scheduleGc(query);
+
+    attempt(() => {
+      onError?.(error, { entry: query.entry, hasData: current.kind === "data" });
+    });
   }
 
-  function startFetch(
-    record: CacheRecord<unknown, unknown>,
-    target: FetchTarget = "refetch"
-  ): Fetch {
+  function startFetch(query: Query<unknown, unknown>, target: FetchTarget = "refetch"): Fetch {
     const controller = new AbortController();
     const { promise, resolve } = Promise.withResolvers<undefined>();
     const fetch = { promise, controller, target, resolve };
@@ -330,22 +338,22 @@ export function createQueryClient(
       resolve(undefined);
     };
 
-    record.fetch?.resolve(promise);
-    abort(record);
+    query.fetch?.resolve(promise);
+    cancel(query);
     controller.signal.addEventListener("abort", done);
-    record.fetch = fetch;
-    record.invalidated = false;
-    clearTimeout(record.gc);
-    notify(record, true);
-    void run(record, fetch).finally(done);
+    query.fetch = fetch;
+    query.invalidated = false;
+    clearTimeout(query.gc);
+    notify(query, true);
+    void run(query, fetch).finally(done);
 
     return fetch;
   }
 
-  async function query<T, I>(entry: QueryEntry<T, I>): Promise<T> {
-    const record = ensureRecord(entry);
+  async function fetchQuery<T, I>(entry: QueryEntry<T, I>): Promise<T> {
+    const query = build(entry);
     const { signal } = lifetime;
-    const cached = record.settled;
+    const cached = query.settled;
 
     if (
       cached.kind === "data" &&
@@ -355,10 +363,10 @@ export function createQueryClient(
       return cached.data;
     }
 
-    await (record.fetch ?? startFetch(record)).promise;
+    await (query.fetch ?? startFetch(query)).promise;
     signal.throwIfAborted();
 
-    const { settled } = record;
+    const { settled } = query;
 
     if (settled.kind === "data" && !("error" in settled)) {
       return settled.data;
@@ -372,14 +380,14 @@ export function createQueryClient(
   function get<T, I>(
     scope: QueryEntry<T, I> | QueryDefinition<T, I>
   ): T | undefined | [QueryEntry<T, I>, T][] {
-    const found = recordsIn(scope).flatMap(({ entry, settled }): [QueryEntry<T, I>, T][] => {
+    const found = findAll(scope).flatMap(({ entry, settled }): [QueryEntry<T, I>, T][] => {
       return settled.kind === "data" ? [[entry, settled.data]] : [];
     });
 
     return ENTRY in scope ? found[0]?.[1] : found;
   }
 
-  async function invalidateIn<T, I>(
+  async function invalidateQueries<T, I>(
     scopes: readonly (QueryScope | QueryDefinition<T, I> | undefined)[],
     skip: (entry: QueryEntry<T, I>) => boolean,
     onRefetch?: (key: string, settled: Promise<void>) => void
@@ -387,25 +395,23 @@ export function createQueryClient(
     const refetches: Promise<void>[] = [];
 
     const targets = scopes.flatMap((scope) => {
-      return recordsIn<T, I>(scope);
+      return findAll<T, I>(scope);
     });
 
-    for (const [key, arrived] of received) {
-      received.set(key, { ...arrived, settled: { ...arrived.settled, invalidated: true } });
-    }
+    invalidateReceived();
 
-    for (const record of new Set(targets)) {
-      if (!skip(record.entry)) {
-        if (record.settled.kind === "data") {
-          record.settled = { ...record.settled, invalidated: true };
+    for (const query of new Set(targets)) {
+      if (!skip(query.entry)) {
+        if (query.settled.kind === "data") {
+          query.settled = { ...query.settled, invalidated: true };
         }
 
-        if (record.observers.size > 0 || record.fetch !== null) {
-          const refetch = startFetch(record).promise;
+        if (query.observers.size > 0 || query.fetch !== null) {
+          const refetch = startFetch(query).promise;
           refetches.push(refetch);
-          onRefetch?.(record.entry[ENTRY].key, refetch);
+          onRefetch?.(query.entry[ENTRY].key, refetch);
         } else {
-          record.invalidated = true;
+          query.invalidated = true;
         }
       }
     }
@@ -417,22 +423,26 @@ export function createQueryClient(
     scope?: QueryScope | QueryDefinition<T, I>,
     options?: { readonly predicate: (entry: { readonly input: I }) => boolean }
   ): Promise<void> {
-    await invalidateIn([scope], (entry) => {
-      return options !== undefined && !options.predicate({ input: entry[ENTRY].input });
+    await invalidateQueries([scope], (entry) => {
+      const skips = attempt(() => {
+        return options !== undefined && !options.predicate({ input: entry[ENTRY].input });
+      });
+
+      return skips === true;
     });
   }
 
   function held(entry: QueryEntry): Prediction[] {
-    return [...calls].flatMap((call) => {
+    return [...optimisticLayers].flatMap((call) => {
       return predictionFor(call, entry) ?? [];
     });
   }
 
   function clear() {
-    clears += 1;
+    generation += 1;
     lifetime.abort();
     lifetime = new AbortController();
-    calls.clear();
+    optimisticLayers.clear();
 
     for (const { gc } of received.values()) {
       clearTimeout(gc);
@@ -440,22 +450,22 @@ export function createQueryClient(
 
     received.clear();
 
-    for (const [key, record] of records) {
-      abort(record);
-      clearTimeout(record.gc);
+    for (const [key, query] of queries) {
+      cancel(query);
+      clearTimeout(query.gc);
 
-      if (record.observers.size === 0) {
-        records.delete(key);
+      if (query.observers.size === 0) {
+        queries.delete(key);
       } else {
-        record.settled = { kind: "empty" };
-        record.invalidated = false;
-        notify(record, true);
+        query.settled = { kind: "empty" };
+        query.invalidated = false;
+        notify(query, true);
       }
     }
   }
 
   const client: QueryClient = {
-    query,
+    query: fetchQuery,
     get,
     set: (scope, value) => {
       set(scope, value);
@@ -467,75 +477,75 @@ export function createQueryClient(
     clear,
     [INTERNAL]: {
       observe: (entry, observer) => {
-        const record = ensureRecord(entry);
-        record.observers.add(observer);
-        clearTimeout(record.gc);
+        const query = build(entry);
+        query.observers.add(observer);
+        clearTimeout(query.gc);
 
         for (const prediction of held(entry)) {
           observer.receive(prediction);
         }
 
         return () => {
-          record.observers.delete(observer);
-          scheduleGc(record);
+          query.observers.delete(observer);
+          scheduleGc(query);
         };
       },
       read: (entry) => {
-        const [record] = recordsIn(entry);
+        const [query] = findAll(entry);
 
-        return record === undefined
+        return query === undefined
           ? { settled: { kind: "empty" }, invalidated: false, fetch: null }
-          : snapshotOf(record);
+          : getSnapshot(query);
       },
       fetch: (entry, target) => {
-        const record = ensureRecord(entry);
+        const query = build(entry);
 
-        return record.fetch ?? startFetch(record, target);
+        return query.fetch ?? startFetch(query, target);
       },
       refetchStale: () => {
-        for (const record of records.values()) {
-          const snapshot = snapshotOf(record);
+        for (const query of queries.values()) {
+          const snapshot = getSnapshot(query);
 
-          const stale = [...record.observers].some(({ staleTime: observerStaleTime }) => {
-            return isStale(snapshot, observerStaleTime());
+          const stale = [...query.observers].some(({ staleTime: observerStaleTime }) => {
+            return isStaleByTime(snapshot, observerStaleTime());
           });
 
-          if (record.fetch === null && stale) {
-            startFetch(record);
+          if (query.fetch === null && stale) {
+            startFetch(query);
           }
         }
       },
       set,
-      invalidate: invalidateIn,
+      invalidate: invalidateQueries,
       hold: (call) => {
-        calls.add(call);
+        optimisticLayers.add(call);
 
         const reached = call.sets.flatMap(({ scope }) => {
-          return recordsIn(scope);
+          return findAll(scope);
         });
 
-        for (const record of new Set(reached)) {
-          const prediction = predictionFor(call, record.entry);
+        for (const query of new Set(reached)) {
+          const prediction = predictionFor(call, query.entry);
 
           if (prediction !== undefined) {
-            for (const observer of record.observers) {
+            for (const observer of query.observers) {
               observer.receive(prediction);
             }
           }
         }
       },
       release: (call) => {
-        calls.delete(call);
+        optimisticLayers.delete(call);
       },
       held,
       clears: () => {
-        return clears;
+        return generation;
       },
-      records,
+      queries,
       received,
-      changed: (record) => {
-        notify(record, false);
-        scheduleGc(record);
+      changed: (query) => {
+        notify(query, false);
+        scheduleGc(query);
       },
       toError: mutations?.toError,
       staleTime,

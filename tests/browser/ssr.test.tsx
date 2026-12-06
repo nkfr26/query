@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-p
 import { makeQueryClient } from "../../examples/todos/api.ts";
 import { App } from "../../examples/todos/app.tsx";
 import { TodoPage } from "../../examples/todos/todo-page.tsx";
+import { INBOX } from "../../src/core/transfer.ts";
 import { injectQueryData, QueryProvider, receiveQueryData } from "../../src/index.ts";
 
 vi.mock(import("../../examples/todos/api.ts"), async (importOriginal) => {
@@ -75,21 +76,21 @@ function openPage(): Page {
 
   // SAFETY: the test only passes the value through, whatever the scripts store.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the global object is outside the type system
-  const shared = globalThis as { __nkfr26_query?: Inbox | undefined };
+  const shared = globalThis as { [INBOX]?: Inbox | undefined };
 
-  Object.defineProperty(frameWindow, "__nkfr26_query", {
+  Object.defineProperty(frameWindow, INBOX, {
     get: () => {
-      return shared.__nkfr26_query;
+      return shared[INBOX];
     },
     set: (value: Inbox | undefined) => {
-      shared.__nkfr26_query = value;
+      shared[INBOX] = value;
     },
   });
 
   cleanups.push(() => {
     doc.close();
     frame.remove();
-    shared.__nkfr26_query = undefined;
+    shared[INBOX] = undefined;
   });
 
   return { doc, window: frameWindow, violations };
@@ -124,7 +125,7 @@ function shownText(doc: Document): string {
 
 function injectedScripts(doc: Document): Element[] {
   return [...doc.querySelectorAll("script")].filter((script) => {
-    return script.textContent.includes("__nkfr26_query");
+    return script.textContent.includes(INBOX);
   });
 }
 

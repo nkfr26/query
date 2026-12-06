@@ -1,4 +1,3 @@
-import { hashEntry } from "./key.ts";
 import { DEFINITION, ENTRY, INTERNAL, NAMESPACE } from "./types.ts";
 import type {
   DefinitionInput,
@@ -8,6 +7,7 @@ import type {
   QueryEntry,
   QueryNamespace,
 } from "./types.ts";
+import { hashKey } from "./utils.ts";
 
 type OnlyDefinitionOptions<D> = {
   readonly [K in keyof D]: D[K] extends { fn: unknown }
@@ -16,7 +16,7 @@ type OnlyDefinitionOptions<D> = {
 };
 
 export function createEntry<T, I>(definition: DefinitionState<T, I>, input: I): QueryEntry<T, I> {
-  const entry = { [ENTRY]: { definition, input, key: hashEntry(definition, input) } };
+  const entry = { [ENTRY]: { definition, input, key: hashKey(definition, input) } };
 
   return definition.staleTime === undefined ? entry : { ...entry, staleTime: definition.staleTime };
 }

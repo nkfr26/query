@@ -9,14 +9,14 @@ export type AppError =
 
 type FieldErrors = Extract<AppError, { kind: "validation" }>["fields"];
 
-const problemSchema = v.object({
+const ProblemSchema = v.object({
   title: v.optional(v.string()),
   detail: v.optional(v.string()),
   errors: v.optional(v.array(v.object({ pointer: v.string(), detail: v.string() }))),
 });
 
 function toFieldErrorsFromProblem(
-  errors: v.InferOutput<typeof problemSchema>["errors"] = []
+  errors: v.InferOutput<typeof ProblemSchema>["errors"] = []
 ): FieldErrors {
   const fields: FieldErrors = {};
 
@@ -35,7 +35,7 @@ function toFieldErrorsFromProblem(
 }
 
 function getProblem(error: unknown) {
-  const parsed = isHTTPError(error) ? v.safeParse(problemSchema, error.data) : undefined;
+  const parsed = isHTTPError(error) ? v.safeParse(ProblemSchema, error.data) : undefined;
 
   return parsed?.success === true ? parsed.output : undefined;
 }

@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { act, render, screen } from "@testing-library/react";
 import { renderToReadableStream } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -6,10 +8,10 @@ import { makeQueryClient } from "../../examples/todos/api.ts";
 import { todoQueries } from "../../examples/todos/queries.ts";
 import { TodoPage } from "../../examples/todos/todo-page.tsx";
 import { dehydrate, hydrate } from "../../src/core/hydration.ts";
+import { INBOX } from "../../src/core/transfer.ts";
 import { defineQueries, QueryProvider, receiveQueryData, useQuery } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
-import { sleep } from "../support/sleep.ts";
 
 const titleQueries = defineQueries("ssr-titles", {
   detail: async (id: number) => {
@@ -99,9 +101,7 @@ describe("data received from the server", () => {
       return <p>{data}</p>;
     }
 
-    vi.stubGlobal("__nkfr26_query", [
-      [{ key: '["ssr-gc","detail",1]', data: "Todo 1", updatedAt: Date.now() }],
-    ]);
+    vi.stubGlobal(INBOX, [[{ key: '["ssr-gc","detail",1]', data: "Todo 1", at: Date.now() }]]);
 
     const client = createTestClient({ queries: { staleTime: Infinity, gcTime: 5 * 60 * 1000 } });
     receiveQueryData(client);

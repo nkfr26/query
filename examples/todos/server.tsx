@@ -6,14 +6,14 @@ import { QueryProvider, injectQueryData } from "../../src/index.ts";
 import { makeQueryClient, readRequestWith } from "./api.ts";
 import { App } from "./app.tsx";
 
-const requestStorage = new AsyncLocalStorage<Request>();
+const asyncLocalStorage = new AsyncLocalStorage<Request>();
 
 readRequestWith(() => {
-  return requestStorage.getStore();
+  return asyncLocalStorage.getStore();
 });
 
 export async function handler(request: Request) {
-  return await requestStorage.run(request, async () => {
+  return await asyncLocalStorage.run(request, async () => {
     const client = makeQueryClient();
 
     const stream = await renderToReadableStream(

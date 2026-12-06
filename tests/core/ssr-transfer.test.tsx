@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { runInThisContext } from "node:vm";
 
 import { Window } from "happy-dom";
@@ -7,6 +8,7 @@ import { renderToReadableStream } from "react-dom/server";
 import * as v from "valibot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { INBOX } from "../../src/core/transfer.ts";
 import {
   defineQueries,
   injectQueryData,
@@ -16,7 +18,6 @@ import {
 } from "../../src/index.ts";
 import type { InjectQueryDataOptions, QueryClient } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
-import { sleep } from "../support/sleep.ts";
 
 interface Todo {
   id: number;
@@ -38,8 +39,10 @@ const todoQueries = defineQueries("todos", {
 
 const encoder = new TextEncoder();
 
-const INJECTED =
-  /<script(?: nonce="[^"]*")?>\(self\.__nkfr26_query\|\|=\[\]\)\.push\((?<batch>.*?)\);document\.currentScript\.remove\(\)<\/script>/gsu;
+const INJECTED = new RegExp(
+  String.raw`<script(?: nonce="[^"]*")?>\(self\.${INBOX}\|\|=\[\]\)\.push\((?<batch>.*?)\);document\.currentScript\.remove\(\)<\/script>`,
+  "gsu"
+);
 
 const batchSchema = v.array(v.object({ key: v.string() }));
 
@@ -245,10 +248,10 @@ describe("what injectQueryData sends", () => {
     });
 
     expect(html).toBe(
-      '<script nonce="r4nd0m">(self.__nkfr26_query||=[]).push(devalue.uneval(batch));document.currentScript.remove()</script><p>shell</p>'
+      `<script nonce="r4nd0m">(self.${INBOX}||=[]).push(devalue.uneval(batch));document.currentScript.remove()</script><p>shell</p>`
     );
     expect(serialize).toHaveBeenCalledExactlyOnceWith([
-      { key: '["todos","detail",1]', data: todo(1), updatedAt: 1000 },
+      { key: '["todos","detail",1]', data: todo(1), at: 1000 },
     ]);
   });
 
@@ -558,7 +561,7 @@ function runScript(script: string) {
 
 describe(receiveQueryData, () => {
   beforeEach(() => {
-    vi.stubGlobal("__nkfr26_query", undefined);
+    vi.stubGlobal(INBOX, undefined);
   });
 
   afterEach(() => {
@@ -622,10 +625,10 @@ describe(receiveQueryData, () => {
     });
 
     const batch = [1, 2].map((id) => {
-      return { key: `["todos","detail",${id}]`, data: todo(id), updatedAt: Date.now() };
+      return { key: `["todos","detail",${id}]`, data: todo(id), at: Date.now() };
     });
 
-    vi.stubGlobal("__nkfr26_query", [batch]);
+    vi.stubGlobal(INBOX, [batch]);
     const browser = createTestClient({ queries: { gcTime: 10 * 60 * 1000 } });
     receiveQueryData(browser);
 
@@ -644,9 +647,7 @@ describe(receiveQueryData, () => {
   it("keeps the timer of received data through invalidate() and stops it on clear()", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", {});
-    vi.stubGlobal("__nkfr26_query", [
-      [{ key: '["todos","detail",1]', data: todo(1), updatedAt: Date.now() }],
-    ]);
+    vi.stubGlobal(INBOX, [[{ key: '["todos","detail",1]', data: todo(1), at: Date.now() }]]);
 
     const browser = createTestClient();
     receiveQueryData(browser);

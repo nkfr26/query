@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -5,7 +7,6 @@ import { QueryProvider, useQueryClient } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { mount } from "../support/mount.tsx";
-import { sleep } from "../support/sleep.ts";
 
 function ClientProbe({ seen }: { readonly seen: QueryClient[] }) {
   seen.push(useQueryClient());

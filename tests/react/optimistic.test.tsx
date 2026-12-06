@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { Suspense, useState, useTransition } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
@@ -13,7 +15,6 @@ import {
 import type { QueryClient, QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { changes, CommitLog, mount } from "../support/mount.tsx";
-import { sleep } from "../support/sleep.ts";
 
 type Optimistic = (context: { readonly set: QueryClient["set"] }) => void;
 
@@ -777,7 +778,7 @@ describe("optimistic updates", () => {
     });
   });
 
-  it("reports an optimistic function that throws and sends the mutation without a prediction", async () => {
+  it("reports an optimistic function that throws, even after a set, and sends the mutation without a prediction", async () => {
     const reported = vi.fn<typeof globalThis.reportError>();
     vi.stubGlobal("reportError", reported);
     const { letters, calls } = controlledQueries();
@@ -788,7 +789,11 @@ describe("optimistic updates", () => {
 
     const { log, click } = render(client, letters.letter(1), {
       rename,
-      optimistic: () => {
+      optimistic: ({ set }) => {
+        set(letters.letter(1), (old) => {
+          return `${old}*`;
+        });
+
         throw bug;
       },
     });

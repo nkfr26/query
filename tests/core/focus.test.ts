@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { watchFocusAndReconnect } from "../../src/core/focus.ts";
+import { mount } from "../../src/core/focus.ts";
 import { INTERNAL } from "../../src/core/types.ts";
 import { defineQueries } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
@@ -28,7 +28,7 @@ function showStaleEntry() {
   return { fn, client };
 }
 
-describe(watchFocusAndReconnect, () => {
+describe(mount, () => {
   let page: FakeDocument;
 
   beforeEach(() => {
@@ -43,7 +43,7 @@ describe(watchFocusAndReconnect, () => {
 
   it("refetches a stale shown entry when the page becomes visible, not when it is hidden", () => {
     const { fn, client } = showStaleEntry();
-    watchFocusAndReconnect(client[INTERNAL]);
+    mount(client[INTERNAL]);
 
     page.dispatchEvent(new Event("visibilitychange"));
 
@@ -57,7 +57,7 @@ describe(watchFocusAndReconnect, () => {
 
   it("stops refetching once the returned function is called", () => {
     const { fn, client } = showStaleEntry();
-    const stop = watchFocusAndReconnect(client[INTERNAL]);
+    const stop = mount(client[INTERNAL]);
 
     stop();
     page.visibilityState = "visible";

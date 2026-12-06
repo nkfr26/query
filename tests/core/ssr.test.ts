@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { dehydrate, hydrate } from "../../src/core/hydration.ts";
@@ -5,7 +7,6 @@ import { ENTRY, INTERNAL } from "../../src/core/types.ts";
 import { defineQueries, infinite } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
-import { sleep } from "../support/sleep.ts";
 
 interface Todo {
   id: number;
@@ -59,7 +60,7 @@ describe("what dehydrate sends", () => {
     await server.query({ ...queries.detail(3), staleTime: 0 }).catch(() => {});
 
     expect(dehydrate(server)).toStrictEqual([
-      { key: '["todos","detail",1]', data: todo(1), updatedAt: 1000 },
+      { key: '["todos","detail",1]', data: todo(1), at: 1000 },
     ]);
   });
 
@@ -168,11 +169,7 @@ describe("what hydrate puts in the cache", () => {
     const [first] = browser.get(listQueries.list("all")) ?? [];
 
     hydrate(browser, [
-      {
-        key: '["todo-lists","list","all"]',
-        data: [todo(1), todo(2, "Walk the Dog")],
-        updatedAt: 2000,
-      },
+      { key: '["todo-lists","list","all"]', data: [todo(1), todo(2, "Walk the Dog")], at: 2000 },
     ]);
 
     const [nextFirst, nextSecond] = browser.get(listQueries.list("all")) ?? [];
@@ -191,7 +188,7 @@ describe("what hydrate puts in the cache", () => {
       hydrate(
         browser,
         [1, 2].map((id) => {
-          return { key: `["todos","detail",${id}]`, data: todo(id, title), updatedAt: Date.now() };
+          return { key: `["todos","detail",${id}]`, data: todo(id, title), at: Date.now() };
         })
       );
     }
@@ -211,11 +208,11 @@ describe("what hydrate puts in the cache", () => {
     const { queries } = todoQueries();
     const browser = browserClient();
     browser.set(queries.detail(1), todo(1, "older in the browser"));
-    const older = [{ key: '["todos","detail",2]', data: todo(2, "older"), updatedAt: 1000 }];
+    const older = [{ key: '["todos","detail",2]', data: todo(2, "older"), at: 1000 }];
 
     const newer = [
-      { key: '["todos","detail",1]', data: todo(1, "newer"), updatedAt: 2000 },
-      { key: '["todos","detail",2]', data: todo(2, "newer"), updatedAt: 2000 },
+      { key: '["todos","detail",1]', data: todo(1, "newer"), at: 2000 },
+      { key: '["todos","detail",2]', data: todo(2, "newer"), at: 2000 },
     ];
 
     hydrate(browser, newer);
@@ -241,6 +238,34 @@ describe("what hydrate puts in the cache", () => {
 
     browser.clear();
     expect(browser.get(queries.detail(2))).toBeUndefined();
+  });
+
+  it("invalidates every unread received entry when set gets a definition, and none when it gets an entry", async () => {
+    const { fn, queries } = todoQueries();
+    const server = createTestClient();
+    await server.query(queries.detail(1));
+    await server.query(queries.detail(2));
+    await server.query(queries.detail(3));
+    const sent = dehydrate(server);
+    fn.mockClear();
+
+    const browser = browserClient();
+    hydrate(browser, sent);
+    browser.set(queries.detail(1), (old) => {
+      return { ...old, done: true };
+    });
+    await browser.query(queries.detail(2));
+    expect(fn).not.toHaveBeenCalled();
+    expect(browser.get(queries.detail)).toStrictEqual([
+      [queries.detail(1), { ...todo(1), done: true }],
+      [queries.detail(2), todo(2)],
+    ]);
+
+    browser.set(queries.detail, (old) => {
+      return old;
+    });
+    await browser.query(queries.detail(3));
+    expect(fn).toHaveBeenCalledExactlyOnceWith(3, expect.anything());
   });
 
   it("takes an infinite entry as ordinary data that the next page builds on", async () => {

@@ -1,7 +1,8 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { handler } from "../../examples/todos/server.tsx";
-import { sleep } from "../support/sleep.ts";
 
 const ALICE_ANSWERS_LAST_MS = 50;
 

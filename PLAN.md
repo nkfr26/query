@@ -15,14 +15,14 @@ Q1 設定 (書き手が当てる) ─────────────┘    
 | ID | 依存 | 触るファイル | 書き手のレビュー待ち |
 | --- | --- | --- | --- |
 | Q1 | なし | `tsconfig.json` と `vite.config.ts` (書き手が当てる)、`package.json`、`pnpm-lock.yaml` | なし |
-| Q2 | なし | `src/core/define.ts`、`src/core/key.ts`、`src/core/scope.ts`、`src/core/types.ts`、`src/**` と `tests/**` の仮置きの削除、`tests/core/**`、`examples/todos/queries.ts` | なし |
-| Q3 | Q2 | `src/core/client.ts`、`src/core/record.ts`、`src/core/notify.ts`、`src/core/share.ts`、`tests/core/**`、`tests/bundle/**` | なし |
+| Q2 | なし | `src/core/define-queries.ts`、`src/core/utils.ts`、`src/core/describe-scope.ts`、`src/core/types.ts`、`src/**` と `tests/**` の仮置きの削除、`tests/core/**`、`examples/todos/queries.ts` | なし |
+| Q3 | Q2 | `src/core/query-client.ts`、`src/core/query.ts`、`src/core/notify.ts`、`src/core/utils.ts`、`tests/core/**`、`tests/bundle/**` | なし |
 | Q4 | Q1、Q3 | `src/react/**`、`src/core/focus.ts`、`tests/react/**`、`tests/browser/**`、`examples/todos/**` | あり |
-| Q5 | Q4 | `src/core/mutation.ts`、`src/react/use-mutation.ts`、`tests/**/mutation*`、`examples/todos/mutations.ts`、`tests/bundle/**` | なし |
-| Q6 | Q5 | `src/core/optimistic.ts`、`src/react/use-query.ts`、`src/core/mutation.ts`、`tests/**/optimistic*` | あり |
+| Q5 | Q4 | `src/core/define-mutation.ts`、`src/react/use-mutation.ts`、`tests/**/mutation*`、`examples/todos/mutations.ts`、`tests/bundle/**` | なし |
+| Q6 | Q5 | `src/core/optimistic.ts`、`src/react/use-query.ts`、`src/core/define-mutation.ts`、`tests/**/optimistic*` | あり |
 | Q7 | Q4 | `src/core/infinite.ts`、`tests/**/infinite*`、`examples/todos/projects.tsx`、`tests/bundle/**` | なし |
-| Q8 | Q4 | `src/core/hydration.ts`、`src/react/provider.tsx`、`tests/**/ssr*` | なし |
-| Q9 | Q8 | `src/core/transfer.ts`、`src/core/html-position.ts`、`src/core/hydration.ts`、`src/core/client.ts`、`src/core/record.ts`、`src/core/index.ts`、`tests/**/ssr*`、`tests/bundle/**`、`examples/todos/**` | あり |
+| Q8 | Q4 | `src/core/hydration.ts`、`src/react/query-provider.tsx`、`tests/**/ssr*` | なし |
+| Q9 | Q8 | `src/core/transfer.ts`、`src/core/html-position.ts`、`src/core/hydration.ts`、`src/core/query-client.ts`、`src/core/query.ts`、`src/core/index.ts`、`tests/**/ssr*`、`tests/bundle/**`、`examples/todos/**` | あり |
 
 Q5、Q7、Q8 は Q4 の後で並行できる。機能の処理は機能のモジュールが持つ規則 (SPEC「バンドルに入る処理」) があるので、触るファイルはほぼ分かれる。重なるのは `src/index.ts` の export と、クライアントの内部 API (`client[INTERNAL]`) だけになる。内部 API は Q4 のレビューで固め、Q5 以降は足すだけにする。並行するときは単位ごとに worktree を分け、`impl` への取り込みは1つずつ行う。
 
@@ -105,7 +105,7 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 ## Q2 定義とスコープ
 
 - [x] 依存: なし
-- [x] 触るファイル: `src/core/define.ts`、`src/core/key.ts`、`src/core/scope.ts`、`src/core/types.ts`、`src/core/index.ts`、`src/react/index.ts`、`src/index.ts`、`tests/**`、`examples/todos/queries.ts`
+- [x] 触るファイル: `src/core/define-queries.ts`、`src/core/utils.ts`、`src/core/describe-scope.ts`、`src/core/types.ts`、`src/core/index.ts`、`src/react/index.ts`、`src/index.ts`、`tests/**`、`examples/todos/queries.ts`
 - [x] 変更: 仮置きの `core` と `react` の export とそのテストを消す。`defineQueries`、エントリ、`key` の文字列、`describeScope`、`QueryScope` と `QueryEntry` の型を作る (SPEC「スコープ」「関数の引数と名前」)。`defineQueries` に `#__NO_SIDE_EFFECTS__` を付ける
 - [x] 見える結果: SPEC の「クエリの定義」の例 (`infinite` を除く) がそのまま型検査を通る
 - [x] 単体: プロパティの順序が違う `input` が同じ `key` になる。`undefined` のプロパティは「ない」とみなす。`list()` と `list(undefined)` が同じエントリになる。`describeScope` が SPEC の表どおりの値を返す。スプレッドしたエントリが symbol のキーを保つ
@@ -116,7 +116,7 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 ## Q3 キャッシュの核
 
 - [x] 依存: Q2
-- [x] 触るファイル: `src/core/client.ts`、`src/core/record.ts`、`src/core/notify.ts`、`src/core/share.ts`、`src/index.ts`、`tests/core/**`、`tests/bundle/**`
+- [x] 触るファイル: `src/core/query-client.ts`、`src/core/query.ts`、`src/core/notify.ts`、`src/core/utils.ts`、`src/index.ts`、`tests/core/**`、`tests/bundle/**`
 - [x] 変更: `createQueryClient` と、`query`、`get`、`set`、`invalidate`、`clear` を作る (SPEC「取得」「オプションを書く場所」「再描画を減らす仕組み」の構造共有、「既定値」)。取得を1つにする規則、中断の3つの場合 (invalidate、`set`、`clear()`)、`fn` が `undefined` を返したときの失敗、`queries.onError` を1回だけ呼ぶこと、`gcTime` (1秒より短くしない、サーバーでは定義の値を使わない) を含む。React 側が使う内部 API (観測の登録と、`urgent` 付きの通知) もここで作る
 - [x] 見える結果: React なしで、SPEC の「クライアントのメソッド」の例がそのまま動く
 - [x] 単体: 同じエントリへの同時の `query()` が1回だけ `fn` を呼ぶ。invalidate は実行中の取得を中断して取り直し、待っている側に新しい結果を返す。`set` は実行中の取得を中断し、待っている側に書いた値を返す。`clear()` は待っている側を reject する。`invalidate()` の promise は再取得が失敗しても resolve する。定義を渡した `get` は `[entry, T][]` を返す。updater はデータのないエントリに当たらない
@@ -126,7 +126,7 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 ## Q4 React の読み取り (書き手のレビュー待ち)
 
 - [x] 依存: Q1、Q3
-- [x] 触るファイル: `src/react/provider.tsx`、`src/react/use-query.ts`、`src/react/use-queries.ts`、`src/core/focus.ts`、`src/index.ts`、`tests/react/**`、`tests/browser/**`、`examples/todos/**`
+- [x] 触るファイル: `src/react/query-provider.tsx`、`src/react/use-query.ts`、`src/react/use-queries.ts`、`src/core/focus.ts`、`src/index.ts`、`tests/react/**`、`tests/browser/**`、`examples/todos/**`
 - [x] 変更: `QueryProvider` (関数とインスタンス。ブラウザでは関数ごとに1回だけ作る)、`useQueryClient`、`useQuery`、`useQueries` を作る (SPEC「データを読む」「キャッシュの変更の届け方」「Suspense 前提」「クエリのエラー」)。`use()` に同じ promise を渡す、変更を transition の中で届ける、取得の開始と `clear()` は transition の外で届ける、使われたプロパティの追跡、`select`、1秒の規則、データがないときだけ Error Boundary に投げる、を含む。フォーカスと再接続の監視は `QueryProvider` のマウントで始め、モジュールを読み込んだだけでは始めない
 - [x] 見える結果: SPEC の `TodoPage`、`TodoTitle`、`EditTodoPage`、`TodoListPage` と「テスト」の節の2つのテストが動く
 - [x] 単体: 実験の「無関係な Action の実行中の変更」と「Action がないときの変更」の commit の並びを、テストで再現する。マウントされないまま suspend した部品が、取得の後に再取得しない。データのない失敗の後、1秒以内の表示は再取得せずに throw する。`onReset` の `client.invalidate()` で再取得する
@@ -136,7 +136,7 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 ## Q5 ミューテーション
 
 - [x] 依存: Q4
-- [x] 触るファイル: `src/core/mutation.ts`、`src/react/use-mutation.ts`、`src/index.ts`、`tests/**/mutation*`、`examples/todos/mutations.ts`、`tests/bundle/fixtures/with-mutation.ts`
+- [x] 触るファイル: `src/core/define-mutation.ts`、`src/react/use-mutation.ts`、`src/index.ts`、`tests/**/mutation*`、`examples/todos/mutations.ts`、`tests/bundle/fixtures/with-mutation.ts`
 - [x] 変更: `defineMutation`、`Register` の `mutationError`、`MutationError`、`MutationResult`、`useMutation` (`mutate` と `action`、`"reset"`)、`client.mutate` を作る (SPEC「ミューテーションの定義」「ミューテーション」「ミューテーションのエラー」)。流れの 2〜6 を作り、1 (楽観的な値) は Q6 に回す。既定の invalidate (すべて) と定義の `staleTime: Infinity` の除外、`updates` で書いたエントリの除外、再取得を待ってから終わること、`clear()` の前に始まったミューテーションがキャッシュを変えないこと、`toError` の使い分けとエスカレート、アプリの関数が throw したときの `reportError` を含む。`defineMutation` に `#__NO_SIDE_EFFECTS__` を付ける
 - [x] 見える結果: SPEC の `AddTodoForm` (`optimistic` を除く) と Formisch の例が動く
 - [x] 単体: `isPending` が false になる commit で、一覧が新しいデータになっている。`toError` が throw すると Error Boundary に届き、promise も reject する。`toError` を登録した型では `mutations.toError` を省くとエラーになる。`input` のあるミューテーションを `add()` と呼ぶとエラーになる
@@ -146,7 +146,7 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 ## Q6 楽観的更新 (書き手のレビュー待ち)
 
 - [x] 依存: Q5
-- [x] 触るファイル: `src/core/optimistic.ts`、`src/core/mutation.ts`、`src/react/use-query.ts`、`src/react/use-queries.ts`、`tests/**/optimistic*`、`examples/todos/**`
+- [x] 触るファイル: `src/core/optimistic.ts`、`src/core/define-mutation.ts`、`src/react/use-query.ts`、`src/react/use-queries.ts`、`tests/**/optimistic*`、`examples/todos/**`
 - [x] 変更: ミューテーションの流れの 1 と、updater の置き場、`useQuery` での受け取り (`useOptimistic` と、ミューテーションが終わるまで続く自分の transition)、`confirmed` を作る (SPEC「楽観的更新」)。`optimistic` の `set` が指すエントリを必ず invalidate すること、updater を捨てる3つの時点、updater が throw したときに当てずに続けることを含む
 - [x] 見える結果: SPEC の `ToggleTodoButton`、`AddTodoForm`、`TodoList` が動き、未確定の todo が半透明になる
 - [x] 単体: 実験の「呼び出し側が `useTransition` の中」と「transition の外」の commit の並びを、テストで再現する。`fn` が失敗すると元の値に戻る。再取得が失敗すると、ミューテーションが終わった時点で元の値に戻る。ミューテーションの途中でマウントした部品にも updater が当たる
@@ -167,7 +167,7 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 ## Q8 SSR
 
 - [x] 依存: Q4
-- [x] 触るファイル: `src/core/hydration.ts`、`src/react/provider.tsx`、`tests/**/ssr*`
+- [x] 触るファイル: `src/core/hydration.ts`、`src/react/query-provider.tsx`、`tests/**/ssr*`
 - [x] 変更: 送る中身を作る関数と、受け取った中身をキャッシュに入れる関数を作る (SPEC「SSR」)。失敗したエントリは送らない。目印は `key` の文字列にする。サーバーではリクエストごとにクライアントを作る。公開は Q9 で行い、ここでは内部の関数にとどめる
 - [x] 見える結果: `renderToReadableStream` で描画した `TodoPage` を、ブラウザで `hydrateRoot` すると、取り直さずに表示が続く
 - [x] 単体: 失敗したエントリが送る中身に入らない。サーバーで作ったクライアントにタイマーが残らない
@@ -177,7 +177,7 @@ Q2 と Q3 の最初に、次の形を型として書く。名前は実装で変�
 ## Q9 SSR のデータの受け渡し (書き手のレビュー待ち)
 
 - [x] 依存: Q8
-- [x] 触るファイル: `src/core/transfer.ts`、`src/core/html-position.ts`、`src/core/hydration.ts`、`src/core/client.ts`、`src/core/record.ts`、`src/core/index.ts`、`tests/**/ssr*`、`tests/bundle/**`、`examples/todos/api.ts`、`examples/todos/app.tsx`、`examples/todos/server.tsx`、`examples/todos/main.tsx`
+- [x] 触るファイル: `src/core/transfer.ts`、`src/core/html-position.ts`、`src/core/hydration.ts`、`src/core/query-client.ts`、`src/core/query.ts`、`src/core/index.ts`、`tests/**/ssr*`、`tests/bundle/**`、`examples/todos/api.ts`、`examples/todos/app.tsx`、`examples/todos/server.tsx`、`examples/todos/main.tsx`
 - [x] 変更: `injectQueryData(client, { serialize, nonce })` と `receiveQueryData(client)` を作って公開する (SPEC の「SSR」の例と、設計判断の「SSR」)。Q8 の内部の関数を使い、次を含む
   - シェルのデータは `</head>` の前に、要素に描画する場合はストリームの先頭に入れる。後から取得したデータは、React が次に HTML を書き出すときの先頭に入れ、書き出しの途中には入れない。書き出しの区切りは、チャンクの後に macrotask が1つ過ぎても次のチャンクが来ないことで見分ける
   - レスポンスの送信が遅れると、1回の書き出しのチャンクが macrotask をまたいで届き、区切りを見誤る。そのため、差し込むのはタグを閉じる `>` の直後で、`<script>` などの生テキスト、`template`、`svg`、`math` の外の位置だけにし、区切りがその位置でなければ次のその位置に入れる (`src/core/html-position.ts`)

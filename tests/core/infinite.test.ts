@@ -1,9 +1,10 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { INTERNAL } from "../../src/core/types.ts";
 import { defineQueries, infinite } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
-import { sleep } from "../support/sleep.ts";
 
 interface Page {
   items: string[];

@@ -1,31 +1,31 @@
 import { createContext, use, useEffect } from "react";
 import type { ReactNode } from "react";
 
-import type { QueryClient } from "../core/client.ts";
-import { watchFocusAndReconnect } from "../core/focus.ts";
+import { mount } from "../core/focus.ts";
+import type { QueryClient } from "../core/query-client.ts";
 import { INTERNAL } from "../core/types.ts";
 
 const QueryClientContext =
   /* @__PURE__ */
   createContext<QueryClient | null>(null);
 
-const browserClients =
+const browserQueryClients =
   /* @__PURE__ */
   new WeakMap<() => QueryClient, QueryClient>();
 
-function clientFrom(makeClient: () => QueryClient): QueryClient {
+function getQueryClient(makeClient: () => QueryClient): QueryClient {
   if (typeof window === "undefined") {
     return makeClient();
   }
 
-  const existing = browserClients.get(makeClient);
+  const existing = browserQueryClients.get(makeClient);
 
   if (existing !== undefined) {
     return existing;
   }
 
   const created = makeClient();
-  browserClients.set(makeClient, created);
+  browserQueryClients.set(makeClient, created);
 
   return created;
 }
@@ -37,10 +37,10 @@ export function QueryProvider({
   readonly client: QueryClient | (() => QueryClient);
   readonly children?: ReactNode;
 }): ReactNode {
-  const instance = INTERNAL in client ? client : clientFrom(client);
+  const instance = INTERNAL in client ? client : getQueryClient(client);
 
   useEffect(() => {
-    return watchFocusAndReconnect(instance[INTERNAL]);
+    return mount(instance[INTERNAL]);
   }, [instance]);
 
   return <QueryClientContext value={instance}>{children}</QueryClientContext>;

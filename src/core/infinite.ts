@@ -1,5 +1,5 @@
-import type { QueryClient } from "./client.ts";
-import type { FetchTarget } from "./record.ts";
+import type { QueryClient } from "./query-client.ts";
+import type { FetchTarget } from "./query.ts";
 import { INTERNAL } from "./types.ts";
 import type { InfiniteDefinitionInput, QueryBehavior, QueryContext, QueryEntry } from "./types.ts";
 
@@ -121,7 +121,10 @@ export function infinite<I, P, Param>({
     const started = fetch(entry, refetchFirst ? "refetch" : "next-page");
     await started.promise;
 
-    if (started.target === "refetch" || started.controller.signal.aborted) {
+    if (
+      started.controller.signal.aborted ||
+      (started.target === "refetch" && !("error" in read(entry).settled))
+    ) {
       await fetchNextPage(client, entry, clears);
     }
   }

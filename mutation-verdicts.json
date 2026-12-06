@@ -1,0 +1,210 @@
+{
+  "schema_version": "1",
+  "verdicts": [
+    {
+      "review_key": "7c5ed8e6326e8a76",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:160 optional-chaining. onStartTag: a foreign element that is not an integration point is an open svg or math, and INTEGRATION_POINTS has both keys, so `get` never returns undefined"
+    },
+    {
+      "review_key": "519a05f8bdb84989",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:144 relational-operator. onEndTag: templates is never negative, so `> 0` and `!= 0` agree"
+    },
+    {
+      "review_key": "3e3dab9ab130797f",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:344 relational-operator. readUntil: index moves by one or jumps to bytes.length and returns, so it never passes the length; `<` and `!=` agree"
+    },
+    {
+      "review_key": "5aac637e8809ce4f",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:347 negate-condition. readUntil: the skip to the next `<` is only a speed-up: with it off, readUntil hands every byte to the same handlers, which ignore bytes other than `<` in these states"
+    },
+    {
+      "review_key": "90dc648d9dead9db",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:371 relational-operator. fetchQuery: after the awaited fetch, settled is empty only after clear(), which signal.throwIfAborted() has already thrown for"
+    },
+    {
+      "review_key": "71b42c35cca7580c",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:375 relational-operator. fetchQuery: settled cannot be empty here (see line 371), so the empty branch never runs; it narrows the type"
+    },
+    {
+      "review_key": "83fb558900c3cf8e",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:375 string-literal. fetchQuery: settled cannot be empty here (see line 371), so the empty branch never runs; it narrows the type"
+    },
+    {
+      "review_key": "1452a735ba408a73",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:299 relational-operator. run: a settled value without data has no data property, so the argument is undefined either way; the condition narrows the type"
+    },
+    {
+      "review_key": "dc52732fd48efc93",
+      "verdict": "equivalent",
+      "note": "src/core/define-mutation.ts:186 relational-operator. release(undefined) deletes nothing from the set of optimistic layers"
+    },
+    {
+      "review_key": "0aec06c16e7fca75",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:405 relational-operator. invalidateQueries: the invalidated mark is read only on settled data, so marking a settled value without data changes nothing"
+    },
+    {
+      "review_key": "c7a63c9873369b5c",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:409 relational-operator. invalidateQueries: a Set size is never negative, so `> 0` and `!= 0` agree"
+    },
+    {
+      "review_key": "7c2702b6c39b6576",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:332 return-value. ignoresBytesUntilLessThanSign: the skip to the next `<` is only a speed-up: with it off, readUntil hands every byte to the same handlers, which ignore bytes other than `<` in these states"
+    },
+    {
+      "review_key": "bef28d887cfce93b",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:332 relational-operator. ignoresBytesUntilLessThanSign: the skip to the next `<` is only a speed-up: with it off, readUntil hands every byte to the same handlers, which ignore bytes other than `<` in these states"
+    },
+    {
+      "review_key": "cb0f2c17f82cedb5",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:332 logical-operator. ignoresBytesUntilLessThanSign: the skip to the next `<` is only a speed-up: with it off, readUntil hands every byte to the same handlers, which ignore bytes other than `<` in these states"
+    },
+    {
+      "review_key": "34255b48234fba52",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:332 relational-operator. ignoresBytesUntilLessThanSign: the skip to the next `<` is only a speed-up: with it off, readUntil hands every byte to the same handlers, which ignore bytes other than `<` in these states"
+    },
+    {
+      "review_key": "2c410909c27d5295",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:332 relational-operator. ignoresBytesUntilLessThanSign: the skip to the next `<` is only a speed-up: with it off, readUntil hands every byte to the same handlers, which ignore bytes other than `<` in these states"
+    },
+    {
+      "review_key": "dc40372ee6b68f34",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:442 arithmetic-operator. clear: generation is only compared for a change, so counting down is as good as counting up"
+    },
+    {
+      "review_key": "b064cce70da3bef2",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:530 relational-operator. hold: when a mutation starts, every query its scopes reach has a prediction; the check narrows the type"
+    },
+    {
+      "review_key": "05398cd64a7a7771",
+      "verdict": "equivalent",
+      "note": "src/core/transfer.ts:61 relational-operator. enqueueAround: a length is never negative, so `> 0` and `!= 0` agree"
+    },
+    {
+      "review_key": "91c208a21e7e8c30",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:237 relational-operator. setData: a settled value without data has no data property, so `previous` is undefined either way; the condition narrows the type"
+    },
+    {
+      "review_key": "0c45d77c0f27476c",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:268 negate-condition. set: a definition takes only an updater in the public type, so the plain-value branch is unreachable"
+    },
+    {
+      "review_key": "0dc7979033f35751",
+      "verdict": "equivalent",
+      "note": "src/core/transfer.ts:138 string-literal. the phase kind is only compared with \"shell\" and \"inFlush\", so any other tag acts as betweenFlushes"
+    },
+    {
+      "review_key": "70c9f9dea3ecef48",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:96 string-literal. trackHtml `tagName`: startTag sets it before any read; the initial value is overwritten before it is read"
+    },
+    {
+      "review_key": "96d153fd30be1d40",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:97 boolean-literal. trackHtml `end`: startTag sets it before emitCurrentTagToken reads it; the initial value is overwritten before it is read"
+    },
+    {
+      "review_key": "749b35fbd2d43d05",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:98 boolean-literal. trackHtml `endsRawText`: startTag or the raw-text end sets it before onEndTag reads it; the initial value is overwritten before it is read"
+    },
+    {
+      "review_key": "89924f853ba4e9ed",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:99 boolean-literal. trackHtml `selfClosing`: startTag sets it before any read; the initial value is overwritten before it is read"
+    },
+    {
+      "review_key": "1bd2b911ac816ab1",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:101 string-literal. trackHtml `rawTextEndTag`: entering raw text sets it before any read; the initial value is overwritten before it is read"
+    },
+    {
+      "review_key": "098d7037e9465c44",
+      "verdict": "equivalent",
+      "note": "src/core/html-position.ts:110 boolean-literal. trackHtml `prologue`: settle reads it only after decide() has set it; the initial value is overwritten before it is read"
+    },
+    {
+      "review_key": "e03d55a021d9948c",
+      "verdict": "equivalent",
+      "note": "src/core/infinite.ts:137 string-literal. fn: with no data, fetchPages fetches from the first page whatever the target, since it reads the target only together with data"
+    },
+    {
+      "review_key": "4dd4ad9ff4315518",
+      "verdict": "equivalent",
+      "note": "src/core/transfer.ts:160 string-literal. the phase kind is only compared with \"shell\" and \"inFlush\", so any other tag acts as betweenFlushes"
+    },
+    {
+      "review_key": "20e661aec30778ed",
+      "verdict": "equivalent",
+      "note": "src/core/types.ts:6 string-literal. a Symbol description is only shown when debugging; the keys use the symbol itself"
+    },
+    {
+      "review_key": "5633d5a11f2dc916",
+      "verdict": "equivalent",
+      "note": "src/core/types.ts:10 string-literal. a Symbol description is only shown when debugging; the keys use the symbol itself"
+    },
+    {
+      "review_key": "4f031c3768ac0896",
+      "verdict": "equivalent",
+      "note": "src/core/types.ts:14 string-literal. a Symbol description is only shown when debugging; the keys use the symbol itself"
+    },
+    {
+      "review_key": "ca6c2f15625d2f5d",
+      "verdict": "equivalent",
+      "note": "src/core/types.ts:18 string-literal. a Symbol description is only shown when debugging; the keys use the symbol itself"
+    },
+    {
+      "review_key": "2f0d578778253331",
+      "verdict": "equivalent",
+      "note": "src/core/utils.ts:62 relational-operator. replaceEqualDeep: the identity shortcut only skips work; sharing a value with itself returns the same value"
+    },
+    {
+      "review_key": "7cf21d4912537a29",
+      "verdict": "equivalent",
+      "note": "src/core/utils.ts:122 negate-condition. deepFreeze: skipping frozen objects only saves work on objects deepFreeze froze, whose insides it already froze. It differs only for an object the app froze shallowly before handing it over; the mutant then freezes its insides too (accepted, see INVARIANTS.md S3)"
+    },
+    {
+      "review_key": "7a2df04691a60b83",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:220 negate-condition. shouldNotifyListeners: a delivered snapshot without data always schedules a render through the other half of the condition, and that render reads the cache instead of the delivered snapshot, so a later change needs no render of its own"
+    },
+    {
+      "review_key": "fe70f3182808b7ad",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:221 relational-operator. shouldNotifyListeners: a snapshot without data meets itself here only when the urgent and the following ordinary delivery of the same notification carry the same snapshot; re-rendering then shows the same thing"
+    },
+    {
+      "review_key": "fe276cd04f446074",
+      "verdict": "equivalent",
+      "note": "src/core/utils.ts:24 relational-operator. hashKey: sortKeys returns a value that is not an object as it is, so passing it for a primitive input changes only the speed"
+    },
+    {
+      "review_key": "0a8bdfb807f32901",
+      "verdict": "equivalent",
+      "note": "src/core/utils.ts:16 relational-operator. sortKeys: the keys of one object are distinct, so `a < b` and `a <= b` agree"
+    },
+    {
+      "review_key": "9596ddb1ae4a7df5",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:436 optional-chaining. subscribe: the lengths are compared first, so latest[index] exists for every index of state"
+    }
+  ]
+}

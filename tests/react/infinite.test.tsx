@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { Suspense, useState, useTransition } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
@@ -8,7 +10,6 @@ import { defineQueries, infinite, QueryProvider, useQueries, useQuery } from "..
 import type { InfiniteData, InfiniteQueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { mount } from "../support/mount.tsx";
-import { sleep } from "../support/sleep.ts";
 
 interface Page {
   items: string[];
@@ -194,6 +195,7 @@ describe("infinite queries in useQuery", () => {
   it("waits for a running refetch, then fetches the page after the refetched ones", async () => {
     const view = setup();
     await shown(view, "v1p0");
+    await sleep(20);
 
     view.server.version = 2;
     const refetched = view.client.invalidate(view.entry);
@@ -211,6 +213,7 @@ describe("infinite queries in useQuery", () => {
   it("refetches invalidated pages before it adds the next page", async () => {
     const view = setup();
     await shown(view, "v1p0");
+    await sleep(20);
 
     view.server.version = 2;
     view.server.failing.add(0);

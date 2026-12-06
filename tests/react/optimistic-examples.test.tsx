@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { fireEvent, screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -9,7 +11,6 @@ import { toasts } from "../../examples/todos/toast.ts";
 import { TodoListPage } from "../../examples/todos/todo-list-page.tsx";
 import { QueryProvider, useMutation } from "../../src/index.ts";
 import { changes, CommitLog, mount } from "../support/mount.tsx";
-import { sleep } from "../support/sleep.ts";
 import { describeTodo, todosHandlers } from "../support/todos-server.ts";
 import { server } from "./vitest.setup.ts";
 
@@ -116,7 +117,7 @@ describe("AddTodoForm with optimistic", () => {
     fireEvent.input(input, { target: { value: "Buy Milk" } });
     fireEvent.change(input, { target: { value: "Buy Milk" } });
 
-    fireEvent.click(screen.getByRole("button", { name: "Create Todo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Todo" }));
 
     await vi.waitFor(() => {
       expect(log.at(-1)).toBe("Do Laundry (Mark as done) | Buy Milk (Mark as done, unconfirmed)");

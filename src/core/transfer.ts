@@ -1,19 +1,19 @@
-import type { QueryClient } from "./client.ts";
 import { trackHtml } from "./html-position.ts";
 import { dehydrate, hydrate } from "./hydration.ts";
-import type { DehydratedEntry } from "./hydration.ts";
-
-type Batch = readonly DehydratedEntry[];
+import type { DehydratedState } from "./hydration.ts";
+import type { QueryClient } from "./query-client.ts";
 
 interface Receiver {
-  readonly push: (batch: Batch) => void;
+  readonly push: (dehydratedState: DehydratedState) => void;
 }
+
+export const INBOX = "__nkfr26_query";
 
 interface Inbox {
-  __nkfr26_query?: Batch[] | Receiver;
+  [INBOX]?: DehydratedState[] | Receiver;
 }
 
-function isQueue(value: Batch[] | Receiver | undefined): value is Batch[] {
+function isQueue(value: DehydratedState[] | Receiver | undefined): value is DehydratedState[] {
   return Array.isArray(value);
 }
 
@@ -24,14 +24,14 @@ export interface InjectQueryDataOptions {
 }
 
 // React writes each flush as chunks in one macrotask, so a macrotask with no chunk ends a flush.
-type Phase =
+type ApplicationPhase =
   | { readonly kind: "shell"; readonly chunks: Uint8Array[] }
   | { readonly kind: "inFlush" }
   | { readonly kind: "betweenFlushes" };
 
 // `<` in the data could close the script element.
-function toJavaScript(batch: Batch): string {
-  return JSON.stringify(batch).replaceAll("<", "\\u003c");
+function htmlEscapeJsonString(json: string): string {
+  return json.replaceAll("<", "\\u003c");
 }
 
 function concat(chunks: readonly Uint8Array[]): Uint8Array {
@@ -69,33 +69,38 @@ export function injectQueryData(
   { serialize, nonce }: InjectQueryDataOptions = {}
 ): TransformStream<Uint8Array, Uint8Array> {
   const encoder = new TextEncoder();
-  const toScript = serialize ?? toJavaScript;
   const html = trackHtml();
   const sent = new Map<string, number>();
+
+  const toScript =
+    serialize ??
+    ((dehydratedState: DehydratedState) => {
+      return htmlEscapeJsonString(JSON.stringify(dehydratedState));
+    });
 
   const nonceAttribute =
     nonce === undefined
       ? ""
       : ` nonce="${nonce.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`;
 
-  let phase: Phase = { kind: "shell", chunks: [] };
+  let applicationPhase: ApplicationPhase = { kind: "shell", chunks: [] };
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function takeScript(): Uint8Array | undefined {
-    const batch = dehydrate(client).filter(({ key, updatedAt }) => {
-      return sent.get(key) !== updatedAt;
+    const dehydratedState = dehydrate(client).filter(({ key, at }) => {
+      return sent.get(key) !== at;
     });
 
-    if (batch.length === 0) {
+    if (dehydratedState.length === 0) {
       return undefined;
     }
 
-    for (const { key, updatedAt } of batch) {
-      sent.set(key, updatedAt);
+    for (const { key, at } of dehydratedState) {
+      sent.set(key, at);
     }
 
     return encoder.encode(
-      `<script${nonceAttribute}>(self.__nkfr26_query||=[]).push(${toScript(batch)});document.currentScript.remove()</script>`
+      `<script${nonceAttribute}>(self.${INBOX}||=[]).push(${toScript(dehydratedState)});document.currentScript.remove()</script>`
     );
   }
 
@@ -105,7 +110,13 @@ export function injectQueryData(
   ) {
     const bytes = concat(chunks);
     html.read(bytes, 0);
-    enqueueAround(controller, bytes, html.headCloseOffset() ?? 0, takeScript());
+    const at = html.headCloseOffset() ?? html.firstSafeOffset();
+
+    if (at === undefined) {
+      controller.enqueue(bytes);
+    } else {
+      enqueueAround(controller, bytes, at, takeScript());
+    }
   }
 
   // TypeScript's Transformer lacks `cancel`, which stops the timer when the response is cancelled.
@@ -113,8 +124,8 @@ export function injectQueryData(
     transform(chunk, controller) {
       clearTimeout(timer);
 
-      if (phase.kind === "shell") {
-        const { chunks } = phase;
+      if (applicationPhase.kind === "shell") {
+        const { chunks } = applicationPhase;
         chunks.push(chunk);
 
         timer = setTimeout(() => {
@@ -124,13 +135,13 @@ export function injectQueryData(
             controller.error(error);
           }
 
-          phase = { kind: "betweenFlushes" };
+          applicationPhase = { kind: "betweenFlushes" };
         }, 0);
 
         return;
       }
 
-      if (phase.kind === "inFlush") {
+      if (applicationPhase.kind === "inFlush") {
         html.read(chunk, 0);
         controller.enqueue(chunk);
       } else {
@@ -141,19 +152,19 @@ export function injectQueryData(
         } else {
           html.read(chunk, at);
           enqueueAround(controller, chunk, at, takeScript());
-          phase = { kind: "inFlush" };
+          applicationPhase = { kind: "inFlush" };
         }
       }
 
       timer = setTimeout(() => {
-        phase = { kind: "betweenFlushes" };
+        applicationPhase = { kind: "betweenFlushes" };
       }, 0);
     },
     flush(controller) {
       clearTimeout(timer);
 
-      if (phase.kind === "shell") {
-        emitShell(controller, phase.chunks);
+      if (applicationPhase.kind === "shell") {
+        emitShell(controller, applicationPhase.chunks);
       }
     },
     cancel() {
@@ -166,22 +177,22 @@ export function injectQueryData(
 
 export function receiveQueryData(client: QueryClient): void {
   // SAFETY: only the scripts that injectQueryData writes and this function set the property, and
-  // they store either the queued batches or a receiver.
+  // they store either the queued data or a receiver.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the global object is outside the type system
   const inbox = globalThis as Inbox;
-  const queued = inbox.__nkfr26_query;
+  const winStream = inbox[INBOX];
 
-  if (isQueue(queued)) {
-    for (const batch of queued) {
-      hydrate(client, batch);
+  if (isQueue(winStream)) {
+    for (const dehydratedState of winStream) {
+      hydrate(client, dehydratedState);
     }
   }
 
   const receiver: Receiver = {
-    push: (batch) => {
-      hydrate(client, batch);
+    push: (dehydratedState) => {
+      hydrate(client, dehydratedState);
     },
   };
 
-  inbox.__nkfr26_query = receiver;
+  inbox[INBOX] = receiver;
 }

@@ -7,7 +7,7 @@ import type {
   MutationResult,
   OptimisticMutationCall,
 } from "../core/types.ts";
-import { useQueryClient } from "./provider.tsx";
+import { useQueryClient } from "./query-provider.tsx";
 
 type ActionPayload<I> =
   | (undefined extends I
@@ -20,8 +20,8 @@ interface Mutation<I, T, E> {
     ...call: MutationArgs<I, OptimisticMutationCall<I>>
   ) => Promise<MutationResult<T, E>>;
   readonly action: (
-    previous: MutationResult<T, E> | null,
-    payload: ActionPayload<I>
+    previousState: MutationResult<T, E> | null,
+    actionPayload: ActionPayload<I>
   ) => Promise<MutationResult<T, E> | null>;
 }
 
@@ -43,8 +43,8 @@ export function useMutation<I, T, E>(mutation: MutationDefinition<I, T, E>): Mut
       mutate: async (...[call]) => {
         return await run(call);
       },
-      action: async (_previous, payload) => {
-        return payload === "reset" ? null : await run(payload);
+      action: async (_previousState, actionPayload) => {
+        return actionPayload === "reset" ? null : await run(actionPayload);
       },
     };
   }, [client, mutation]);

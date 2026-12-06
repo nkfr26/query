@@ -1,50 +1,82 @@
 // Follows where the HTML tokenizer is in a byte stream, to find the points where a `<script>`
 // can go without changing what the rest of the HTML parses into. A safe point is right after the
-// `>` that closes a tag, a comment, or a doctype, in text, and outside `template`, `svg`, and
-// `math`. A script there never lands inside a tag or a raw text element, and never splits a text
-// node, since the `>` ends a node. The bytes are UTF-8, which never puts an ASCII byte inside a
-// multibyte character, so no decoding is needed.
+// `>` that closes a tag, a comment, or a doctype, in text, outside `template`, `svg`, `math`, and
+// the elements whose content the browser reads as text, and in a document, after the head opens.
+// A script there is an element that the browser runs, and it removes itself before the parser
+// reads on, so text after it joins the text before it. The bytes are UTF-8, which never puts an
+// ASCII byte inside a multibyte character, so no decoding is needed.
+
+const DATA = 0;
+const TAG_OPEN = 1;
+const END_TAG_OPEN = 2;
+const TAG_NAME = 3;
+const BEFORE_ATTRIBUTE_NAME = 4;
+const BEFORE_ATTRIBUTE_VALUE = 5;
+const ATTRIBUTE_VALUE_UNQUOTED = 6;
+const ATTRIBUTE_VALUE_DOUBLE_QUOTED = 7;
+const ATTRIBUTE_VALUE_SINGLE_QUOTED = 8;
+const MARKUP_DECLARATION_OPEN = 9;
+const MARKUP_DASH = 10;
+const COMMENT = 11;
+const BOGUS_COMMENT = 12;
+const RAWTEXT = 13;
+const PLAINTEXT = 14;
 
 type State =
-  | "text"
-  | "tagOpen"
-  | "endTagOpen"
-  | "tagName"
-  | "attributes"
-  | "beforeValue"
-  | "unquoted"
-  | "doubleQuoted"
-  | "singleQuoted"
-  | "markup"
-  | "markupDash"
-  | "comment"
-  | "bogus"
-  | "rawText";
+  | typeof DATA
+  | typeof TAG_OPEN
+  | typeof END_TAG_OPEN
+  | typeof TAG_NAME
+  | typeof BEFORE_ATTRIBUTE_NAME
+  | typeof BEFORE_ATTRIBUTE_VALUE
+  | typeof ATTRIBUTE_VALUE_UNQUOTED
+  | typeof ATTRIBUTE_VALUE_DOUBLE_QUOTED
+  | typeof ATTRIBUTE_VALUE_SINGLE_QUOTED
+  | typeof MARKUP_DECLARATION_OPEN
+  | typeof MARKUP_DASH
+  | typeof COMMENT
+  | typeof BOGUS_COMMENT
+  | typeof RAWTEXT
+  | typeof PLAINTEXT;
 
-const LT = 0x3c;
-const GT = 0x3e;
-const SLASH = 0x2f;
-const BANG = 0x21;
-const QUESTION = 0x3f;
-const DASH = 0x2d;
-const EQUALS = 0x3d;
-const DOUBLE_QUOTE = 0x22;
-const SINGLE_QUOTE = 0x27;
+const LESS_THAN_SIGN = 0x3c;
+const GREATER_THAN_SIGN = 0x3e;
+const SOLIDUS = 0x2f;
+const EXCLAMATION_MARK = 0x21;
+const QUESTION_MARK = 0x3f;
+const HYPHEN_MINUS = 0x2d;
+const EQUALS_SIGN = 0x3d;
+const QUOTATION_MARK = 0x22;
+const APOSTROPHE = 0x27;
 
-const RAW_TEXT = new Set(["script", "style", "title", "textarea"]);
+// With scripting on, the browser reads the content of these elements as text up to their end tag.
+const RAW_TEXT = new Set([
+  "script",
+  "style",
+  "title",
+  "textarea",
+  "noscript",
+  "iframe",
+  "xmp",
+  "noembed",
+  "noframes",
+]);
 
-const FOREIGN = new Set(["svg", "math"]);
+const INTEGRATION_POINTS = new Map([
+  ["svg", new Set(["title", "desc", "foreignobject"])],
+  ["math", new Set(["mi", "mo", "mn", "ms", "mtext"])],
+]);
 
-function isSpace(byte: number): boolean {
+function isWhitespace(byte: number): boolean {
   return byte === 0x20 || byte === 0x0a || byte === 0x09 || byte === 0x0c || byte === 0x0d;
 }
 
-function lower(byte: number): number {
+function toAsciiLower(byte: number): number {
   return byte >= 0x41 && byte <= 0x5a ? byte + 0x20 : byte;
 }
 
-function isAlpha(byte: number): boolean {
-  const code = lower(byte);
+function isAsciiLetter(byte: number): boolean {
+  const code = toAsciiLower(byte);
 
   return code >= 0x61 && code <= 0x7a;
 }
@@ -53,194 +85,252 @@ export interface HtmlPosition {
   readonly toSafePoint: (bytes: Uint8Array, start: number) => number | undefined;
   readonly read: (bytes: Uint8Array, start: number) => void;
   readonly headCloseOffset: () => number | undefined;
+  readonly firstSafeOffset: () => number | undefined;
 }
 
 export function trackHtml(): HtmlPosition {
-  let state: State = "text";
-  let safe = true;
+  let state: State = DATA;
+  let safe = false;
   let offset = 0;
   let tagStart = 0;
-  let name = "";
+  let tagName = "";
   let end = false;
-  let slash = false;
+  let endsRawText = false;
+  let selfClosing = false;
   let dashes = 0;
   let rawTextEndTag = "";
   let rawTextEndMatched = 0;
   let templates = 0;
-  let foreign = 0;
+  const foreign: { readonly name: string; readonly html: boolean }[] = [];
   let headCloseOffset: number | undefined;
+  // Until the first tag or text shows whether the HTML is a document, which starts with `html`,
+  // no point is safe. A document stays in its prologue, where a script would open the head early,
+  // until a tag other than `html` opens.
+  let decided = false;
+  let prologue = false;
+  let firstSafeOffset: number | undefined;
 
-  function closeEndTag() {
-    if (name === "head") {
+  function decide(document: boolean) {
+    if (!decided) {
+      decided = true;
+      prologue = document;
+      firstSafeOffset = document ? undefined : 0;
+    }
+  }
+
+  function settle(isSafe: boolean) {
+    safe = isSafe && templates === 0 && foreign.length === 0 && decided && !prologue;
+
+    if (safe) {
+      firstSafeOffset ??= offset + 1;
+    }
+  }
+
+  function onEndTag() {
+    decide(false);
+
+    if (tagName === "head" && templates === 0 && foreign.length === 0) {
       headCloseOffset ??= tagStart;
     }
 
-    if (name === "template" && templates > 0) {
+    const open = endsRawText
+      ? -1
+      : foreign.findLastIndex((element) => {
+          return element.name === tagName;
+        });
+
+    if (open !== -1) {
+      foreign.length = open;
+    } else if (tagName === "template" && templates > 0 && foreign.at(-1)?.html !== false) {
       templates -= 1;
     }
-
-    if (FOREIGN.has(name) && foreign > 0) {
-      foreign -= 1;
-    }
   }
 
-  function closeStartTag() {
-    if (RAW_TEXT.has(name) && foreign === 0) {
-      state = "rawText";
-      rawTextEndTag = `</${name}`;
+  function onStartTag() {
+    decide(tagName === "html");
+
+    if (tagName !== "html") {
+      prologue = false;
+    }
+
+    const around = foreign.at(-1);
+    const opensForeign = INTEGRATION_POINTS.has(tagName) && !selfClosing;
+
+    if (around !== undefined && !around.html) {
+      const html = !selfClosing && INTEGRATION_POINTS.get(around.name)?.has(tagName) === true;
+
+      if (html || opensForeign) {
+        foreign.push({ name: tagName, html });
+      }
+    } else if (tagName === "plaintext") {
+      state = PLAINTEXT;
+    } else if (RAW_TEXT.has(tagName)) {
+      state = RAWTEXT;
+      rawTextEndTag = `</${tagName}`;
       rawTextEndMatched = 0;
-    } else if (name === "template") {
+    } else if (tagName === "template") {
       templates += 1;
-    } else if (FOREIGN.has(name) && !slash) {
-      foreign += 1;
+    } else if (opensForeign) {
+      foreign.push({ name: tagName, html: false });
     }
   }
 
-  function closeTag() {
-    state = "text";
+  function emitCurrentTagToken() {
+    state = DATA;
 
     if (end) {
-      closeEndTag();
+      onEndTag();
     } else {
-      closeStartTag();
+      onStartTag();
     }
 
-    safe = state === "text" && templates === 0 && foreign === 0;
+    settle(state === DATA);
   }
 
-  function closeMarkup() {
-    state = "text";
-    safe = templates === 0 && foreign === 0;
+  function emitCurrentComment() {
+    state = DATA;
+    settle(true);
   }
 
   function startTag(byte: number, isEnd: boolean) {
-    state = "tagName";
-    name = String.fromCodePoint(lower(byte));
+    state = TAG_NAME;
+    tagName = String.fromCodePoint(toAsciiLower(byte));
     end = isEnd;
-    slash = false;
+    endsRawText = false;
+    selfClosing = false;
   }
 
   const read: Record<State, (byte: number) => void> = {
-    text: (byte) => {
-      if (byte === LT) {
-        state = "tagOpen";
+    [DATA]: (byte) => {
+      if (byte === LESS_THAN_SIGN) {
+        state = TAG_OPEN;
         tagStart = offset;
+      } else if (!isWhitespace(byte)) {
+        decide(false);
       }
     },
-    tagOpen: (byte) => {
-      if (isAlpha(byte)) {
+    [TAG_OPEN]: (byte) => {
+      if (isAsciiLetter(byte)) {
         startTag(byte, false);
-      } else if (byte === SLASH) {
-        state = "endTagOpen";
-      } else if (byte === BANG) {
-        state = "markup";
-      } else if (byte === QUESTION) {
-        state = "bogus";
+      } else if (byte === SOLIDUS) {
+        state = END_TAG_OPEN;
+      } else if (byte === EXCLAMATION_MARK) {
+        state = MARKUP_DECLARATION_OPEN;
+      } else if (byte === QUESTION_MARK) {
+        state = BOGUS_COMMENT;
       } else {
-        state = "text";
-        read.text(byte);
+        state = DATA;
+        read[DATA](byte);
       }
     },
-    endTagOpen: (byte) => {
-      if (isAlpha(byte)) {
+    [END_TAG_OPEN]: (byte) => {
+      if (isAsciiLetter(byte)) {
         startTag(byte, true);
       } else {
         // `</>` is dropped, and the text around it stays one node, so it is no safe point.
-        state = byte === GT ? "text" : "bogus";
+        state = byte === GREATER_THAN_SIGN ? DATA : BOGUS_COMMENT;
       }
     },
-    tagName: (byte) => {
-      if (byte === GT) {
-        closeTag();
-      } else if (isSpace(byte) || byte === SLASH) {
-        state = "attributes";
-        slash = byte === SLASH;
+    [TAG_NAME]: (byte) => {
+      if (byte === GREATER_THAN_SIGN) {
+        emitCurrentTagToken();
+      } else if (isWhitespace(byte) || byte === SOLIDUS) {
+        state = BEFORE_ATTRIBUTE_NAME;
+        selfClosing = byte === SOLIDUS;
       } else {
-        name += String.fromCodePoint(lower(byte));
+        tagName += String.fromCodePoint(toAsciiLower(byte));
       }
     },
-    attributes: (byte) => {
-      if (byte === GT) {
-        closeTag();
-      } else if (byte === EQUALS) {
-        state = "beforeValue";
+    [BEFORE_ATTRIBUTE_NAME]: (byte) => {
+      if (byte === GREATER_THAN_SIGN) {
+        emitCurrentTagToken();
+      } else if (byte === EQUALS_SIGN) {
+        state = BEFORE_ATTRIBUTE_VALUE;
       }
 
-      slash = byte === SLASH;
+      selfClosing = byte === SOLIDUS;
     },
-    beforeValue: (byte) => {
-      if (byte === GT) {
-        closeTag();
-      } else if (byte === DOUBLE_QUOTE) {
-        state = "doubleQuoted";
-      } else if (byte === SINGLE_QUOTE) {
-        state = "singleQuoted";
-      } else if (!isSpace(byte)) {
-        state = "unquoted";
+    [BEFORE_ATTRIBUTE_VALUE]: (byte) => {
+      if (byte === GREATER_THAN_SIGN) {
+        emitCurrentTagToken();
+      } else if (byte === QUOTATION_MARK) {
+        state = ATTRIBUTE_VALUE_DOUBLE_QUOTED;
+      } else if (byte === APOSTROPHE) {
+        state = ATTRIBUTE_VALUE_SINGLE_QUOTED;
+      } else if (!isWhitespace(byte)) {
+        state = ATTRIBUTE_VALUE_UNQUOTED;
       }
     },
-    unquoted: (byte) => {
-      if (byte === GT) {
-        closeTag();
-      } else if (isSpace(byte)) {
-        state = "attributes";
+    [ATTRIBUTE_VALUE_UNQUOTED]: (byte) => {
+      if (byte === GREATER_THAN_SIGN) {
+        emitCurrentTagToken();
+      } else if (isWhitespace(byte)) {
+        state = BEFORE_ATTRIBUTE_NAME;
       }
     },
-    doubleQuoted: (byte) => {
-      if (byte === DOUBLE_QUOTE) {
-        state = "attributes";
+    [ATTRIBUTE_VALUE_DOUBLE_QUOTED]: (byte) => {
+      if (byte === QUOTATION_MARK) {
+        state = BEFORE_ATTRIBUTE_NAME;
       }
     },
-    singleQuoted: (byte) => {
-      if (byte === SINGLE_QUOTE) {
-        state = "attributes";
+    [ATTRIBUTE_VALUE_SINGLE_QUOTED]: (byte) => {
+      if (byte === APOSTROPHE) {
+        state = BEFORE_ATTRIBUTE_NAME;
       }
     },
-    markup: (byte) => {
-      if (byte === DASH) {
-        state = "markupDash";
+    [MARKUP_DECLARATION_OPEN]: (byte) => {
+      if (byte === HYPHEN_MINUS) {
+        state = MARKUP_DASH;
       } else {
-        state = "bogus";
-        read.bogus(byte);
+        state = BOGUS_COMMENT;
+        read[BOGUS_COMMENT](byte);
       }
     },
-    markupDash: (byte) => {
-      if (byte === DASH) {
+    [MARKUP_DASH]: (byte) => {
+      if (byte === HYPHEN_MINUS) {
         // `<!-->` and `<!--->` close at once, as if two dashes came before the `>`.
-        state = "comment";
+        state = COMMENT;
         dashes = 2;
       } else {
-        state = "bogus";
-        read.bogus(byte);
+        state = BOGUS_COMMENT;
+        read[BOGUS_COMMENT](byte);
       }
     },
-    comment: (byte) => {
-      if (byte === GT && dashes >= 2) {
-        closeMarkup();
+    [COMMENT]: (byte) => {
+      if (byte === GREATER_THAN_SIGN && dashes >= 2) {
+        emitCurrentComment();
       } else {
-        dashes = byte === DASH ? dashes + 1 : 0;
+        dashes = byte === HYPHEN_MINUS ? dashes + 1 : 0;
       }
     },
-    bogus: (byte) => {
-      if (byte === GT) {
-        closeMarkup();
+    [BOGUS_COMMENT]: (byte) => {
+      if (byte === GREATER_THAN_SIGN) {
+        emitCurrentComment();
       }
     },
-    rawText: (byte) => {
+    [RAWTEXT]: (byte) => {
       if (
         rawTextEndMatched === rawTextEndTag.length &&
-        (byte === GT || isSpace(byte) || byte === SLASH)
+        (byte === GREATER_THAN_SIGN || isWhitespace(byte) || byte === SOLIDUS)
       ) {
-        state = "attributes";
+        state = BEFORE_ATTRIBUTE_NAME;
         end = true;
-        read.attributes(byte);
-      } else if (lower(byte) === rawTextEndTag.codePointAt(rawTextEndMatched)) {
+        endsRawText = true;
+        read[BEFORE_ATTRIBUTE_NAME](byte);
+      } else if (toAsciiLower(byte) === rawTextEndTag.codePointAt(rawTextEndMatched)) {
         rawTextEndMatched += 1;
       } else {
-        rawTextEndMatched = byte === LT ? 1 : 0;
+        rawTextEndMatched = byte === LESS_THAN_SIGN ? 1 : 0;
       }
     },
+    [PLAINTEXT]: () => {
+      // The browser reads everything after `<plaintext>` as text, to the end of the document.
+    },
   };
+
+  function ignoresBytesUntilLessThanSign() {
+    return (state === DATA && decided) || (state === RAWTEXT && rawTextEndMatched === 0);
+  }
 
   function readUntil(
     bytes: Uint8Array,
@@ -253,6 +343,18 @@ export function trackHtml(): HtmlPosition {
 
     for (let index = start; index < bytes.length; index += 1) {
       safe = false;
+
+      if (ignoresBytesUntilLessThanSign()) {
+        const next = bytes.indexOf(LESS_THAN_SIGN, index);
+        const stop = next === -1 ? bytes.length : next;
+        offset += stop - index;
+        index = stop;
+
+        if (index === bytes.length) {
+          return undefined;
+        }
+      }
+
       read[state](bytes[index] ?? 0);
       offset += 1;
 
@@ -273,6 +375,9 @@ export function trackHtml(): HtmlPosition {
     },
     headCloseOffset: () => {
       return headCloseOffset;
+    },
+    firstSafeOffset: () => {
+      return firstSafeOffset;
     },
   };
 }

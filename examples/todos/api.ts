@@ -5,10 +5,10 @@ import { getErrorMessage, toAppError } from "./errors.ts";
 import type { AppError } from "./errors.ts";
 import { toast } from "./toast.ts";
 
-let readRequest: (() => Request | undefined) | undefined;
+let getRequest: (() => Request | undefined) | undefined;
 
 export function readRequestWith(read: () => Request | undefined) {
-  readRequest = read;
+  getRequest = read;
 }
 
 export const api = ky.create({
@@ -16,7 +16,7 @@ export const api = ky.create({
   hooks: {
     init: [
       (options) => {
-        const request = readRequest?.();
+        const request = getRequest?.();
 
         if (request !== undefined) {
           options.baseUrl = request.url;
@@ -25,7 +25,7 @@ export const api = ky.create({
     ],
     beforeRequest: [
       ({ request }) => {
-        const cookie = readRequest?.()?.headers.get("cookie") ?? "";
+        const cookie = getRequest?.()?.headers.get("cookie") ?? "";
 
         if (cookie !== "") {
           request.headers.set("cookie", cookie);

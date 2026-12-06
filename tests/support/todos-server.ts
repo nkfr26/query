@@ -20,7 +20,7 @@ export function afterPending(log: readonly string[]): string | undefined {
   });
 
   return log.slice(start).find((line) => {
-    return line.startsWith("Create Todo");
+    return line.startsWith("Add Todo");
   });
 }
 

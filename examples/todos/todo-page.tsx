@@ -1,6 +1,5 @@
 import { useQuery } from "../../src/index.ts";
 import { todoQueries } from "./queries.ts";
-import type { Todo } from "./types.ts";
 
 export function TodoPage({ todoId }: { todoId: number }) {
   const { data: todo, isFetching } = useQuery(todoQueries.detail(todoId));
@@ -24,16 +23,12 @@ export function TodoTitle({ todoId }: { todoId: number }) {
   return <h1>{title}</h1>;
 }
 
-function EditTodoForm({ defaultValues }: { defaultValues: Todo }) {
-  return (
-    <form>
-      <input name="title" defaultValue={defaultValues.title} />
-    </form>
-  );
-}
-
 export function EditTodoPage({ todoId }: { todoId: number }) {
   const { data: todo } = useQuery({ ...todoQueries.detail(todoId), staleTime: Infinity });
 
-  return <EditTodoForm defaultValues={todo} />;
+  return (
+    <form>
+      <input name="title" defaultValue={todo.title} />
+    </form>
+  );
 }

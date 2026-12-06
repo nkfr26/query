@@ -1,6 +1,6 @@
-import type { QueryClientInternals } from "./client.ts";
+import type { QueryClientInternals } from "./query-client.ts";
 
-export function watchFocusAndReconnect({
+export function mount({
   refetchOnWindowFocus,
   refetchOnReconnect,
   refetchStale,

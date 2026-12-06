@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
 import { toAppError } from "../../examples/todos/errors.ts";
@@ -6,7 +8,6 @@ import { INTERNAL } from "../../src/core/types.ts";
 import { createQueryClient, defineMutation, defineQueries } from "../../src/index.ts";
 import type { MutationError, MutationResult, QueryClient, QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
-import { sleep } from "../support/sleep.ts";
 
 interface Todo {
   id: number;
@@ -341,7 +342,7 @@ describe("mutation errors", () => {
     const client = createTestClient();
     const result = await client.mutate(addTodo);
 
-    expect(result.error).toStrictEqual(new Error("[object Object]"));
+    expect(result.error).toStrictEqual(new Error(undefined, { cause: thrown }));
     expect(result.error).toHaveProperty("cause", thrown);
     await expect(
       client.mutate(

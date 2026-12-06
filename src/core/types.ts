@@ -1,5 +1,5 @@
-import type { QueryClient } from "./client.ts";
-import type { FetchTarget } from "./record.ts";
+import type { QueryClient } from "./query-client.ts";
+import type { FetchTarget } from "./query.ts";
 
 export const NAMESPACE: unique symbol =
   /* @__PURE__ */

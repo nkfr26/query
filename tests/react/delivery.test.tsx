@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { startTransition, Suspense, useState, useTransition } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -5,7 +7,6 @@ import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/in
 import type { QueryClient } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { CommitLog, mount } from "../support/mount.tsx";
-import { sleep } from "../support/sleep.ts";
 
 function controlledQueries() {
   const calls: PromiseWithResolvers<string>[] = [];
