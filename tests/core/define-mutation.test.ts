@@ -6,7 +6,13 @@ import { toAppError } from "../../examples/todos/errors.ts";
 import type { AppError } from "../../examples/todos/errors.ts";
 import { INTERNAL } from "../../src/core/types.ts";
 import { createQueryClient, defineMutation, defineQueries } from "../../src/index.ts";
-import type { MutationError, MutationResult, QueryClient, QueryEntry } from "../../src/index.ts";
+import type {
+  MutationError,
+  MutationResult,
+  QueryClient,
+  QueryEntry,
+  QueryScope,
+} from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 
 interface Todo {
@@ -278,6 +284,207 @@ describe("client.mutate", () => {
       { success: true, data: todo(2) }
     );
     expect(onError).toHaveBeenCalledOnce();
+  });
+});
+
+function slowQueries() {
+  const calls: { readonly name: string; readonly call: PromiseWithResolvers<string> }[] = [];
+
+  const fetchName = (name: string) => {
+    return async (_id: number) => {
+      const call = Promise.withResolvers<string>();
+      calls.push({ name, call });
+
+      return await call.promise;
+    };
+  };
+
+  const todoQueries = defineQueries("todos", {
+    list: fetchName("list"),
+    detail: fetchName("detail"),
+  });
+
+  const labelQueries = defineQueries("labels", {
+    list: { fn: fetchName("labels"), staleTime: Infinity },
+  });
+
+  const names = () => {
+    return calls.map(({ name }) => {
+      return name;
+    });
+  };
+
+  const settle = (name: string, value: string) => {
+    for (const fetch of calls) {
+      if (fetch.name === name) {
+        fetch.call.resolve(value);
+      }
+    }
+  };
+
+  return { todoQueries, labelQueries, names, settle };
+}
+
+function showAll(client: QueryClient, ...entries: QueryEntry<string, number>[]) {
+  for (const entry of entries) {
+    client.set(entry, "before");
+    show(client, entry);
+  }
+}
+
+describe("awaits", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("ends the mutation before a refetch outside awaits settles, whose result still lands", async () => {
+    const { todoQueries, names, settle } = slowQueries();
+
+    const updateTodo = defineMutation({
+      fn: (id: number) => {
+        return id;
+      },
+      awaits: [todoQueries.detail],
+    });
+
+    const client = createTestClient();
+    showAll(client, todoQueries.list(1), todoQueries.detail(1));
+    const ended = vi.fn<() => void>();
+    const result = client.mutate(updateTodo, { input: 1 }).finally(ended);
+    await sleep(0);
+
+    expect(names()).toStrictEqual(["list", "detail"]);
+    expect(ended).not.toHaveBeenCalled();
+
+    settle("detail", "after");
+    await expect(result).resolves.toStrictEqual({ success: true, data: 1 });
+    expect(client.get(todoQueries.list(1))).toBe("before");
+
+    settle("list", "after");
+    await sleep(0);
+    expect(client.get(todoQueries.list(1))).toBe("after");
+  });
+
+  it("with an empty list waits only for the entries an optimistic set targets", async () => {
+    const { todoQueries, names, settle } = slowQueries();
+
+    const updateTodo = defineMutation({
+      fn: (id: number) => {
+        return id;
+      },
+      invalidates: [todoQueries.list],
+      awaits: [],
+    });
+
+    const client = createTestClient();
+    showAll(client, todoQueries.list(1), todoQueries.detail(1));
+    const ended = vi.fn<() => void>();
+
+    const result = updateTodo[INTERNAL](client, {
+      input: 1,
+      optimistic: ({ set }) => {
+        set(todoQueries.detail(1), "predicted");
+      },
+    }).finally(ended);
+
+    await sleep(0);
+
+    expect(names()).toStrictEqual(["list", "detail"]);
+    expect(ended).not.toHaveBeenCalled();
+
+    settle("detail", "after");
+    await expect(result).resolves.toMatchObject({ success: true });
+    await expect(client.mutate(updateTodo, { input: 1 })).resolves.toMatchObject({ success: true });
+    settle("list", "after");
+  });
+
+  it("neither refetches nor waits for a scope outside invalidates, even staleTime Infinity", async () => {
+    const { todoQueries, labelQueries, names, settle } = slowQueries();
+
+    const addLabel = defineMutation({
+      fn: (id: number) => {
+        return id;
+      },
+      invalidates: [todoQueries.detail],
+      awaits: [todoQueries.list],
+    });
+
+    const renameLabel = defineMutation({
+      fn: (id: number) => {
+        return id;
+      },
+      awaits: [labelQueries],
+    });
+
+    const client = createTestClient();
+    showAll(client, todoQueries.list(1), todoQueries.detail(1), labelQueries.list(1));
+
+    await expect(client.mutate(addLabel, { input: 1 })).resolves.toMatchObject({ success: true });
+    expect(names()).toStrictEqual(["detail"]);
+
+    await expect(client.mutate(renameLabel, { input: 1 })).resolves.toMatchObject({
+      success: true,
+    });
+    expect(names()).toStrictEqual(["detail", "list", "detail"]);
+    settle("list", "after");
+    settle("detail", "after");
+  });
+
+  it("gives a function the input and the data of fn", async () => {
+    const { todoQueries, settle } = slowQueries();
+
+    const awaits = vi.fn<(context: { input: number; data: { id: number } }) => QueryScope[]>(
+      ({ data }) => {
+        return data.id === 2 ? [todoQueries.list] : [todoQueries.detail];
+      }
+    );
+
+    const updateTodo = defineMutation({
+      fn: (id: number) => {
+        return { id: id + 1 };
+      },
+      awaits,
+    });
+
+    const client = createTestClient();
+    showAll(client, todoQueries.list(1), todoQueries.detail(1));
+    const result = client.mutate(updateTodo, { input: 1 });
+    await sleep(0);
+    settle("list", "after");
+
+    await expect(result).resolves.toStrictEqual({ success: true, data: { id: 2 } });
+    expect(awaits).toHaveBeenCalledExactlyOnceWith({ input: 1, data: { id: 2 } });
+    settle("detail", "after");
+  });
+
+  it("reports a throwing function and waits for every refetch", async () => {
+    const report = vi.fn<typeof globalThis.reportError>();
+    vi.stubGlobal("reportError", report);
+    const { todoQueries, settle } = slowQueries();
+    const bug = new TypeError("data.id is undefined");
+
+    const updateTodo = defineMutation({
+      fn: (id: number) => {
+        return id;
+      },
+      awaits: () => {
+        throw bug;
+      },
+    });
+
+    const client = createTestClient();
+    showAll(client, todoQueries.list(1), todoQueries.detail(1));
+    const ended = vi.fn<() => void>();
+    const result = client.mutate(updateTodo, { input: 1 }).finally(ended);
+    await sleep(0);
+    settle("detail", "after");
+    await sleep(0);
+
+    expect(ended).not.toHaveBeenCalled();
+    expect(report).toHaveBeenCalledExactlyOnceWith(bug);
+
+    settle("list", "after");
+    await expect(result).resolves.toStrictEqual({ success: true, data: 1 });
   });
 });
 
@@ -565,7 +772,7 @@ describe("mutation types", () => {
     expectTypeOf<MutationError>().toEqualTypeOf<AppError>();
   });
 
-  it("gives updates and invalidates the input and the data of fn", () => {
+  it("gives updates, invalidates, and awaits the input and the data of fn", () => {
     const { todoQueries } = fetchedQueries();
 
     const updateTodo = defineMutation({
@@ -586,6 +793,12 @@ describe("mutation types", () => {
       },
       invalidates: ({ input }) => {
         return [todoQueries.detail(input.id), todoQueries.list];
+      },
+      awaits: ({ input, data }) => {
+        expectTypeOf(input).toEqualTypeOf<Todo>();
+        expectTypeOf(data.updatedAt).toEqualTypeOf<number>();
+
+        return [todoQueries.detail(data.id)];
       },
     });
 

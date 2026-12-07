@@ -59,9 +59,8 @@ export interface QueryClientInternals {
   ) => readonly string[];
   readonly invalidate: (
     scopes: readonly (QueryScope | undefined)[],
-    skip: (entry: QueryEntry) => boolean,
-    onRefetch?: (key: string, settled: Promise<void>) => void
-  ) => Promise<void>;
+    classify: (entry: QueryEntry) => "skip" | "invalidate" | "await"
+  ) => ReadonlyMap<string, Promise<undefined>>;
   readonly hold: (call: OptimisticLayer) => void;
   readonly release: (call: OptimisticLayer) => void;
   readonly held: (entry: QueryEntry) => Prediction[];
@@ -387,12 +386,11 @@ export function createQueryClient(
     return ENTRY in scope ? found[0]?.[1] : found;
   }
 
-  async function invalidateQueries<T, I>(
+  function invalidateQueries<T, I>(
     scopes: readonly (QueryScope | QueryDefinition<T, I> | undefined)[],
-    skip: (entry: QueryEntry<T, I>) => boolean,
-    onRefetch?: (key: string, settled: Promise<void>) => void
-  ): Promise<void> {
-    const refetches: Promise<void>[] = [];
+    classify: (entry: QueryEntry<T, I>) => "skip" | "invalidate" | "await"
+  ): Map<string, Promise<undefined>> {
+    const refetches = new Map<string, Promise<undefined>>();
 
     const targets = scopes.flatMap((scope) => {
       return findAll<T, I>(scope);
@@ -401,35 +399,41 @@ export function createQueryClient(
     invalidateReceived();
 
     for (const query of new Set(targets)) {
-      if (!skip(query.entry)) {
+      const action = classify(query.entry);
+
+      if (action !== "skip") {
         if (query.settled.kind === "data") {
           query.settled = { ...query.settled, invalidated: true };
         }
 
         if (query.observers.size > 0 || query.fetch !== null) {
-          const refetch = startFetch(query).promise;
-          refetches.push(refetch);
-          onRefetch?.(query.entry[ENTRY].key, refetch);
+          const { promise } = startFetch(query);
+
+          if (action === "await") {
+            refetches.set(query.entry[ENTRY].key, promise);
+          }
         } else {
           query.invalidated = true;
         }
       }
     }
 
-    await Promise.all(refetches);
+    return refetches;
   }
 
   async function invalidate<T, I>(
     scope?: QueryScope | QueryDefinition<T, I>,
     options?: { readonly predicate: (entry: { readonly input: I }) => boolean }
   ): Promise<void> {
-    await invalidateQueries([scope], (entry) => {
+    const refetches = invalidateQueries([scope], (entry) => {
       const skips = attempt(() => {
         return options !== undefined && !options.predicate({ input: entry[ENTRY].input });
       });
 
-      return skips === true;
+      return skips === true ? "skip" : "await";
     });
+
+    await Promise.all(refetches.values());
   }
 
   function held(entry: QueryEntry): Prediction[] {

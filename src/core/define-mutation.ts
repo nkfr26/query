@@ -8,6 +8,7 @@ import type {
   MutationError,
   MutationResult,
   OptimisticMutationCall,
+  QueryEntry,
   QueryScope,
 } from "./types.ts";
 import { matchQuery } from "./utils.ts";
@@ -21,6 +22,7 @@ type Invalidates<I, R> =
 interface MutationOptions<I, R, E> {
   readonly fn: MutationFn<I, R>;
   readonly invalidates?: Invalidates<I, R>;
+  readonly awaits?: Invalidates<I, R>;
   readonly updates?: (context: {
     readonly input: I;
     readonly data: Awaited<R>;
@@ -29,8 +31,21 @@ interface MutationOptions<I, R, E> {
   readonly toError?: ToError<E>;
 }
 
-function isScopeList<I, R>(invalidates: Invalidates<I, R>): invalidates is readonly QueryScope[] {
-  return Array.isArray(invalidates);
+function isScopeList<I, R>(scopes: Invalidates<I, R>): scopes is readonly QueryScope[] {
+  return Array.isArray(scopes);
+}
+
+function resolveScopes<I, R>(
+  scopes: Invalidates<I, R>,
+  context: { readonly input: I; readonly data: Awaited<R> }
+): readonly QueryScope[] {
+  return isScopeList(scopes) ? scopes : scopes(context);
+}
+
+function matchesAny(scopes: readonly QueryScope[], entry: QueryEntry): boolean {
+  return scopes.some((scope) => {
+    return matchQuery(scope, entry);
+  });
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- the default receives whatever the mutation's fn threw
@@ -73,16 +88,11 @@ function predict(
 
 async function invalidateAfter<I, R>(
   internals: QueryClientInternals,
-  { invalidates, updates }: MutationOptions<I, R, unknown>,
+  { invalidates, awaits, updates }: MutationOptions<I, R, unknown>,
   context: { readonly input: I; readonly data: Awaited<R> },
   prediction: OptimisticLayer | undefined
 ): Promise<void> {
   const written = new Set<string>();
-  const refetching = new Set<string>();
-
-  if (prediction !== undefined) {
-    prediction.keys = refetching;
-  }
 
   const targets =
     prediction?.sets.map(({ scope }) => {
@@ -99,30 +109,45 @@ async function invalidateAfter<I, R>(
       },
     });
 
-    return invalidates === undefined || isScopeList(invalidates)
-      ? invalidates
-      : invalidates(context);
+    return invalidates === undefined ? undefined : resolveScopes(invalidates, context);
   });
 
-  await internals.invalidate(
-    [...(scopes ?? [undefined]), ...targets],
-    (entry) => {
-      const { key, definition } = entry[ENTRY];
+  const waits =
+    awaits === undefined
+      ? undefined
+      : attempt(() => {
+          return resolveScopes(awaits, context);
+        });
 
-      const targeted = targets.some((scope) => {
-        return matchQuery(scope, entry);
-      });
+  const refetches = internals.invalidate([...(scopes ?? [undefined]), ...targets], (entry) => {
+    const { key, definition } = entry[ENTRY];
 
-      return (
-        written.has(key) || (scopes === undefined && definition.staleTime === Infinity && !targeted)
-      );
-    },
-    (key, settled) => {
-      refetching.add(key);
-      void settled.then(() => {
-        return refetching.delete(key);
-      });
+    if (written.has(key)) {
+      return "skip";
     }
+
+    if (matchesAny(targets, entry)) {
+      return "await";
+    }
+
+    if (scopes === undefined && definition.staleTime === Infinity) {
+      return "skip";
+    }
+
+    return waits === undefined || matchesAny(waits, entry) ? "await" : "invalidate";
+  });
+
+  const awaiting = new Set(refetches.keys());
+
+  if (prediction !== undefined) {
+    prediction.keys = awaiting;
+  }
+
+  await Promise.all(
+    [...refetches].map(async ([key, refetch]) => {
+      await refetch;
+      awaiting.delete(key);
+    })
   );
 }
 

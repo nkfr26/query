@@ -974,6 +974,67 @@ describe("the entries an optimistic set points to", () => {
   );
 });
 
+describe("awaits and optimistic sets", () => {
+  afterEach(finishAll);
+
+  it("waits for the entry an optimistic set targets outside awaits, and lets the others land later", async () => {
+    const { letters, calls } = controlledQueries();
+    const sent = controlled(null);
+
+    const rename = defineMutation({
+      fn: async (_next: string) => {
+        return await sent.promise;
+      },
+      awaits: [],
+    });
+
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    client.set(letters.letter(2), "B");
+
+    const { log, click } = render(client, letters.letter(1), {
+      rename,
+      optimistic: ({ set }) => {
+        set(letters.letter(1), star);
+      },
+    });
+
+    const other = show(client, letters.letter(2));
+
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(1);
+    });
+
+    click();
+    await settle();
+    sent.resolve(null);
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(2);
+    });
+    await settle();
+    calls[0]?.resolve("A2");
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toContain("pending=false");
+      expect(log.length).toBeGreaterThan(2);
+    });
+    await settle();
+
+    expect(log).toStrictEqual([
+      "data=A confirmed=A fetching=false | pending=false",
+      "data=A* confirmed=A fetching=false | pending=true",
+      "data=A* confirmed=A fetching=true | pending=true",
+      "data=A2 confirmed=A2 fetching=false | pending=false",
+    ]);
+    expect(other.textContent).toBe("data=B confirmed=B fetching=true");
+
+    calls[1]?.resolve("B2");
+
+    await vi.waitFor(() => {
+      expect(other.textContent).toBe("data=B2 confirmed=B2 fetching=false");
+    });
+  });
+});
+
 describe("when updaters stop reaching new components", () => {
   afterEach(finishAll);
 
