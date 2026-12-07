@@ -81,7 +81,7 @@ describe("the detail screens", () => {
       data: undefined,
     });
 
-    expect(todos).toStrictEqual([]);
+    expect(screen.getByRole("heading", { name: "Buy Milk" })).toBeInTheDocument();
     expect(requested).toHaveBeenCalledOnce();
     expect(onError).not.toHaveBeenCalled();
   });

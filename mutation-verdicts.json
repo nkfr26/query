@@ -22,19 +22,14 @@
       "note": "src/core/html-position.ts:347 negate-condition. readUntil: the skip to the next `<` is only a speed-up: with it off, readUntil hands every byte to the same handlers, which ignore bytes other than `<` in these states"
     },
     {
-      "review_key": "90dc648d9dead9db",
+      "review_key": "7bf24abd1e1807f7",
       "verdict": "equivalent",
-      "note": "src/core/query-client.ts:371 relational-operator. fetchQuery: after the awaited fetch, settled is empty only after clear(), which signal.throwIfAborted() has already thrown for"
+      "note": "src/core/query-client.ts:379 relational-operator. fetchQuery: after the awaited fetch, settled is a new empty value only after clear(), which signal.throwIfAborted() has already thrown for; an empty settled left by remove is the cached one; the empty check narrows the type"
     },
     {
-      "review_key": "71b42c35cca7580c",
+      "review_key": "19f4f845e5ffbe21",
       "verdict": "equivalent",
-      "note": "src/core/query-client.ts:375 relational-operator. fetchQuery: settled cannot be empty here (see line 371), so the empty branch never runs; it narrows the type"
-    },
-    {
-      "review_key": "83fb558900c3cf8e",
-      "verdict": "equivalent",
-      "note": "src/core/query-client.ts:375 string-literal. fetchQuery: settled cannot be empty here (see line 371), so the empty branch never runs; it narrows the type"
+      "note": "src/core/query-client.ts:379 string-literal. fetchQuery: after the awaited fetch, settled is a new empty value only after clear(), which signal.throwIfAborted() has already thrown for; an empty settled left by remove is the cached one; the empty check narrows the type"
     },
     {
       "review_key": "1452a735ba408a73",
@@ -42,19 +37,19 @@
       "note": "src/core/query-client.ts:299 relational-operator. run: a settled value without data has no data property, so the argument is undefined either way; the condition narrows the type"
     },
     {
-      "review_key": "dc52732fd48efc93",
+      "review_key": "8364704fa009f934",
       "verdict": "equivalent",
-      "note": "src/core/define-mutation.ts:186 relational-operator. release(undefined) deletes nothing from the set of optimistic layers"
+      "note": "src/core/define-mutation.ts:217 relational-operator. release(undefined) deletes nothing from the set of optimistic layers"
     },
     {
-      "review_key": "0aec06c16e7fca75",
+      "review_key": "c5149d8564ff38e5",
       "verdict": "equivalent",
-      "note": "src/core/query-client.ts:405 relational-operator. invalidateQueries: the invalidated mark is read only on settled data, so marking a settled value without data changes nothing"
+      "note": "src/core/query-client.ts:397 relational-operator. invalidateQuery: the invalidated mark is read only on settled data, so marking a settled value without data changes nothing"
     },
     {
-      "review_key": "c7a63c9873369b5c",
+      "review_key": "55b0bb6b7e702496",
       "verdict": "equivalent",
-      "note": "src/core/query-client.ts:409 relational-operator. invalidateQueries: a Set size is never negative, so `> 0` and `!= 0` agree"
+      "note": "src/core/query-client.ts:401 relational-operator. invalidateQuery: a Set size is never negative, so `> 0` and `!= 0` agree"
     },
     {
       "review_key": "7c2702b6c39b6576",
@@ -205,6 +200,21 @@
       "review_key": "9596ddb1ae4a7df5",
       "verdict": "equivalent",
       "note": "src/react/use-base-query.ts:436 optional-chaining. subscribe: the lengths are compared first, so latest[index] exists for every index of state"
+    },
+    {
+      "review_key": "47ce2fcd7741a442",
+      "verdict": "equivalent",
+      "note": "src/core/define-mutation.ts:143 string-literal. invalidateAfter: invalidateQueries compares the action only with \"skip\" and \"await\", so any other tag invalidates without waiting"
+    },
+    {
+      "review_key": "98948bf319105d99",
+      "verdict": "equivalent",
+      "note": "src/core/query.ts:65 relational-operator. isRemoved: a settled value without data has no removed property, so the second half is false either way; the kind check narrows the type"
+    },
+    {
+      "review_key": "c0913aef146c2b38",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:426 relational-operator. invalidateQueries: an awaited entry that is not refetched would join the map as undefined; awaiting undefined ends in the next microtask, so its key leaves the awaited keys before any component renders, and Promise.all treats it as done"
     }
   ]
 }

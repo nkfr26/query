@@ -117,6 +117,41 @@ describe("delivering cache changes", () => {
     actions.clear();
   });
 
+  it("ends the fetch that remove aborts together with a running Action", async () => {
+    const { letters } = controlledQueries();
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    const { log, finishAction, click } = render(client, letters.letter(1));
+    await vi.waitFor(() => {
+      expect(log).toStrictEqual(["data=A fetching=false pending=false"]);
+    });
+    await sleep(20);
+
+    void client.invalidate(letters.letter(1));
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(2);
+    });
+    click("upload");
+    await vi.waitFor(() => {
+      expect(log).toHaveLength(3);
+    });
+    client.remove(letters.letter(1));
+    await sleep(50);
+
+    expect(log).toStrictEqual([
+      "data=A fetching=false pending=false",
+      "data=A fetching=true pending=false",
+      "data=A fetching=true pending=true",
+    ]);
+
+    finishAction(undefined);
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("data=A fetching=false pending=false");
+    });
+
+    expect(log).toHaveLength(4);
+  });
+
   it("holds a change back until an unrelated Action ends", async () => {
     const { letters } = controlledQueries();
     const client = createTestClient();
