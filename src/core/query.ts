@@ -12,6 +12,7 @@ export type Settled<T> =
       readonly at: number;
       readonly error?: unknown;
       readonly invalidated?: true;
+      readonly removed?: true;
     };
 
 export type SettledData<T> = Extract<Settled<T>, { readonly kind: "data" }>;
@@ -60,10 +61,18 @@ export function getSnapshot<T, I>({ settled, invalidated, fetch }: Query<T, I>):
   return { settled, invalidated, fetch: fetch?.promise ?? null };
 }
 
+export function isRemoved<T>(settled: Settled<T>): boolean {
+  return settled.kind === "data" && settled.removed === true;
+}
+
 export function isStaleByTime<T>(
   { settled, invalidated }: Snapshot<T>,
   staleTime: number
 ): boolean {
+  if (isRemoved(settled)) {
+    return false;
+  }
+
   if (settled.kind === "empty" || invalidated) {
     return true;
   }

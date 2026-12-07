@@ -1106,6 +1106,72 @@ describe("when updaters stop reaching new components", () => {
     calls[0]?.resolve("A2");
   });
 
+  it("stops at the remove of updates for the entries updates removed", async () => {
+    const { letters, calls } = controlledQueries();
+    const sent = controlled(2);
+
+    const removeLetter = defineMutation({
+      fn: async (_id: number) => {
+        return await sent.promise;
+      },
+      updates: ({ data, remove }) => {
+        remove(letters.letter(data));
+      },
+    });
+
+    const client = createTestClient();
+    client.set(letters.letter(1), "A");
+    client.set(letters.letter(2), "B");
+    show(client, letters.letter(1));
+    const before = show(client, letters.letter(2));
+
+    function Remove() {
+      const { mutate } = useMutation(removeLetter);
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            void mutate({
+              input: 2,
+              optimistic: ({ set }) => {
+                set(letters.letter, star);
+              },
+            });
+          }}
+        >
+          remove
+        </button>
+      );
+    }
+
+    const button = mount(
+      <QueryProvider client={client}>
+        <Remove />
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(button.textContent).toBe("remove");
+    });
+    button.querySelector("button")?.click();
+    await vi.waitFor(() => {
+      expect(before.textContent).toBe("data=B* confirmed=B fetching=false");
+    });
+
+    sent.resolve(2);
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+    const later = show(client, letters.letter(2));
+
+    await vi.waitFor(() => {
+      expect(later.textContent).toBe("data=B confirmed=B fetching=false");
+    });
+
+    calls[0]?.resolve("A2");
+  });
+
   it("stops at the invalidate for the entries the mutation only marks stale", async () => {
     const { letters, calls } = controlledQueries();
     const { sent, rename } = controlledMutation();

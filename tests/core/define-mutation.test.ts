@@ -61,6 +61,51 @@ function clearCalls(...fns: { mockClear: () => void }[]) {
   }
 }
 
+function slowQueries() {
+  const calls: { readonly name: string; readonly call: PromiseWithResolvers<string> }[] = [];
+
+  const fetchName = (name: string) => {
+    return async (_id: number) => {
+      const call = Promise.withResolvers<string>();
+      calls.push({ name, call });
+
+      return await call.promise;
+    };
+  };
+
+  const todoQueries = defineQueries("todos", {
+    list: fetchName("list"),
+    detail: fetchName("detail"),
+  });
+
+  const labelQueries = defineQueries("labels", {
+    list: { fn: fetchName("labels"), staleTime: Infinity },
+  });
+
+  const names = () => {
+    return calls.map(({ name }) => {
+      return name;
+    });
+  };
+
+  const settle = (name: string, value: string) => {
+    for (const fetch of calls) {
+      if (fetch.name === name) {
+        fetch.call.resolve(value);
+      }
+    }
+  };
+
+  return { todoQueries, labelQueries, names, settle };
+}
+
+function showAll(client: QueryClient, ...entries: QueryEntry<string, number>[]) {
+  for (const entry of entries) {
+    client.set(entry, "before");
+    show(client, entry);
+  }
+}
+
 describe("client.mutate", () => {
   it("resolves with the data of fn only after the refetch of a shown entry settles", async () => {
     const refetch = Promise.withResolvers<Todo[]>();
@@ -228,6 +273,54 @@ describe("client.mutate", () => {
     expect(fns.detail.mock.calls).toStrictEqual([[2, expect.anything()]]);
   });
 
+  it("removes with updates and neither refetches nor waits for the entries it removed", async () => {
+    const { fns, todoQueries } = fetchedQueries();
+
+    const removeTodo = defineMutation({
+      fn: (_id: number) => {
+        return null;
+      },
+      updates: ({ input, remove }) => {
+        remove(todoQueries.detail(input));
+      },
+    });
+
+    const client = createTestClient();
+    await client.query(todoQueries.list("all"));
+    await client.query(todoQueries.detail(1));
+    show(client, todoQueries.list("all"));
+    show(client, todoQueries.detail(1));
+    clearCalls(fns.list, fns.detail);
+
+    await client.mutate(removeTodo, { input: 1 });
+
+    expect(fns.list).toHaveBeenCalledOnce();
+    expect(fns.detail).not.toHaveBeenCalled();
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
+  });
+
+  it("does not refetch a shown entry without data that updates removed", async () => {
+    const { todoQueries, names } = slowQueries();
+
+    const removeTodo = defineMutation({
+      fn: (_id: number) => {
+        return null;
+      },
+      updates: ({ input, remove }) => {
+        remove(todoQueries.detail(input));
+      },
+    });
+
+    const client = createTestClient();
+    show(client, todoQueries.detail(1));
+    const fetching = client.query(todoQueries.detail(1));
+
+    await client.mutate(removeTodo, { input: 1 });
+
+    await expect(fetching).rejects.toThrow(expect.objectContaining({ name: "AbortError" }));
+    expect(names()).toStrictEqual(["detail"]);
+  });
+
   it("aborts a running fetch of an entry that updates writes", async () => {
     const late = Promise.withResolvers<Todo>();
 
@@ -286,51 +379,6 @@ describe("client.mutate", () => {
     expect(onError).toHaveBeenCalledOnce();
   });
 });
-
-function slowQueries() {
-  const calls: { readonly name: string; readonly call: PromiseWithResolvers<string> }[] = [];
-
-  const fetchName = (name: string) => {
-    return async (_id: number) => {
-      const call = Promise.withResolvers<string>();
-      calls.push({ name, call });
-
-      return await call.promise;
-    };
-  };
-
-  const todoQueries = defineQueries("todos", {
-    list: fetchName("list"),
-    detail: fetchName("detail"),
-  });
-
-  const labelQueries = defineQueries("labels", {
-    list: { fn: fetchName("labels"), staleTime: Infinity },
-  });
-
-  const names = () => {
-    return calls.map(({ name }) => {
-      return name;
-    });
-  };
-
-  const settle = (name: string, value: string) => {
-    for (const fetch of calls) {
-      if (fetch.name === name) {
-        fetch.call.resolve(value);
-      }
-    }
-  };
-
-  return { todoQueries, labelQueries, names, settle };
-}
-
-function showAll(client: QueryClient, ...entries: QueryEntry<string, number>[]) {
-  for (const entry of entries) {
-    client.set(entry, "before");
-    show(client, entry);
-  }
-}
 
 describe("awaits", () => {
   afterEach(() => {

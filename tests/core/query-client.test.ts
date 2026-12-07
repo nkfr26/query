@@ -124,6 +124,10 @@ describe("client method types", () => {
           return true;
         },
       });
+      // @ts-expect-error remove takes an entry, not a definition
+      client.remove(todoQueries.detail);
+      // @ts-expect-error remove takes an entry, not a namespace
+      client.remove(todoQueries);
     };
 
     expectTypeOf(misuse).toBeFunction();
@@ -398,6 +402,114 @@ describe("client.invalidate", () => {
   });
 });
 
+describe("client.remove", () => {
+  afterEach(restoreGlobals);
+
+  it("deletes an entry nobody shows at once, received data included, so the next query fetches", async () => {
+    const fn = vi.fn<typeof fetchTodo>(fetchTodo);
+    const todoQueries = defineQueries("todos", { detail: { fn, staleTime: Infinity } });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1, "cached"));
+    hydrate(client, [{ key: todoQueries.detail(2)[ENTRY].key, data: todo(2), at: Date.now() }]);
+
+    client.remove(todoQueries.detail(1));
+    client.remove(todoQueries.detail(2));
+    client.remove(todoQueries.detail(3));
+
+    expect(client.get(todoQueries.detail(1))).toBeUndefined();
+    expect(client.get(todoQueries.detail(2))).toBeUndefined();
+    await expect(client.query(todoQueries.detail(1))).resolves.toStrictEqual(todo(1));
+    expect(fn).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a shown entry's data, ends its fetch, and starts no fetch for it", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    const { notifications } = observe(client, todoQueries.detail(1));
+    const waiter = client.query(todoQueries.detail(1));
+
+    client.remove(todoQueries.detail(1));
+
+    expect(calls[0]?.signal.aborted).toBeTruthy();
+    await expect(waiter).resolves.toStrictEqual(todo(1));
+    expect(notifications.at(-1)).toMatchObject({ data: todo(1), fetching: false });
+
+    calls[0]?.resolve(todo(1, "deleted"));
+    await client.invalidate();
+    client[INTERNAL].refetchStale();
+
+    await expect(client.query(todoQueries.detail(1))).resolves.toStrictEqual(todo(1));
+    expect(fn).toHaveBeenCalledOnce();
+  });
+
+  it("starts no fetch for a shown entry that was invalidated before it was shown", () => {
+    const fn = vi.fn<typeof fetchTodo>(fetchTodo);
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    void client.invalidate(todoQueries.detail(1));
+    observe(client, todoQueries.detail(1));
+
+    client.remove(todoQueries.detail(1));
+    client[INTERNAL].refetchStale();
+
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("gives a waiting query the data left, even after a failed refetch", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    observe(client, todoQueries.detail(1));
+    const failed = client.query(todoQueries.detail(1));
+    calls[0]?.reject(new Error("500 Internal Server Error"));
+    await expect(failed).rejects.toThrow("500 Internal Server Error");
+
+    const waiter = client.query(todoQueries.detail(1));
+    client.remove(todoQueries.detail(1));
+
+    await expect(waiter).resolves.toStrictEqual(todo(1));
+  });
+
+  it("rejects a waiting query with the reason of the aborted fetch when there is no data", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    observe(client, todoQueries.detail(2));
+
+    const first = client.query(todoQueries.detail(1));
+    client.remove(todoQueries.detail(1));
+
+    await expect(first).rejects.toBe(calls[0]?.signal.reason);
+
+    const failed = client.query(todoQueries.detail(2));
+    calls[1]?.reject(new Error("404 Not Found"));
+    await expect(failed).rejects.toThrow("404 Not Found");
+    const second = client.query(todoQueries.detail(2));
+    client.remove(todoQueries.detail(2));
+
+    await expect(second).rejects.toBe(calls[2]?.signal.reason);
+    expect(calls[2]?.signal.reason).toHaveProperty("name", "AbortError");
+  });
+
+  it("is undone by set, after which invalidate refetches the entry", async () => {
+    const fn = vi.fn<typeof fetchTodo>(fetchTodo);
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    observe(client, todoQueries.detail(1));
+    client.remove(todoQueries.detail(1));
+
+    client.set(todoQueries.detail(1), todo(1, "created again"));
+    await client.invalidate();
+
+    expect(fn).toHaveBeenCalledOnce();
+  });
+});
+
 describe("client.get and client.set", () => {
   it("returns [entry, data] pairs for a definition", async () => {
     const todoQueries = defineQueries("todos", {
@@ -627,6 +739,30 @@ describe("gcTime", () => {
 
     expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "refetched"));
     expect(client.get(todoQueries.detail(2))).toStrictEqual(todo(2));
+  });
+
+  it("drops a removed entry as soon as it is no longer shown, unless it is shown again at once", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 1000 } });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    const first = observe(client, todoQueries.detail(1));
+    const second = observe(client, todoQueries.detail(1));
+    client.remove(todoQueries.detail(1));
+
+    first.unobserve();
+    vi.advanceTimersByTime(0);
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
+
+    second.unobserve();
+    const again = observe(client, todoQueries.detail(1));
+    vi.advanceTimersByTime(0);
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
+
+    again.unobserve();
+    vi.advanceTimersByTime(0);
+    expect(client.get(todoQueries.detail(1))).toBeUndefined();
   });
 
   it("removes an unshown entry with data after its refetch fails", async () => {

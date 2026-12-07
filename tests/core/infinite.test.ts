@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { INTERNAL } from "../../src/core/types.ts";
+import { ENTRY, INTERNAL } from "../../src/core/types.ts";
 import { defineQueries, infinite } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 
@@ -82,6 +82,40 @@ describe("infinite queries in the client", () => {
     await expect(refetched).resolves.toStrictEqual(written);
     await sleep(20);
     expect(fn).toHaveBeenCalledOnce();
+  });
+
+  it("fetches no next page of a removed entry, even after remove aborts one", async () => {
+    const { fn, queries } = pagedQueries(() => {
+      return 1;
+    });
+
+    const client = createTestClient();
+    const entry = queries.list("react");
+
+    const fetchNextPage = async () => {
+      await entry[ENTRY].definition.behavior.fetchNextPage(client, entry);
+    };
+
+    await client.query(entry);
+
+    client[INTERNAL].observe(entry, {
+      deliver: vi.fn<() => void>(),
+      receive: vi.fn<() => void>(),
+      staleTime: () => {
+        return 0;
+      },
+    });
+
+    const fetching = fetchNextPage();
+    client.remove(entry);
+    await fetching;
+    await fetchNextPage();
+
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(client.get(entry)).toStrictEqual({
+      pages: [{ items: ["react v1p0"], next: 1 }],
+      pageParams: [0],
+    });
   });
 
   it("fails the fetch when fn returns undefined for a page", async () => {

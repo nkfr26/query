@@ -110,7 +110,8 @@ export function infinite<I, P, Param>({
 
     if (
       client[INTERNAL].clears() !== clears ||
-      (running === null && (settled.kind !== "data" || !hasNextPage(settled.data)))
+      (running === null &&
+        (settled.kind !== "data" || settled.removed === true || !hasNextPage(settled.data)))
     ) {
       return;
     }

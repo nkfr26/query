@@ -812,6 +812,89 @@ describe("refetching on focus and reconnect", () => {
   });
 });
 
+function Copies({ children }: { readonly children: ReactNode }) {
+  const [count, setCount] = useState(1);
+
+  return (
+    <>
+      {count > 0 && children}
+      {count > 1 && children}
+      <button
+        type="button"
+        onClick={() => {
+          setCount(count === 1 ? 2 : 0);
+        }}
+      >
+        next
+      </button>
+    </>
+  );
+}
+
+describe("a removed entry", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("keeps its data on screen without refetching until the last component unmounts", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const response = Promise.withResolvers<Todo>();
+
+    const fn = vi.fn<(id: number) => Promise<Todo>>(async () => {
+      return await response.promise;
+    });
+
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo("Do Laundry"));
+
+    function Title() {
+      const { data, isFetching } = useQuery(todoQueries.detail(1));
+
+      return <p>{`${data.title} fetching=${isFetching}`}</p>;
+    }
+
+    const view = show(
+      client,
+      <Copies>
+        <Title />
+      </Copies>
+    );
+
+    await sleep(20);
+    void client.invalidate(todoQueries.detail(1));
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do Laundry fetching=truenext");
+    });
+
+    client.remove(todoQueries.detail(1));
+
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do Laundry fetching=falsenext");
+    });
+
+    response.resolve(todo("Buy Milk"));
+    later(60 * 1000);
+    focus();
+    window.dispatchEvent(new Event("online"));
+    await client.invalidate();
+    view.retry();
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do Laundry fetching=falseDo Laundry fetching=falsenext");
+    });
+    await sleep(50);
+
+    expect(fn).toHaveBeenCalledOnce();
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo("Do Laundry"));
+
+    view.retry();
+
+    await vi.waitFor(() => {
+      expect(client.get(todoQueries.detail(1))).toBeUndefined();
+    });
+  });
+});
+
 describe("useQuery types", () => {
   it("infers select and rejects options that belong elsewhere", () => {
     const { todoQueries } = scripted(todo("Do Laundry"));

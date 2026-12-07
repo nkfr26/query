@@ -2,7 +2,7 @@ import { createEntry } from "./define-queries.ts";
 import { createNotifier } from "./notify.ts";
 import { predictionFor } from "./optimistic.ts";
 import type { OptimisticLayer, Prediction } from "./optimistic.ts";
-import { MIN_SUSPENSE_TIME_MS, getSnapshot, isStaleByTime } from "./query.ts";
+import { MIN_SUSPENSE_TIME_MS, getSnapshot, isRemoved, isStaleByTime } from "./query.ts";
 import type { Fetch, FetchTarget, Observer, Query, Received, Settled, Snapshot } from "./query.ts";
 import { attempt } from "./report-global-error.ts";
 import { ENTRY, INTERNAL } from "./types.ts";
@@ -96,6 +96,7 @@ export interface QueryClient {
     mutation: MutationDefinition<I, T, E>,
     ...call: MutationArgs<I>
   ) => Promise<MutationResult<T, E>>;
+  readonly remove: <T, I>(entry: QueryEntry<T, I>) => void;
   readonly clear: () => void;
   readonly [INTERNAL]: QueryClientInternals;
 }
@@ -150,7 +151,10 @@ export function createQueryClient(
     clearTimeout(query.gc);
 
     const { definition, key } = query.entry[ENTRY];
-    const delay = gcDelay((isServer ? undefined : definition.gcTime) ?? gcTime);
+
+    const delay = isRemoved(query.settled)
+      ? 0
+      : gcDelay((isServer ? undefined : definition.gcTime) ?? gcTime);
 
     if (query.observers.size === 0 && query.fetch === null && delay !== undefined) {
       query.gc = setTimeout(() => {
@@ -356,13 +360,14 @@ export function createQueryClient(
 
     if (
       cached.kind === "data" &&
-      cached.invalidated !== true &&
-      Date.now() - cached.at < (entry.staleTime ?? staleTime)
+      (cached.removed === true ||
+        (cached.invalidated !== true && Date.now() - cached.at < (entry.staleTime ?? staleTime)))
     ) {
       return cached.data;
     }
 
-    await (query.fetch ?? startFetch(query)).promise;
+    const fetch = query.fetch ?? startFetch(query);
+    await fetch.promise;
     signal.throwIfAborted();
 
     const { settled } = query;
@@ -371,7 +376,9 @@ export function createQueryClient(
       return settled.data;
     }
 
-    throw settled.kind === "empty" ? signal.reason : settled.error;
+    throw settled === cached || settled.kind === "empty"
+      ? fetch.controller.signal.reason
+      : settled.error;
   }
 
   function get<T, I>(entry: QueryEntry<T, I>): T | undefined;
@@ -384,6 +391,20 @@ export function createQueryClient(
     });
 
     return ENTRY in scope ? found[0]?.[1] : found;
+  }
+
+  function invalidateQuery(query: Query<unknown, unknown>): Promise<undefined> | undefined {
+    if (query.settled.kind === "data") {
+      query.settled = { ...query.settled, invalidated: true };
+    }
+
+    if (query.observers.size > 0 || query.fetch !== null) {
+      return startFetch(query).promise;
+    }
+
+    query.invalidated = true;
+
+    return undefined;
   }
 
   function invalidateQueries<T, I>(
@@ -399,22 +420,11 @@ export function createQueryClient(
     invalidateReceived();
 
     for (const query of new Set(targets)) {
-      const action = classify(query.entry);
+      const action = isRemoved(query.settled) ? "skip" : classify(query.entry);
+      const refetch = action === "skip" ? undefined : invalidateQuery(query);
 
-      if (action !== "skip") {
-        if (query.settled.kind === "data") {
-          query.settled = { ...query.settled, invalidated: true };
-        }
-
-        if (query.observers.size > 0 || query.fetch !== null) {
-          const { promise } = startFetch(query);
-
-          if (action === "await") {
-            refetches.set(query.entry[ENTRY].key, promise);
-          }
-        } else {
-          query.invalidated = true;
-        }
+      if (action === "await" && refetch !== undefined) {
+        refetches.set(query.entry[ENTRY].key, refetch);
       }
     }
 
@@ -440,6 +450,25 @@ export function createQueryClient(
     return [...optimisticLayers].flatMap((call) => {
       return predictionFor(call, entry) ?? [];
     });
+  }
+
+  function remove<T, I>(entry: QueryEntry<T, I>) {
+    const [query] = findAll(entry);
+
+    if (query === undefined) {
+      return;
+    }
+
+    cancel(query);
+    const { settled } = query;
+
+    if (query.observers.size === 0) {
+      clearTimeout(query.gc);
+      queries.delete(entry[ENTRY].key);
+    } else if (settled.kind === "data") {
+      query.settled = { kind: "data", data: settled.data, at: settled.at, removed: true };
+      notify(query, false);
+    }
   }
 
   function clear() {
@@ -478,6 +507,7 @@ export function createQueryClient(
     mutate: async (mutation, ...[call]) => {
       return await mutation[INTERNAL](client, call);
     },
+    remove,
     clear,
     [INTERNAL]: {
       observe: (entry, observer) => {

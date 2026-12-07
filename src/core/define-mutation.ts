@@ -27,6 +27,7 @@ interface MutationOptions<I, R, E> {
     readonly input: I;
     readonly data: Awaited<R>;
     readonly set: QueryClient["set"];
+    readonly remove: QueryClient["remove"];
   }) => void;
   readonly toError?: ToError<E>;
 }
@@ -87,11 +88,12 @@ function predict(
 }
 
 async function invalidateAfter<I, R>(
-  internals: QueryClientInternals,
+  client: QueryClient,
   { invalidates, awaits, updates }: MutationOptions<I, R, unknown>,
   context: { readonly input: I; readonly data: Awaited<R> },
   prediction: OptimisticLayer | undefined
 ): Promise<void> {
+  const internals = client[INTERNAL];
   const written = new Set<string>();
 
   const targets =
@@ -106,6 +108,10 @@ async function invalidateAfter<I, R>(
         for (const key of internals.set(scope, value)) {
           written.add(key);
         }
+      },
+      remove: (entry) => {
+        client.remove(entry);
+        written.add(entry[ENTRY].key);
       },
     });
 
@@ -203,7 +209,7 @@ export function defineMutation<I = void, R = unknown, E = MutationError>(
         const result = await execute(definition, internals, input);
 
         if (result.success && internals.clears() === clears) {
-          await invalidateAfter(internals, definition, { input, data: result.data }, prediction);
+          await invalidateAfter(client, definition, { input, data: result.data }, prediction);
         }
 
         return result;

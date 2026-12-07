@@ -61,6 +61,8 @@ type Step =
   | { readonly kind: "observe"; readonly entry: number }
   | { readonly kind: "unobserve"; readonly entry: number }
   | { readonly kind: "hydrate"; readonly entry: number; readonly age: number }
+  | { readonly kind: "remove"; readonly entry: number }
+  | { readonly kind: "refetchStale" }
   | { readonly kind: "advance"; readonly ms: number }
   | { readonly kind: "clear" };
 
@@ -77,7 +79,9 @@ const steps: fc.Arbitrary<Step[]> = fc.array(
     fc.record({ kind: fc.constant("observe"), entry: entryIndex }),
     fc.record({ kind: fc.constant("unobserve"), entry: entryIndex }),
     fc.record({ kind: fc.constant("hydrate"), entry: entryIndex, age: fc.nat({ max: 3000 }) }),
-    fc.record({ kind: fc.constant("advance"), ms: fc.constantFrom(500, 1500, 3000, 400_000) }),
+    fc.record({ kind: fc.constant("remove"), entry: entryIndex }),
+    fc.record({ kind: fc.constant("refetchStale") }),
+    fc.record({ kind: fc.constant("advance"), ms: fc.constantFrom(0, 500, 1500, 3000, 400_000) }),
     fc.record({ kind: fc.constant("clear") })
   ),
   { maxLength: 40, size: "medium" }
@@ -86,18 +90,40 @@ const steps: fc.Arbitrary<Step[]> = fc.array(
 interface View {
   readonly data: number | undefined;
   readonly marked: boolean;
+  readonly markable: boolean;
+  readonly removed: boolean;
+  readonly fetching: boolean;
 }
+
+const absent: View = {
+  data: undefined,
+  marked: false,
+  markable: false,
+  removed: false,
+  fetching: false,
+};
 
 function viewOf(client: QueryClient, entry: QueryEntry): View {
   const query = client[INTERNAL].queries.get(entry[ENTRY].key);
-  const settled = query?.settled;
+
+  if (query === undefined) {
+    return absent;
+  }
+
+  const { settled, invalidated, fetch } = query;
+
+  if (settled.kind !== "data") {
+    return { ...absent, marked: invalidated, fetching: fetch !== null };
+  }
 
   return {
     // SAFETY: every value this test writes to the cache is a number.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    data: settled?.kind === "data" ? (settled.data as number) : undefined,
-    marked:
-      query?.invalidated === true || (settled?.kind === "data" && settled.invalidated === true),
+    data: settled.data as number,
+    marked: invalidated || settled.invalidated === true,
+    markable: settled.removed !== true,
+    removed: settled.removed === true,
+    fetching: fetch !== null,
   };
 }
 
@@ -148,7 +174,7 @@ function violations(client: QueryClient, world: World, moment: Moment): string[]
     const inScope =
       invalidated === "all" || (invalidated !== undefined && matchQuery(invalidated, entry));
 
-    const missed = inScope && before[index]?.data !== undefined && after[index]?.marked !== true;
+    const missed = inScope && before[index]?.markable === true && after[index]?.marked !== true;
 
     const stray =
       invalidated !== undefined && !inScope && after[index]?.marked !== before[index]?.marked;
@@ -160,6 +186,10 @@ function violations(client: QueryClient, world: World, moment: Moment): string[]
     return data !== undefined && Math.floor(data / ERA) !== world.era()
       ? [`${keys[index]} from before clear()`]
       : [];
+  });
+
+  const refetched = after.flatMap(({ removed, fetching }, index) => {
+    return removed && fetching ? [`${keys[index]} fetched while removed`] : [];
   });
 
   const definitions = world.definitions.flatMap((definition) => {
@@ -183,7 +213,15 @@ function violations(client: QueryClient, world: World, moment: Moment): string[]
         })
       : [];
 
-  return [...misplaced, ...unshown, ...misjudged, ...stale, ...definitions, ...unmarked];
+  return [
+    ...misplaced,
+    ...unshown,
+    ...misjudged,
+    ...stale,
+    ...refetched,
+    ...definitions,
+    ...unmarked,
+  ];
 }
 
 describe("the cache, for any sequence of operations on several entries", () => {
@@ -237,6 +275,12 @@ describe("the cache, for any sequence of operations on several entries", () => {
           hydrate: (entry: QueryEntry<number, number>, age: number) => {
             hydrate(client, [{ key: entry[ENTRY].key, data: value(), at: Date.now() - age }]);
           },
+          invalidate: (index: number) => {
+            const scope = world.scopes[index];
+            void client.invalidate(scope);
+
+            return scope ?? "all";
+          },
           clear: () => {
             world.nextEra();
             client.clear();
@@ -244,13 +288,14 @@ describe("the cache, for any sequence of operations on several entries", () => {
         };
 
         const apply = (step: Step): QueryScope | "all" | undefined => {
-          const entry = world.entries["entry" in step ? step.entry : 0] ?? world.entries[0];
+          if (step.kind === "invalidate") {
+            return run.invalidate(step.scope);
+          }
 
-          if (entry === undefined || step.kind === "invalidate") {
-            const scope = world.scopes[step.kind === "invalidate" ? step.scope : 0];
-            void client.invalidate(scope);
+          const entry = world.entries["entry" in step ? step.entry : 0];
 
-            return scope ?? "all";
+          if (entry === undefined) {
+            return undefined;
           }
 
           switch (step.kind) {
@@ -286,6 +331,16 @@ describe("the cache, for any sequence of operations on several entries", () => {
 
             case "hydrate": {
               run.hydrate(entry, step.age);
+              break;
+            }
+
+            case "remove": {
+              client.remove(entry);
+              break;
+            }
+
+            case "refetchStale": {
+              client[INTERNAL].refetchStale();
               break;
             }
 

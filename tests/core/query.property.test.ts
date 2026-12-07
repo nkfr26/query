@@ -10,7 +10,8 @@ const settledValues: fc.Arbitrary<Settled<number>> = fc.oneof(
   fc.constant({ kind: "empty" } as const),
   fc.constant({ kind: "failed", error: new Error("failed"), at: AT } as const),
   fc.constant({ kind: "data", data: 1, at: AT } as const),
-  fc.constant({ kind: "data", data: 1, at: AT, invalidated: true } as const)
+  fc.constant({ kind: "data", data: 1, at: AT, invalidated: true } as const),
+  fc.constant({ kind: "data", data: 1, at: AT, removed: true } as const)
 );
 
 const snapshots: fc.Arbitrary<Snapshot<number>> = fc.record({
@@ -39,11 +40,18 @@ function staleAt(snapshot: Snapshot<number>, staleTime: number, now: number): bo
   return isStaleByTime(snapshot, staleTime);
 }
 
-function isMarked({ settled, invalidated }: Snapshot<number>): boolean {
+function isRemoved({ settled }: Snapshot<number>): boolean {
+  return settled.kind === "data" && settled.removed === true;
+}
+
+function isMarked(snapshot: Snapshot<number>): boolean {
+  const { settled, invalidated } = snapshot;
+
   return (
-    invalidated ||
-    settled.kind === "empty" ||
-    (settled.kind === "data" && settled.invalidated === true)
+    !isRemoved(snapshot) &&
+    (invalidated ||
+      settled.kind === "empty" ||
+      (settled.kind === "data" && settled.invalidated === true))
   );
 }
 
@@ -75,7 +83,7 @@ describe("whether an entry is stale, for any state, staleTime, and time", () => 
     );
   });
 
-  it("keeps a result for one second from its time, unless it is invalidated or missing", () => {
+  it("keeps a result for one second from its time, unless it is invalidated or missing, and removed data always", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     fc.assert(
       fc.property(snapshots, staleTimes, fc.nat({ max: 999 }), (snapshot, staleTime, elapsed) => {
@@ -85,7 +93,7 @@ describe("whether an entry is stale, for any state, staleTime, and time", () => 
     );
   });
 
-  it("then treats data as stale exactly once staleTime has passed, and a failure at once", () => {
+  it("then treats data as stale exactly once staleTime has passed, a failure at once, and removed data never", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     fc.assert(
       fc.property(
@@ -93,7 +101,8 @@ describe("whether an entry is stale, for any state, staleTime, and time", () => 
         staleTimes,
         fc.integer({ min: 1000, max: 20_000_000 }),
         (snapshot, staleTime, elapsed) => {
-          const due = snapshot.settled.kind === "failed" || elapsed >= staleTime;
+          const due =
+            !isRemoved(snapshot) && (snapshot.settled.kind === "failed" || elapsed >= staleTime);
 
           expect(staleAt(snapshot, staleTime, AT + elapsed)).toBe(isMarked(snapshot) || due);
         }
