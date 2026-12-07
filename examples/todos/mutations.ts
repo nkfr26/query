@@ -17,6 +17,15 @@ export const updateTodo = defineMutation({
   invalidates: [todoQueries.list],
 });
 
+export const removeTodo = defineMutation({
+  fn: async (id: number) => {
+    await api.delete(`todos/${id}`);
+  },
+  updates: ({ input, remove }) => {
+    remove(todoQueries.detail(input));
+  },
+});
+
 export const clearCompletedTodos = defineMutation(async () => {
   await api.delete("todos", { searchParams: { done: true } });
 });

@@ -56,6 +56,18 @@ export function todosHandlers(todos: Todo[]) {
 
       return HttpResponse.json(todo);
     }),
+    http.delete("*/api/todos/:id", async ({ params }) => {
+      await delay(30);
+      todos.splice(
+        0,
+        todos.length,
+        ...todos.filter(({ id }) => {
+          return id !== Number(params["id"]);
+        })
+      );
+
+      return new HttpResponse(null, { status: 204 });
+    }),
     http.delete("*/api/todos", async () => {
       await delay(30);
       todos.splice(
