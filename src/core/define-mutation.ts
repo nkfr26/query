@@ -162,27 +162,20 @@ async function execute<I, R, E>(
   internals: QueryClientInternals,
   input: I
 ): Promise<MutationResult<Awaited<R>, E>> {
-  let data: Awaited<R>;
-
   try {
-    data = await definition.fn(input);
+    return { success: true, data: await definition.fn(input) };
   } catch (error) {
     // SAFETY: without the definition's toError, E is MutationError, which the client's toError
     // returns, and which is Error when no client toError can be given.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     const toError = (definition.toError ?? internals.toError ?? toErrorByDefault) as ToError<E>;
-    let converted: E;
 
     try {
-      converted = toError(error);
+      return { success: false, error: toError(error) };
     } catch {
       throw error;
     }
-
-    return { success: false, error: converted };
   }
-
-  return { success: true, data };
 }
 
 /* #__NO_SIDE_EFFECTS__ */
