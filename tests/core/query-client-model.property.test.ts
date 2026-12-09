@@ -35,7 +35,7 @@ function universe() {
   });
 
   const b = defineQueries("b", { one: fetchValue });
-  const entries: QueryEntry<number, number>[] = [a.one(1), a.one(2), a.two(1), b.one(1)];
+  const entries = [a.one(1), a.one(2), a.two(1), b.one(1)] as const;
   const scopes: (QueryScope | undefined)[] = [undefined, a, b, a.one, a.two, b.one, ...entries];
 
   return {
@@ -52,21 +52,36 @@ function universe() {
   };
 }
 
-type Step =
-  | { readonly kind: "query"; readonly entry: number }
-  | { readonly kind: "settle"; readonly call: number; readonly ok: boolean }
-  | { readonly kind: "set"; readonly entry: number }
-  | { readonly kind: "setDefinition"; readonly definition: number }
-  | { readonly kind: "invalidate"; readonly scope: number }
-  | { readonly kind: "observe"; readonly entry: number }
-  | { readonly kind: "unobserve"; readonly entry: number }
-  | { readonly kind: "hydrate"; readonly entry: number; readonly age: number }
-  | { readonly kind: "remove"; readonly entry: number }
-  | { readonly kind: "refetchStale" }
-  | { readonly kind: "advance"; readonly ms: number }
-  | { readonly kind: "clear" };
+type EntryIndex = 0 | 1 | 2 | 3;
 
-const entryIndex = fc.nat({ max: 3 });
+interface StepArgs {
+  readonly query: { readonly entry: EntryIndex };
+  readonly settle: { readonly call: number; readonly ok: boolean };
+  readonly set: { readonly entry: EntryIndex };
+  readonly setDefinition: { readonly definition: number };
+  readonly invalidate: { readonly scope: number };
+  readonly observe: { readonly entry: EntryIndex };
+  readonly unobserve: { readonly entry: EntryIndex };
+  readonly hydrate: { readonly entry: EntryIndex; readonly age: number };
+  readonly remove: { readonly entry: EntryIndex };
+  readonly refetchStale: unknown;
+  readonly advance: { readonly ms: number };
+  readonly clear: unknown;
+}
+
+type StepOf<K extends keyof StepArgs> = {
+  readonly [P in K]: { readonly kind: P } & StepArgs[P];
+}[K];
+
+type Step = StepOf<keyof StepArgs>;
+
+type StepHandlers = { readonly [K in keyof StepArgs]: (step: StepOf<K>) => void };
+
+function applyStep<K extends keyof StepArgs>(handlers: StepHandlers, kind: K, step: StepOf<K>) {
+  handlers[kind](step);
+}
+
+const entryIndex = fc.constantFrom(0, 1, 2, 3);
 
 const steps: fc.Arbitrary<Step[]> = fc.array(
   fc.oneof(
@@ -250,11 +265,11 @@ describe("the cache, for any sequence of operations on several entries", () => {
           return world.era() * ERA + written;
         };
 
-        const run = {
-          query: (entry: QueryEntry<number, number>) => {
-            client.query(entry).catch(() => {});
+        const handlers: StepHandlers = {
+          query: ({ entry }) => {
+            client.query(world.entries[entry]).catch(() => {});
           },
-          settle: (call: number, ok: boolean) => {
+          settle: ({ call, ok }) => {
             const [pending] = world.calls.splice(call % (world.calls.length || 1), 1);
 
             if (ok) {
@@ -263,23 +278,39 @@ describe("the cache, for any sequence of operations on several entries", () => {
               pending?.call.reject(new Error("failed"));
             }
           },
-          setDefinition: (index: number) => {
-            const definition = world.definitions[index];
+          set: ({ entry }) => {
+            client.set(world.entries[entry], value());
+          },
+          setDefinition: ({ definition }) => {
+            const found = world.definitions[definition];
 
-            if (definition !== undefined) {
-              client.set(definition, () => {
+            if (found !== undefined) {
+              client.set(found, () => {
                 return value();
               });
             }
           },
-          hydrate: (entry: QueryEntry<number, number>, age: number) => {
-            hydrate(client, [{ key: entry[ENTRY].key, data: value(), at: Date.now() - age }]);
+          invalidate: ({ scope }) => {
+            void client.invalidate(world.scopes[scope]);
           },
-          invalidate: (index: number) => {
-            const scope = world.scopes[index];
-            void client.invalidate(scope);
-
-            return scope ?? "all";
+          observe: ({ entry }) => {
+            shown[entry]?.push(observe(client, world.entries[entry]));
+          },
+          unobserve: ({ entry }) => {
+            shown[entry]?.pop()?.();
+          },
+          hydrate: ({ entry, age }) => {
+            const { key } = world.entries[entry][ENTRY];
+            hydrate(client, [{ key, data: value(), at: Date.now() - age }]);
+          },
+          remove: ({ entry }) => {
+            client.remove(world.entries[entry]);
+          },
+          refetchStale: () => {
+            client[INTERNAL].refetchStale();
+          },
+          advance: ({ ms }) => {
+            vi.advanceTimersByTime(ms);
           },
           clear: () => {
             world.nextEra();
@@ -287,87 +318,15 @@ describe("the cache, for any sequence of operations on several entries", () => {
           },
         };
 
-        const apply = (step: Step): QueryScope | "all" | undefined => {
-          if (step.kind === "invalidate") {
-            return run.invalidate(step.scope);
-          }
-
-          const entry = world.entries["entry" in step ? step.entry : 0];
-
-          if (entry === undefined) {
-            return undefined;
-          }
-
-          switch (step.kind) {
-            case "query": {
-              run.query(entry);
-              break;
-            }
-
-            case "settle": {
-              run.settle(step.call, step.ok);
-              break;
-            }
-
-            case "set": {
-              client.set(entry, value());
-              break;
-            }
-
-            case "setDefinition": {
-              run.setDefinition(step.definition);
-              break;
-            }
-
-            case "observe": {
-              shown[step.entry]?.push(observe(client, entry));
-              break;
-            }
-
-            case "unobserve": {
-              shown[step.entry]?.pop()?.();
-              break;
-            }
-
-            case "hydrate": {
-              run.hydrate(entry, step.age);
-              break;
-            }
-
-            case "remove": {
-              client.remove(entry);
-              break;
-            }
-
-            case "refetchStale": {
-              client[INTERNAL].refetchStale();
-              break;
-            }
-
-            case "advance": {
-              vi.advanceTimersByTime(step.ms);
-              break;
-            }
-
-            case "clear": {
-              run.clear();
-              break;
-            }
-
-            default: {
-              break;
-            }
-          }
-
-          return undefined;
-        };
-
         await inOrder(sequence.values(), async (step) => {
           const before = world.entries.map((entry) => {
             return viewOf(client, entry);
           });
 
-          const invalidated = apply(step);
+          const invalidated =
+            step.kind === "invalidate" ? (world.scopes[step.scope] ?? "all") : undefined;
+
+          applyStep(handlers, step.kind, step);
           await flushPromises();
 
           const after = world.entries.map((entry) => {
