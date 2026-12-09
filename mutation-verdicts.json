@@ -22,14 +22,14 @@
       "note": "src/core/html-position.ts:347 negate-condition. readUntil: the skip to the next `<` is only a speed-up: with it off, readUntil hands every byte to the same handlers, which ignore bytes other than `<` in these states"
     },
     {
-      "review_key": "4a606b34cc3e9d88",
+      "review_key": "33a8523544aa8533",
       "verdict": "equivalent",
-      "note": "src/core/query-client.ts:375 relational-operator. fetchQuery: after the awaited fetch, settled is a new empty value only after clear(), which signal.throwIfAborted() has already thrown for; an empty settled left by remove is the cached one; the empty check narrows the type"
+      "note": "src/core/query-client.ts:374 relational-operator. fetchQuery: after the awaited fetch, settled is a new empty value only after clear(), and signal.throwIfAborted() has already thrown for clear(). An empty settled that remove leaves is the cached one or belongs to an entry that remove deleted. The empty check narrows the type"
     },
     {
-      "review_key": "561b17b612571e6a",
+      "review_key": "c7fb0cb2343762f5",
       "verdict": "equivalent",
-      "note": "src/core/query-client.ts:375 string-literal. fetchQuery: after the awaited fetch, settled is a new empty value only after clear(), which signal.throwIfAborted() has already thrown for; an empty settled left by remove is the cached one; the empty check narrows the type"
+      "note": "src/core/query-client.ts:374 string-literal. fetchQuery: after the awaited fetch, settled is a new empty value only after clear(), and signal.throwIfAborted() has already thrown for clear(). An empty settled that remove leaves is the cached one or belongs to an entry that remove deleted. The empty check narrows the type"
     },
     {
       "review_key": "1452a735ba408a73",

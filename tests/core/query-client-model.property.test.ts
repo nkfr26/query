@@ -160,11 +160,12 @@ interface Moment {
   readonly before: readonly View[];
   readonly after: readonly View[];
   readonly shown: readonly boolean[];
+  readonly resolved: readonly EntryIndex[];
 }
 
 function violations(client: QueryClient, world: World, moment: Moment): string[] {
   const { queries, received } = client[INTERNAL];
-  const { step, invalidated, before, after, shown } = moment;
+  const { step, invalidated, before, after, shown, resolved } = moment;
 
   const misplaced = [...queries].flatMap(([key, query]) => {
     return received.has(key) || query.entry[ENTRY].key !== key ? [`${key} misplaced`] : [];
@@ -207,6 +208,12 @@ function violations(client: QueryClient, world: World, moment: Moment): string[]
     return removed && fetching ? [`${keys[index]} fetched while removed`] : [];
   });
 
+  const answered = resolved.flatMap((index) => {
+    return after[index]?.data === undefined
+      ? [`${keys[index]} has no data after a query resolved`]
+      : [];
+  });
+
   const definitions = world.definitions.flatMap((definition) => {
     const listed = client.get(definition).map(([entry]) => {
       return entry[ENTRY].key;
@@ -234,6 +241,7 @@ function violations(client: QueryClient, world: World, moment: Moment): string[]
     ...misjudged,
     ...stale,
     ...refetched,
+    ...answered,
     ...definitions,
     ...unmarked,
   ];
@@ -258,6 +266,7 @@ describe("the cache, for any sequence of operations on several entries", () => {
         });
 
         let written = 0;
+        const resolved: EntryIndex[] = [];
 
         const value = () => {
           written += 1;
@@ -265,9 +274,14 @@ describe("the cache, for any sequence of operations on several entries", () => {
           return world.era() * ERA + written;
         };
 
+        const answer = async (entry: EntryIndex) => {
+          await client.query(world.entries[entry]);
+          resolved.push(entry);
+        };
+
         const handlers: StepHandlers = {
           query: ({ entry }) => {
-            client.query(world.entries[entry]).catch(() => {});
+            answer(entry).catch(() => {});
           },
           settle: ({ call, ok }) => {
             const [pending] = world.calls.splice(call % (world.calls.length || 1), 1);
@@ -338,13 +352,31 @@ describe("the cache, for any sequence of operations on several entries", () => {
           });
 
           expect(
-            violations(client, world, { step, invalidated, before, after, shown: isShown })
+            violations(client, world, {
+              step,
+              invalidated,
+              before,
+              after,
+              shown: isShown,
+              resolved: resolved.splice(0),
+            })
           ).toStrictEqual([]);
         });
 
         client.clear();
       }),
-      { numRuns: 400 }
+      {
+        numRuns: 400,
+        examples: [
+          [
+            [
+              { kind: "set", entry: 0 },
+              { kind: "query", entry: 0 },
+              { kind: "remove", entry: 0 },
+            ],
+          ],
+        ],
+      }
     );
   });
 });

@@ -369,8 +369,9 @@ export function createQueryClient(
     signal.throwIfAborted();
 
     const { settled } = query;
+    const deleted = queries.get(entry[ENTRY].key) !== query;
 
-    if (settled === cached || settled.kind === "empty") {
+    if (deleted || settled === cached || settled.kind === "empty") {
       throw fetch.controller.signal.reason;
     }
 

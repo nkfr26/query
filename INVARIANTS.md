@@ -27,6 +27,7 @@
 | C11 | GC のタイマーの遅延は、`remove` した記録では 0、それ以外では 1000 以上 2^31 - 1 以下 | 証明 | `tests/core/query-client.property.test.ts`、`tests/core/query-client.test.ts` |
 | C12 | `queries.onError` が throw しても、取得の結果は変わらず、エラーは `reportGlobalError()` で報告される | 証明 | `tests/core/query-client.test.ts` |
 | C13 | `remove` したエントリは、消えるか書かれるまで取得を始めない | 証明 | `tests/core/query-client-model.property.test.ts`、`tests/core/infinite.test.ts` |
+| C14 | `client.query()` が解決した時点で、エントリはキャッシュの記録にあり、データを持つ | 証明 | `tests/core/query-client-model.property.test.ts` |
 | N1 | 通知は次の microtask で、記録ごとに1回、最初に通知した順に届き、どれかが急ぎなら急ぎになる | 証明 | `tests/core/notify.property.test.ts` |
 | R1 | エントリは時間がたつと古くなり、新しく戻らない。結果の時刻から1秒の間は、invalidate されていなければ古くない。`remove` したデータは古くならない | 証明 | `tests/core/query.property.test.ts` |
 | K1 | キーから名前空間、定義の名前、`input` を復元できる。違うエントリは違うキーになる | JSON にできる `input` について証明 | `tests/core/utils.property.test.ts` |
@@ -105,6 +106,15 @@ invalidate (`invalidateQueries`) と、定義を渡した `set` は、`invalidat
 - 内部の `fetch`: 呼ぶのは `useQuery` と `fetchNextPage` だけ。`useQuery` は描画のときはデータのないエントリだけを、観測を始めたときは `isStaleByTime` が真のエントリだけを取得する。`fetchNextPage` は `removed` の付いたデータでは何もしない
 
 `removed` を外すのは、新しい `settled` を作る `setData` と `hydrate` (どちらも書き込み) と、データごと消す `clear()` だけ。記録が消えるのは GC、`remove` (観測者がいないとき)、`clear()` だけ。
+
+### C14 `client.query()` の解決
+
+`client.query()` (`fetchQuery`) が解決するのは次の2か所だけで、どちらも解決する時点の記録のデータを返す。
+
+- 取得せずに返すのは、`build` で記録を `queries` から取り出すか作った直後に、その記録の `settled` がデータを持ち、`removed` が付いているか新しいときだけ。間に `await` がないので、記録は `queries` にある
+- 取得を待った後に返すのは、`clear()` で中断されておらず (`signal.throwIfAborted()`)、記録が `queries` に残っていて、`settled` が待つ前の値と違い、空でもエラーを持つ値でもないときだけ。`settled` は `data`、`failed`、`empty` のどれかで、`failed` はエラーを持つので、残るのはデータを持つ値だけ
+
+記録が `queries` から消えるのは GC、`remove`、`clear()` だけ (C13)。取得中の記録は GC されず (C2)、`clear()` の後は `signal.throwIfAborted()` で reject する。待っている間に `remove` が記録を消した場合も、記録が `queries` に残っていないので reject する。
 
 ### N1 通知
 
