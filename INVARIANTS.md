@@ -44,6 +44,7 @@
 | H4 | レスポンスを取り消した後、タイマーを残さず、例外をライブラリの外に出さない | 検査 | 同上 |
 | U1 | throw する楽観的な updater は、描画の回数によらず1回だけ報告される | 検査 | `tests/react/optimistic.property.test.tsx` |
 | U2 | `clear()` でデータが消えた部品は、Action の間も描画のたびに最新のキャッシュを読み、Action が終わると最新のキャッシュを表示する | 検査 | `tests/react/delivery.property.test.tsx` |
+| U3 | Action の実行中にマウントした部品は、描画から購読までの間に始まった取得と `clear()` をすぐに表示し、ほかの変更を Action が終わってから表示する | 検査 | `tests/react/delivery.property.test.tsx` |
 | T1 | `useQueries` の各結果の型は、エントリの種類で決まる | 型で検査 (3件までの全組み合わせ) | `tests/react/use-queries.property.test.ts` |
 | T2 | クエリの定義に書けるオプションは `fn`、`staleTime`、`gcTime` だけ | 型で検査 (他のライブラリのオプション名など45個) | `tests/core/define-queries.property.test.ts` |
 

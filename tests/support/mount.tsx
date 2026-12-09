@@ -1,4 +1,4 @@
-import { Profiler, useRef } from "react";
+import { Profiler, StrictMode, useRef } from "react";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
@@ -6,13 +6,17 @@ import { afterEach } from "vite-plus/test";
 
 const roots = new Set<Root>();
 
-afterEach(() => {
+export function unmountAll(): void {
   for (const root of roots) {
     root.unmount();
   }
 
   roots.clear();
   document.body.replaceChildren();
+}
+
+afterEach(() => {
+  unmountAll();
 });
 
 export function mount(ui: ReactNode): HTMLElement {
@@ -20,7 +24,7 @@ export function mount(ui: ReactNode): HTMLElement {
   document.body.append(container);
   const root = createRoot(container);
   roots.add(root);
-  root.render(ui);
+  root.render(<StrictMode>{ui}</StrictMode>);
 
   return container;
 }

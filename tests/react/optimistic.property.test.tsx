@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import * as fc from "fast-check";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -110,14 +110,16 @@ describe("optimistic updaters that throw, for any mix of updaters and renders", 
           document.body.append(container);
           const root = createRoot(container);
           root.render(
-            <QueryProvider client={client}>
-              <Page
-                rename={rename}
-                updaters={bugs.map((bug, index) => {
-                  return updaterAt(index, bug);
-                })}
-              />
-            </QueryProvider>
+            <StrictMode>
+              <QueryProvider client={client}>
+                <Page
+                  rename={rename}
+                  updaters={bugs.map((bug, index) => {
+                    return updaterAt(index, bug);
+                  })}
+                />
+              </QueryProvider>
+            </StrictMode>
           );
 
           const shown = () => {

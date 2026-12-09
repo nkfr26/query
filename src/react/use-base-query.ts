@@ -421,13 +421,43 @@ export function useBaseQuery(
     const latest = rendered.map(({ entry, key, slot, snapshot }) => {
       const current = read(entry);
 
+      // a fetch start or clear() made since the render is set outside the transition, as deliver() does for an urgent notification
+      const urgent =
+        (current.fetch !== null || !hasData(current)) &&
+        shouldNotifyListeners(
+          slot,
+          snapshot,
+          withFetchOf(current)(snapshot),
+          select,
+          behaviorOf(entry)
+        );
+
       return {
         entry,
         key,
         snapshot: current,
+        urgent,
         moved: advance(slot, entry, snapshot, current, select),
       };
     });
+
+    const started = new Map(
+      latest.flatMap(({ key, snapshot, urgent }) => {
+        return urgent ? [[key, snapshot] as const] : [];
+      })
+    );
+
+    if (started.size > 0) {
+      setState((previous) => {
+        return previous.map((item) => {
+          const current = started.get(item.key);
+
+          return current === undefined
+            ? item
+            : { key: item.key, snapshot: withFetchOf(current)(item.snapshot) };
+        });
+      });
+    }
 
     const reordered =
       keys !==
@@ -472,6 +502,7 @@ export function useBaseQuery(
     .join("\n");
 
   useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- subscribe() writes the cache changes made since the render to state, as useSyncExternalStore checks for changes when it subscribes
     return subscribe(client[INTERNAL], keyList);
   }, [client, keyList]);
 
