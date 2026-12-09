@@ -482,9 +482,9 @@ export function useBaseQuery(
       });
     }
 
-    for (const [index, { entry, snapshot }] of latest.entries()) {
-      if (isStaleByTime(snapshot, staleTimeAt(index))) {
-        fetch(entry);
+    for (const [index, item] of latest.entries()) {
+      if (isStaleByTime(item.snapshot, staleTimeAt(index))) {
+        fetch(item.entry);
       }
     }
 
