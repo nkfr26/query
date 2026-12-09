@@ -12,6 +12,7 @@
 - RSC を使わないストリーミング SSR に対応する
 - 機能は今必要なものだけにする。持たない機能は、後から足しても今の書き方が壊れない形にしておく。設計判断では、持たない機能ごとに、それがないと書けない場面と今の書き方を書く
 - 使わない機能の処理はバンドルに入れない (バンドルに入る処理の節)
+- React Compiler を使うアプリでも使わないアプリでも、同じに動く。ライブラリは Compiler で事前にコンパイルせずに配る (React Compiler の節)
 
 設計判断では、TanStack Query (main と query-v6)、fate、Solid Router と比べて、同じにした点と変えた点を書く。
 
@@ -1061,7 +1062,7 @@ todoQueries                       ← 根 (名前空間)
   - Apollo は、suspend したコンポーネントがマウントして使うまで、取得の結果を取っておく。使われなければ、取得が終わってから30秒で捨てる。この方法なら、表示までに1秒以上かかっても余分に取得しない。ただし、失敗には使えない。エラーを throw したコンポーネントはマウントしないため。この設計は成功と失敗を1つの規則で扱うため、時間で決める
 - `initialData` は持たない。TanStack の `useSuspenseQuery` は受け付ける。`placeholderData` は、`useSuspenseQuery` と同じく持たない
   - 一覧から詳細を埋めるのは、一覧の `fn` の中で `context.client.set` を使う push だけにする ([TkDodo #17])。一覧を取得した時刻がそのまま詳細の時刻になり、`initialDataUpdatedAt` のような鮮度の指定が要らない
-  - 一覧の要素の型が詳細と違うなど、push を使えない場面もある。詳細を表示するときに一覧のキャッシュから探す pull は、Suspense の fallback の中で `client.get` を読めば書ける。キャッシュに入れる仕組みを2つ持たない
+  - 一覧の要素の型が詳細と違うなど、push を使えない場面もある。詳細を表示するときに一覧のキャッシュから探す pull は、Suspense の fallback の中で `client.get` を読めば書ける。`client.get` はキャッシュの変更を追わないが、fallback を表示した時点の一覧で足りる (React Compiler の節)。キャッシュに入れる仕組みを2つ持たない
 
 ### キャッシュを消す操作
 
@@ -1084,6 +1085,7 @@ todoQueries                       ← 根 (名前空間)
   - ログアウトでは画面を切り替えてから `clear()` する。`clear()` の代わりに、ページを読み込み直してもよい
   - 楽観的な値を持つ `useQuery` は、再取得が終わっても、実行中の Action がすべて終わるまで fallback を表示する。画面を切り替えてから `clear()` すれば、消えたエントリを表示するコンポーネントがないので起きない
     - 例外として、その間にコンポーネントが transition の外で描画し直されると、Action の途中でもキャッシュのデータを表示する。例: 親の state の変更、取得の開始。`clear()` でデータが消えたコンポーネントは、新しく表示したコンポーネントと同じく、描画のたびにキャッシュの最新の値を読むため (キャッシュの変更の届け方の節)。`clear()` の前に始まったミューテーションの楽観的な値は当てない
+      - React Compiler を使うアプリでは、親の state が変わっても、props の変わらない子は描画し直されない。親の state の変更でこの例外が起きるのは、子の props が変わる場合だけ
 - `clear()` の前に始まった取得とミューテーションは、`clear()` の後のキャッシュを変えない。変えると、`clear()` の後のキャッシュに、ログアウトの前のユーザーのデータが混ざる
   - 実行中の取得は中断し、その結果はキャッシュに入れない。中断しないと、`clear()` の後に suspend したコンポーネントが、`clear()` の前に始まった取得を待つ (取得を1つにする規則)。`client.query()` で待っている側には reject を返す
     - TanStack もキャッシュから消すエントリの実行中の取得を中断する (`Query.destroy`)
@@ -1101,6 +1103,7 @@ todoQueries                       ← 根 (名前空間)
     - `select` と使われたプロパティの追跡。前の値と比べて再描画するかを決めるので、書き換えた値は変化として見えない (再描画を減らす仕組みの節)
     - `confirmed` との比較。オブジェクトが同じかどうかで、未確定かどうかを判断する (楽観的更新の節)
   - 書き換えても例外は出ない。同じエントリを表示している別の部品にも、次に描画したときに書き換えが出る。再描画の判断と未確定の印は、書き換えを変化とみなさない
+    - React Compiler を使うアプリでは、次に描画しても書き換えが出ない部分がある。Compiler は、オブジェクトが前と同じなら、そのオブジェクトから作った前の結果を使うため (React Compiler の節)
 - 開発中はキャッシュに入るデータを凍結する (`Object.freeze`)。書き換えようとした場所で例外が出る
   - 凍結するのは、`fn` が返したデータ、`set` で書いたデータ、`receiveQueryData` で受け取ったデータ。普通のオブジェクトと配列を、中までたどって凍結する。`Date` などのほかのオブジェクトは凍結しない。凍結すると、内部の状態を書き換えるクラスが動かなくなるため
   - `set` に渡したオブジェクトも凍結する。キャッシュはそのオブジェクトをそのまま持つので、渡した後にアプリが書き換えると、キャッシュも変わるため
@@ -1126,11 +1129,39 @@ todoQueries                       ← 根 (名前空間)
   - `select` には楽観的な値を渡す。そうしないと、楽観的更新が `select` した値に反映されない
   - 結果にも構造共有をかける。複数のプロパティをオブジェクトで返しても、中身が同じなら再描画されない
   - `confirmed` は `select` の前の値なので、`confirmed` を読むコンポーネントは、エントリのデータが変わるたびに再描画する。`select` で絞った再描画は効かなくなる (楽観的更新の節)
-  - `select` 関数の安定化は、ライブラリでは何もしない。[TkDodo #30] は `useCallback` を勧める。React Compiler があれば自動で安定する
+  - `select` の結果は、データと `select` の関数がどちらも前と同じときだけ使い回す。関数が描画のたびに作り直されると、`select` も描画のたびに呼ばれる。関数の安定化はライブラリでは何もしない。[TkDodo #30] は `useCallback` を勧める。React Compiler を使うアプリでは、Compiler が関数を使い回す (React Compiler の節)
 - `useQueries` は `select` と `combine` を持たない
   - TanStack の `combine` の使い道は2つある。1つ目の「配列の結果を扱いやすい形にまとめる」は要らない。Suspense 前提なので `isPending` をまとめる必要がない。`data` を集めるだけなら、描画の中で `map` すればよい
   - 2つ目の「複数のクエリにまたがる値で再描画を絞る」は書けない。そのため、複数のエントリから計算した値だけを使う画面も、どれかのエントリのデータが変わるたびに再描画する。計算した値が変わらない場合も同じ
 - fate は宣言したフィールドだけを view で受け取る。Solid は読んだ箇所だけを更新する。どちらも、仕組みとして `select` が要らない。この設計は TanStack と同じくレスポンスを丸ごとキャッシュするので、`select` で絞る
+
+### React Compiler
+
+- アプリが React Compiler を使っても使わなくても、同じに動く。`useQuery` を使うコンポーネントに `"use no memo"` は要らない
+  - Compiler はコンポーネントとフックを、前の描画と値が同じなら前の結果を使う形に書き換える。値が同じかは、オブジェクトそのものか、描画の中で読むプロパティで比べる
+  - Compiler はフックの戻り値と引数を、書き換わらないものとみなす ([Return values and arguments to Hooks are immutable])。同じオブジェクトのまま中身が変わる値を描画の中で読むと、Compiler は値が変わっていないとみなし、前の結果を使い続ける。React のドキュメントはこの性質を interior mutability と呼び、react-hook-form の `watch` と TanStack Table の `useReactTable` を例に挙げる ([incompatible-library]、[React #33057])
+  - [KAKEHASHI Tech Blog (2026-03)] は、react-hook-form、TanStack Table、TanStack Query の `useInfiniteQuery` で表示が更新されず、`"use no memo"` で Compiler から外した事例を挙げる。TanStack Query については原因を書いていない
+- `useQuery` と `useQueries` は描画のたびに新しい結果のオブジェクトを返す。結果のプロパティはその描画の時点の値で、後から読んでも変わらない。そのため、Compiler がオブジェクトで比べても、プロパティで比べても、前の結果を使い続けることはない
+  - 結果を丸ごと子のコンポーネントに渡しても、子は新しい値で描画される
+  - 使われたプロパティの追跡 (再描画を減らす仕組みの節) も、Compiler がないときと同じに動く。Compiler は比べるために描画のたびにプロパティを読むため
+  - Compiler はイベントハンドラの中でだけ読むプロパティも、比べるために描画の中で読む ([React #35762])。そのため、そのプロパティも追跡され、変わると再描画する。表示は変わらず、再描画が増えるだけ
+    - [React #35762] は読み込み中に `undefined` になる値のプロパティを Compiler が描画の中で読み、TypeError になる不具合。`useQuery` が描画された時点で `data` は必ずあるので、`data` のプロパティでは起きない
+  - 結果のオブジェクトを `useEffect` の依存配列に入れると、描画のたびに effect が動く。依存配列には分割代入した値を入れる。TanStack Query も結果を描画のたびに作り、ESLint のルール `no-unstable-deps` で、結果を依存配列に入れないよう求める
+- `fetchNextPage` と、`useMutation` の `mutate` と `action` は、同じ関数を返し続ける。`fetchNextPage` はエントリとクライアントが変わるまで、`mutate` と `action` はミューテーションの定義とクライアントが変わるまで同じになる。どれも描画に使う値を返さないので、Compiler が関数を使い回しても、古い値は表示されない
+- クライアント (`useQueryClient()` の戻り値) は、同じオブジェクトのまま中のキャッシュが変わる。クライアントとエントリが同じ間、Compiler は描画の中で呼んだ `client.get` の戻り値を使い回す。そのため、キャッシュが変わっても、最初に読んだ値を表示し続ける。キャッシュの変更に合わせて表示を変える値は `useQuery` で読む
+  - Compiler がなくても、描画の中の `client.get` はキャッシュの変更を追わない。ほかの理由で描画し直されたときに読み直すだけ
+  - Suspense の fallback の中の pull (Suspense 前提の節) も `client.get` で書ける
+  - イベントハンドラ、effect、loader の中で呼ぶクライアントのメソッドは、呼んだ時点のキャッシュを使う。Compiler が関数を使い回しても、関数の中の呼び出しは関数を呼んだときに実行される
+- Compiler は `select` に書いた関数を、閉じ込めた値が変わるまで使い回す。`select` の結果は、データと関数が前と同じ間は使い回す (再描画を減らす仕組みの節)。そのため、`select` はデータか閉じ込めた値が変わったときだけ呼ばれる
+  - TanStack Query の `useQueries` には、`combine` の関数が変わらないと、クエリの配列が変わっても前の結果を返す不具合があった ([TanStack #8781])。Compiler は `combine` に書いた関数も使い回すので、Compiler を使うアプリでこの不具合が起きる。この設計は `combine` を持たず (再描画を減らす仕組みの節)、`select` はデータだけから値を作る
+- `useQuery` を包む関数は名前を `use` で始める。始めないと、Compiler はその関数をフックではない関数とみなし、引数が変わらない間は呼び出しを省く。省いた描画では `useQuery` が呼ばれない ([TanStack #9977])
+- ライブラリは Compiler で事前にコンパイルせずに配る。React のドキュメントは、事前にコンパイルすれば Compiler を使わないアプリでもライブラリのコンポーネントが memo 化されるとして、ライブラリに事前のコンパイルを勧める ([Compiling Libraries])
+  - コンパイルしても省ける処理がない。`useQuery` の結果は描画のたびに作るので、Compiler は結果を使い回せない。ライブラリのフックは JSX を返さず、JSX を返すのはアプリの根元に置く `QueryProvider` だけ。アプリのコンポーネントは、アプリの Compiler が memo 化する
+  - `useQuery` は描画の中で、コンポーネントごとに持つオブジェクト (使われたプロパティ、`select` の結果など) を書き換え、キャッシュの最新の値を読む。どちらも Compiler の前提に合わない。Compiler は state に持つオブジェクトとクライアントから読む値を、書き換わらないものとみなす。別の関数の中で書き換えても、Compiler はその書き換えを変化として扱わない。そのため、コンパイルした `useQuery` は、結果を作る処理がほかの理由で描画のたびに作り直されることに頼って正しく動く
+  - バンドルが大きくなる。Compiler は値を比べて前の結果を使い回す処理を足すため。Base UI は事前のコンパイルを試した PR で、バンドルが gzip で約4割増えた ([Base UI PR #3076])
+  - 事前にコンパイルしないことで書けなくなる場面はない。コンパイルしても `useQuery` の結果は使い回せず、Compiler を使わないアプリで省ける描画もないため
+  - React Compiler の作業部会は、アプリは自分のコードだけをコンパイルし、ライブラリのコードはコンパイルしないことを勧める ([React Compiler WG #10])。そのため、ライブラリのコードはコンパイルされない前提で書く
+  - TanStack Query も事前にコンパイルしない。Apollo Client はコンパイルしたフックを `@apollo/client/react/compiled` から別に配る ([Apollo PR #12731])
 
 ### クエリのエラー
 
@@ -1494,3 +1525,14 @@ todoQueries                       ← 根 (名前空間)
 [Providing a fallback for server errors and client-only content]: https://react.dev/reference/react/Suspense#providing-a-fallback-for-server-errors-and-client-only-content
 [High memory consumption on server]: https://tanstack.com/query/latest/docs/framework/react/guides/ssr#high-memory-consumption-on-server
 [I don't know if my optimistic update is pending]: https://react.dev/reference/react/useOptimistic#i-dont-know-if-my-optimistic-update-is-pending
+[Return values and arguments to Hooks are immutable]: https://react.dev/reference/rules/components-and-hooks-must-be-pure#return-values-and-arguments-to-hooks-are-immutable
+[incompatible-library]: https://react.dev/reference/eslint-plugin-react-hooks/lints/incompatible-library
+[Compiling Libraries]: https://react.dev/reference/react-compiler/compiling-libraries
+[React Compiler WG #10]: https://github.com/reactwg/react-compiler/discussions/10 "Library Compatibility"
+[React #33057]: https://github.com/react/react/issues/33057 "[Compiler Bug]: React Compiler breaks most functionality of TanStack Table"
+[React #35762]: https://github.com/react/react/issues/35762 "[Compiler Bug]: Closure dependency cache keys eagerly evaluate property accesses, causing TypeError on nullable objects"
+[TanStack #8781]: https://github.com/TanStack/query/issues/8781 "combine stable reference is not called with correct parameters"
+[TanStack #9977]: https://github.com/TanStack/query/issues/9977 "Page/Component not re rendering with react compiler and query function"
+[Apollo PR #12731]: https://github.com/apollographql/apollo-client/pull/12731 "Ship compiled hooks in .../react/compiled, inline runtime"
+[Base UI PR #3076]: https://github.com/mui/base-ui/pull/3076 "[code-infra] Setup react-compiler"
+[KAKEHASHI Tech Blog (2026-03)]: https://kakehashi-dev.hatenablog.com/entry/2026/03/24/090000 "React Compiler導入で得られた効果と気をつけたいポイント"
