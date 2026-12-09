@@ -372,13 +372,15 @@ export function createQueryClient(
 
     const { settled } = query;
 
-    if (settled.kind === "data" && !("error" in settled)) {
+    if (settled === cached || settled.kind === "empty") {
+      throw fetch.controller.signal.reason;
+    }
+
+    if (!("error" in settled)) {
       return settled.data;
     }
 
-    throw settled === cached || settled.kind === "empty"
-      ? fetch.controller.signal.reason
-      : settled.error;
+    throw settled.error;
   }
 
   function get<T, I>(entry: QueryEntry<T, I>): T | undefined;

@@ -283,6 +283,20 @@ describe("aborting a running fetch", () => {
       undefined,
     ]);
   });
+
+  it("rejects a query that waits across clear even when the shown entry is written right after", async () => {
+    const { fn } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    observe(client, todoQueries.detail(1));
+
+    const detail = client.query(todoQueries.detail(1));
+    client.clear();
+    client.set(todoQueries.detail(1), todo(1, "after clear"));
+
+    await expect(detail).rejects.toThrow(expect.objectContaining({ name: "AbortError" }));
+    expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "after clear"));
+  });
 });
 
 describe("client.invalidate", () => {
@@ -472,6 +486,19 @@ describe("client.remove", () => {
     client.remove(todoQueries.detail(1));
 
     await expect(waiter).resolves.toStrictEqual(todo(1));
+  });
+
+  it("rejects a waiting query with the reason of the aborted fetch when it deletes the entry with its data", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo(1));
+    const waiter = client.query(todoQueries.detail(1));
+
+    client.remove(todoQueries.detail(1));
+
+    await expect(waiter).rejects.toBe(calls[0]?.signal.reason);
+    expect(client.get(todoQueries.detail(1))).toBeUndefined();
   });
 
   it("rejects a waiting query with the reason of the aborted fetch when there is no data", async () => {
