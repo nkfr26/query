@@ -1,4 +1,3 @@
-/* oxlint-disable anti-slop/no-unknown-parameters -- these functions receive thrown values, and they are where those values get parsed */
 import { isHTTPError } from "ky";
 import * as v from "valibot";
 

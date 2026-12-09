@@ -75,7 +75,7 @@ function openPage(): Page {
   });
 
   // SAFETY: the test only passes the value through, whatever the scripts store.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the global object is outside the type system
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const shared = globalThis as { [INBOX]?: Inbox | undefined };
 
   Object.defineProperty(frameWindow, INBOX, {

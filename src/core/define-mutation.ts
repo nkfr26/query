@@ -49,7 +49,6 @@ function matchesAny(scopes: readonly QueryScope[], entry: QueryEntry): boolean {
   });
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- the default receives whatever the mutation's fn threw
 function toErrorByDefault(error: unknown): Error {
   return error instanceof Error
     ? error

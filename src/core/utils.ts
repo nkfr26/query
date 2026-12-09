@@ -2,11 +2,11 @@ import { describeScope } from "./describe-scope.ts";
 import { ENTRY } from "./types.ts";
 import type { DefinitionState, QueryEntry, QueryScope } from "./types.ts";
 
-function hasObjectPrototype<V>(value: V): value is V & object {
+function hasObjectPrototype(value: unknown): value is object {
   return Object.prototype.toString.call(value) === "[object Object]";
 }
 
-function sortKeys<V>(_: string, value: V) {
+function sortKeys(_: string, value: unknown) {
   if (!hasObjectPrototype(value)) {
     return value;
   }
@@ -57,7 +57,6 @@ function isPlainObject(value: unknown): value is PlainObject {
 
 export function replaceEqualDeep<T>(a: T | undefined, b: T, depth?: number): T;
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- structural sharing walks query data of any type
 export function replaceEqualDeep(a: unknown, b: unknown, depth = 0): unknown {
   if (a === b || depth > MAX_DEPTH) {
     return b;
@@ -114,7 +113,6 @@ function replaceEqualObject(a: PlainObject, b: PlainObject, depth: number): Plai
       );
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- the cache holds query data of any type
 function deepFreeze(value: unknown, depth: number) {
   if (
     depth <= MAX_DEPTH &&

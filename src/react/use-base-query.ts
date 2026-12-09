@@ -1,4 +1,3 @@
-/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- the hooks hold data of any entry; useQuery and useQueries give it the entry's type */
 import { startTransition, use, useEffect, useEffectEvent, useOptimistic, useState } from "react";
 
 import type { Prediction } from "../core/optimistic.ts";

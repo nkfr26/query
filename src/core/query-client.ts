@@ -26,7 +26,6 @@ interface QueryErrorContext {
   readonly hasData: boolean;
 }
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- toError receives whatever the mutation's fn threw
 export type ToError<E> = (error: unknown) => E;
 
 interface MutationsOptions {
@@ -41,7 +40,6 @@ export type QueryClientOptions = {
     readonly gcTime?: number;
     readonly refetchOnWindowFocus?: boolean;
     readonly refetchOnReconnect?: boolean;
-    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- query errors reach onError as thrown
     readonly onError?: (error: unknown, context: QueryErrorContext) => void;
   };
 } & (Registered extends true

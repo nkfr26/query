@@ -18,7 +18,6 @@ function isQueue(value: DehydratedState[] | Receiver | undefined): value is Dehy
 }
 
 export interface InjectQueryDataOptions {
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- the serializer receives entries whose data has any type
   readonly serialize?: (value: unknown) => string;
   readonly nonce?: string;
 }
@@ -178,7 +177,7 @@ export function injectQueryData(
 export function receiveQueryData(client: QueryClient): void {
   // SAFETY: only the scripts that injectQueryData writes and this function set the property, and
   // they store either the queued data or a receiver.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the global object is outside the type system
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const inbox = globalThis as Inbox;
   const winStream = inbox[INBOX];
 

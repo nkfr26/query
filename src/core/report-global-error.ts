@@ -1,4 +1,3 @@
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- an app function may throw any value
 export function reportGlobalError(error: unknown): void {
   if (typeof reportError !== "undefined") {
     reportError(error);
