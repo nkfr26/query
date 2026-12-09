@@ -197,11 +197,6 @@
       "note": "src/core/utils.ts:16 relational-operator. sortKeys: the keys of one object are distinct, so `a < b` and `a <= b` agree"
     },
     {
-      "review_key": "9596ddb1ae4a7df5",
-      "verdict": "equivalent",
-      "note": "src/react/use-base-query.ts:436 optional-chaining. subscribe: the lengths are compared first, so latest[index] exists for every index of state"
-    },
-    {
       "review_key": "47ce2fcd7741a442",
       "verdict": "equivalent",
       "note": "src/core/define-mutation.ts:143 string-literal. invalidateAfter: invalidateQueries compares the action only with \"skip\" and \"await\", so any other tag invalidates without waiting"

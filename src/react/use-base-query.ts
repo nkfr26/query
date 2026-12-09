@@ -390,7 +390,7 @@ export function useBaseQuery(
     return entries[index]?.staleTime ?? client[INTERNAL].staleTime;
   });
 
-  const subscribe = useEffectEvent(({ observe }: QueryClientInternals) => {
+  const subscribe = useEffectEvent(({ observe }: QueryClientInternals, keys: string) => {
     const unobserves = rendered.map(({ entry, key, slot }, index) => {
       return observe(entry, {
         deliver: (snapshot, urgent) => {
@@ -431,10 +431,12 @@ export function useBaseQuery(
     });
 
     const reordered =
-      state.length !== latest.length ||
-      state.some(({ key }, index) => {
-        return key !== latest[index]?.key;
-      });
+      keys !==
+      state
+        .map(({ key }) => {
+          return key;
+        })
+        .join("\n");
 
     if (
       reordered ||
@@ -471,8 +473,7 @@ export function useBaseQuery(
     .join("\n");
 
   useEffect(() => {
-    return subscribe(client[INTERNAL]);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the entries are new objects on every render, so their keys decide when to observe again
+    return subscribe(client[INTERNAL], keyList);
   }, [client, keyList]);
 
   const generation = clears();
