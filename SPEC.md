@@ -1142,8 +1142,7 @@ todoQueries                       ← 根 (名前空間)
 
 - アプリが React Compiler を使っても使わなくても、同じに動く。`useQuery` を使うコンポーネントに `"use no memo"` は要らない
   - Compiler はコンポーネントとフックを、前の描画と値が同じなら前の結果を使う形に書き換える。値が同じかは、オブジェクトそのものか、描画の中で読むプロパティで比べる
-  - Compiler はフックの戻り値と引数を、書き換わらないものとみなす ([Return values and arguments to Hooks are immutable])。同じオブジェクトのまま中身が変わる値を描画の中で読むと、Compiler は値が変わっていないとみなし、前の結果を使い続ける。React のドキュメントはこの性質を interior mutability と呼び、react-hook-form の `watch` と TanStack Table の `useReactTable` を例に挙げる ([incompatible-library]、[React #33057])
-  - [KAKEHASHI Tech Blog (2026-03)] は、react-hook-form、TanStack Table、TanStack Query の `useInfiniteQuery` で表示が更新されず、`"use no memo"` で Compiler から外した事例を挙げる。TanStack Query については原因を書いていない
+  - Compiler はフックの戻り値と引数を、書き換わらないものとみなす ([Return values and arguments to Hooks are immutable])。同じオブジェクトのまま中身が変わる値を描画の中で読むと、Compiler は値が変わっていないとみなし、前の結果を使い続ける。React のドキュメントはこの性質を interior mutability と呼ぶ ([incompatible-library])
 - `useQuery` と `useQueries` は描画のたびに新しい結果のオブジェクトを返す。結果のプロパティはその描画の時点の値で、後から読んでも変わらない。そのため、Compiler がオブジェクトで比べても、プロパティで比べても、前の結果を使い続けることはない
   - 結果を丸ごと子のコンポーネントに渡しても、子は新しい値で描画される
   - 使われたプロパティの追跡 (再描画を減らす仕組みの節) も、Compiler がないときと同じに動く。Compiler は比べるために描画のたびにプロパティを読むため
@@ -1156,15 +1155,14 @@ todoQueries                       ← 根 (名前空間)
   - Suspense の fallback の中の pull (Suspense 前提の節) も `client.get` で書ける
   - イベントハンドラ、effect、loader の中で呼ぶクライアントのメソッドは、呼んだ時点のキャッシュを使う。Compiler が関数を使い回しても、関数の中の呼び出しは関数を呼んだときに実行される
 - Compiler は `select` に書いた関数を、閉じ込めた値が変わるまで使い回す。`select` の結果は、データと関数が前と同じ間は使い回す (再描画を減らす仕組みの節)。そのため、`select` はデータか閉じ込めた値が変わったときだけ呼ばれる
-  - TanStack Query の `useQueries` には、`combine` の関数が変わらないと、クエリの配列が変わっても前の結果を返す不具合があった ([TanStack #8781])。Compiler は `combine` に書いた関数も使い回すので、Compiler を使うアプリでこの不具合が起きる。この設計は `combine` を持たず (再描画を減らす仕組みの節)、`select` はデータだけから値を作る
 - `useQuery` を包む関数は名前を `use` で始める。始めないと、Compiler はその関数をフックではない関数とみなし、引数が変わらない間は呼び出しを省く。省いた描画では `useQuery` が呼ばれない ([TanStack #9977])
 - ライブラリは Compiler で事前にコンパイルせずに配る。React のドキュメントは、事前にコンパイルすれば Compiler を使わないアプリでもライブラリのコンポーネントが memo 化されるとして、ライブラリに事前のコンパイルを勧める ([Compiling Libraries])
   - コンパイルしても省ける処理がない。`useQuery` の結果は描画のたびに作るので、Compiler は結果を使い回せない。ライブラリのフックは JSX を返さず、JSX を返すのはアプリの根元に置く `QueryProvider` だけ。アプリのコンポーネントは、アプリの Compiler が memo 化する
   - `useQuery` は描画の中で、コンポーネントごとに持つ `select` の結果を書き換え、キャッシュの最新の値を読む。どちらも Compiler の前提に合わない。Compiler は state に持つオブジェクトとクライアントから読む値を、書き換わらないものとみなす。別の関数の中で書き換えても、Compiler はその書き換えを変化として扱わない。そのため、コンパイルした `useQuery` は、結果を作る処理がほかの理由で描画のたびに作り直されることに頼って正しく動く
-  - バンドルが大きくなる。Compiler は値を比べて前の結果を使い回す処理を足すため。Base UI は事前のコンパイルを試した PR で、バンドルが gzip で約4割増えた ([Base UI PR #3076])
+  - バンドルが大きくなる。Compiler は値を比べて前の結果を使い回す処理を足すため。このライブラリをコンパイルすると、バンドルを minify して gzip にした大きさは、`useQuery` だけを使うアプリで約800バイト (約15%)、ライブラリ全体で約900バイト (約11%) 増える
   - 事前にコンパイルしないことで書けなくなる場面はない。コンパイルしても `useQuery` の結果は使い回せず、Compiler を使わないアプリで省ける描画もないため
   - React Compiler の作業部会は、アプリは自分のコードだけをコンパイルし、ライブラリのコードはコンパイルしないことを勧める ([React Compiler WG #10])。そのため、ライブラリのコードはコンパイルされない前提で書く
-  - TanStack Query も事前にコンパイルしない。Apollo Client はコンパイルしたフックを `@apollo/client/react/compiled` から別に配る ([Apollo PR #12731])
+  - TanStack Query も事前にコンパイルしない
 
 ### クエリのエラー
 
@@ -1532,10 +1530,5 @@ todoQueries                       ← 根 (名前空間)
 [incompatible-library]: https://react.dev/reference/eslint-plugin-react-hooks/lints/incompatible-library
 [Compiling Libraries]: https://react.dev/reference/react-compiler/compiling-libraries
 [React Compiler WG #10]: https://github.com/reactwg/react-compiler/discussions/10 "Library Compatibility"
-[React #33057]: https://github.com/react/react/issues/33057 "[Compiler Bug]: React Compiler breaks most functionality of TanStack Table"
 [React #35762]: https://github.com/react/react/issues/35762 "[Compiler Bug]: Closure dependency cache keys eagerly evaluate property accesses, causing TypeError on nullable objects"
-[TanStack #8781]: https://github.com/TanStack/query/issues/8781 "combine stable reference is not called with correct parameters"
 [TanStack #9977]: https://github.com/TanStack/query/issues/9977 "Page/Component not re rendering with react compiler and query function"
-[Apollo PR #12731]: https://github.com/apollographql/apollo-client/pull/12731 "Ship compiled hooks in .../react/compiled, inline runtime"
-[Base UI PR #3076]: https://github.com/mui/base-ui/pull/3076 "[code-infra] Setup react-compiler"
-[KAKEHASHI Tech Blog (2026-03)]: https://kakehashi-dev.hatenablog.com/entry/2026/03/24/090000 "React Compiler導入で得られた効果と気をつけたいポイント"
