@@ -40,6 +40,16 @@ export default defineConfig({
       },
       {
         extends: true,
+        plugins: [reactCompiler({ include: /\/(?:src|tests)\/.+\.tsx?$/u })],
+        test: {
+          name: "react-compiler-library",
+          include: ["tests/react/**/*.test.{ts,tsx}"],
+          environment: "happy-dom",
+          setupFiles: ["tests/support/setup.ts", "tests/react/vitest.setup.ts"],
+        },
+      },
+      {
+        extends: true,
         test: {
           name: "browser",
           include: ["tests/browser/**/*.test.{ts,tsx}"],
