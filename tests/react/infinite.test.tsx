@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { Suspense, useState, useTransition } from "react";
+import { Suspense, useLayoutEffect, useState, useTransition } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
@@ -403,6 +403,70 @@ describe("infinite queries in useQuery", () => {
     });
 
     expect(seen.size).toBe(1);
+  });
+
+  it("keeps the fetchNextPage of an entry in useQueries while another entry changes, which gets a new one", async () => {
+    const feeds = defineQueries("feeds", {
+      feed: infinite({
+        fn: async (name: string, { pageParam }: { readonly pageParam: number }) => {
+          await sleep(5);
+
+          return { items: [`${name}${pageParam}`], next: null };
+        },
+        initialPageParam: 0,
+        getNextPageParam: ({ lastPage }) => {
+          return lastPage.next;
+        },
+      }),
+    });
+
+    const seen = new Set<() => Promise<void>>();
+    const changed = new Set<unknown>();
+
+    function Feeds() {
+      const [other, setOther] = useState("b");
+      const [, startTransition] = useTransition();
+      const [first, second] = useQueries([feeds.feed("a"), feeds.feed(other)]);
+
+      // a render that React throws away may hold functions that no commit shows
+      useLayoutEffect(() => {
+        seen.add(first.fetchNextPage);
+        changed.add(second.fetchNextPage);
+      });
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            startTransition(() => {
+              setOther("c");
+            });
+          }}
+        >
+          {second.data.pages[0]?.items.join("")}
+        </button>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={createTestClient()}>
+        <Suspense>
+          <Feeds />
+        </Suspense>
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toBe("b0");
+    });
+
+    container.querySelector("button")?.click();
+    await vi.waitFor(() => {
+      expect(container.textContent).toBe("c0");
+    });
+
+    expect(seen.size).toBe(1);
+    expect([...changed]).toStrictEqual([expect.any(Function), expect.any(Function)]);
   });
 
   it("fetches the next page into the client that the QueryProvider holds now", async () => {

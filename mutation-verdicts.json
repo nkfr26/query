@@ -177,14 +177,54 @@
       "note": "src/core/utils.ts:122 negate-condition. deepFreeze: skipping frozen objects only saves work on objects deepFreeze froze, whose insides it already froze. It differs only for an object the app froze shallowly before handing it over; the mutant then freezes its insides too (accepted, see INVARIANTS.md S3)"
     },
     {
-      "review_key": "7a2df04691a60b83",
+      "review_key": "ea2a250d262ae2b6",
       "verdict": "equivalent",
-      "note": "src/react/use-base-query.ts:220 negate-condition. shouldNotifyListeners: a delivered snapshot without data always schedules a render through the other half of the condition, and that render reads the cache instead of the delivered snapshot, so a later change needs no render of its own"
+      "note": "src/react/use-base-query.ts:264 negate-condition. shouldNotifyListeners: a delivered snapshot without data always schedules a render through the other half of the condition, and that render reads the cache instead of the delivered snapshot, so a later change needs no render of its own. changeOf passes the shown snapshot, which always has data"
     },
     {
-      "review_key": "fe70f3182808b7ad",
+      "review_key": "2f8d0b5207f83e93",
       "verdict": "equivalent",
-      "note": "src/react/use-base-query.ts:221 relational-operator. shouldNotifyListeners: a snapshot without data meets itself here only when the urgent and the following ordinary delivery of the same notification carry the same snapshot; re-rendering then shows the same thing"
+      "note": "src/react/use-base-query.ts:265 relational-operator. shouldNotifyListeners: a snapshot without data meets itself here only when the urgent and the following ordinary delivery of the same notification carry the same snapshot; re-rendering then shows the same thing. changeOf passes the shown snapshot, which has data, so it is never the same object as one without data"
+    },
+    {
+      "review_key": "b2c528894d405ead",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:375 negate-condition. publishTracked: with no newly read property, changeOf finds a change only when the delivered snapshot has no data. The observer has already set that snapshot outside the transition, because a change from data to no data is delivered whatever the component reads. Setting it again shows the same"
+    },
+    {
+      "review_key": "3f74a922191d540e",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:375 relational-operator. publishTracked: with no newly read property, changeOf finds a change only when the delivered snapshot has no data. The observer has already set that snapshot outside the transition, because a change from data to no data is delivered whatever the component reads. Setting it again shows the same"
+    },
+    {
+      "review_key": "cb0bccbfe576e16d",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:375 relational-operator. publishTracked: a length is never negative, so `> 0` and `!= 0` agree"
+    },
+    {
+      "review_key": "7f4774cef23fa2de",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:321 relational-operator. setUrgent: a Map size is never negative, so `> 0` and `!= 0` agree"
+    },
+    {
+      "review_key": "97525d85691a1baf",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:344 relational-operator. setMoved: a Map size is never negative, so `> 0` and `!= 0` agree"
+    },
+    {
+      "review_key": "214f9d96d26ad1cb",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:382 negate-condition. pruneSlots: dropping the slots of keys that left only frees memory. A key that comes back is not in state until subscribe sets it, so publish finds no item to update before then, and subscribe overwrites the delivered snapshot of an old slot"
+    },
+    {
+      "review_key": "477581cb70ca0579",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:383 relational-operator. pruneSlots: dropping the slots of keys that left only frees memory. A key that comes back is not in state until subscribe sets it, so publish finds no item to update before then, and subscribe overwrites the delivered snapshot of an old slot"
+    },
+    {
+      "review_key": "6a3812735f9c0a8e",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:386 removed-call. pruneSlots: dropping the slots of keys that left only frees memory. A key that comes back is not in state until subscribe sets it, so publish finds no item to update before then, and subscribe overwrites the delivered snapshot of an old slot"
     },
     {
       "review_key": "fe276cd04f446074",

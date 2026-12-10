@@ -490,6 +490,50 @@ describe("re-rendering", () => {
     expect(commits).toStrictEqual({ data: 1, fetching: 3 });
   });
 
+  it("renders a component again when a property that it read in an event handler changes", async () => {
+    const refetch = Promise.withResolvers<Todo>();
+
+    const todoQueries = defineQueries("todos", {
+      detail: async (_id: number) => {
+        return await refetch.promise;
+      },
+    });
+
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo("Do Laundry"));
+    const clicks: boolean[] = [];
+
+    function Refresh() {
+      const result = useQuery(todoQueries.detail(1));
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            clicks.push(result.isFetching);
+          }}
+        >
+          {result.data.title}
+        </button>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <Refresh />
+      </QueryProvider>
+    );
+
+    await sleep(20);
+    container.querySelector("button")?.click();
+    void client.invalidate(todoQueries.detail(1));
+    await sleep(20);
+    container.querySelector("button")?.click();
+    refetch.resolve(todo("Do Laundry"));
+
+    expect(clicks).toStrictEqual([false, true]);
+  });
+
   it("renders a component that reads only isFetching again after clear(), so it fetches anew", async () => {
     const { fn, todoQueries } = scripted(todo("Do Laundry"), todo("Buy Milk"));
     const client = createTestClient();
@@ -622,6 +666,44 @@ describe("re-rendering", () => {
     });
 
     expect(pickTitle).toHaveBeenCalledTimes(calls);
+  });
+
+  it("renders an inline select that returns a new object on every call", async () => {
+    const { todoQueries } = scripted(todo("Do Laundry"));
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo("Do Laundry"));
+
+    function Title() {
+      const [clicks, setClicks] = useState(0);
+
+      const { data } = useQuery({
+        ...todoQueries.detail(1),
+        select: (item: Todo) => {
+          return { title: item.title, seenAt: new Date(0) };
+        },
+      });
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            setClicks(clicks + 1);
+          }}
+        >
+          {`${data.title} ${clicks}`}
+        </button>
+      );
+    }
+
+    const view = show(client, <Title />);
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do Laundry 0");
+    });
+
+    view.retry();
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("Do Laundry 1");
+    });
   });
 
   it("runs a new select on the same data", async () => {

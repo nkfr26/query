@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { ErrorBoundary } from "react-error-boundary";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { INTERNAL } from "../../src/core/types.ts";
 import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
 import type { QueryClient, QueryEntry, QueryResult } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
@@ -421,8 +422,6 @@ describe("a component, for any cache change between its render and its subscript
           clear: once(() => {
             client.clear();
           }),
-          // a failure is not stale for a second, so the subscription starts no refetch, whose
-          // fetch start would also show the clear() at once
           fail: once(() => {
             client.clear();
 
@@ -432,6 +431,8 @@ describe("a component, for any cache change between its render and its subscript
             }
           }),
         };
+
+        const fetches = { start: 1, set: 1, clear: 2, fail: 2 };
 
         const during = {
           start: ["A fetching", "Z idle"],
@@ -466,6 +467,7 @@ describe("a component, for any cache change between its render and its subscript
           };
 
           await sleep(30);
+          expect(calls).toHaveLength(fetches[kind]);
           expect(shown()).toStrictEqual(during[kind]);
 
           endAction();
@@ -480,6 +482,234 @@ describe("a component, for any cache change between its render and its subscript
         });
       }),
       { numRuns: 8, examples: [["start"], ["set"], ["clear"], ["fail"]] }
+    );
+  }, 180_000);
+});
+
+const properties = ["data", "isFetching", "error"] as const;
+
+type Property = (typeof properties)[number];
+
+type Read =
+  | { readonly kind: "invalidate" }
+  | { readonly kind: "resolve"; readonly letter: string }
+  | { readonly kind: "fail" }
+  | { readonly kind: "set"; readonly letter: string }
+  | { readonly kind: "read"; readonly property: Property };
+
+const reads: fc.Arbitrary<Read[]> = fc.array(
+  fc.oneof(
+    fc.record({ kind: fc.constant("invalidate") }),
+    fc.record({ kind: fc.constant("resolve"), letter }),
+    fc.record({ kind: fc.constant("fail") }),
+    fc.record({ kind: fc.constant("set"), letter }),
+    fc.record({ kind: fc.constant("read"), property: fc.constantFrom(...properties) })
+  ),
+  { minLength: 1, maxLength: 10 }
+);
+
+function describeValue(value: unknown): string {
+  return value instanceof Error ? value.message : String(value);
+}
+
+function toggled(read: readonly Property[], property: Property): readonly Property[] {
+  return read.includes(property)
+    ? read.filter((other) => {
+        return other !== property;
+      })
+    : [...read, property];
+}
+
+function Reader({
+  entry,
+  steady,
+  read,
+}: {
+  readonly entry: QueryEntry<string>;
+  readonly steady: QueryEntry<string>;
+  readonly read: readonly Property[];
+}) {
+  const [result, other] = useQueries([entry, steady]);
+
+  return (
+    <>
+      <p>
+        {read
+          .map((property) => {
+            return `${property}=${describeValue(result[property])}`;
+          })
+          .join(" ")}
+      </p>
+      <p>{other.data}</p>
+    </>
+  );
+}
+
+function Reading({
+  entry,
+  steady,
+}: {
+  readonly entry: QueryEntry<string>;
+  readonly steady: QueryEntry<string>;
+}) {
+  const [read, setRead] = useState<readonly Property[]>(["data"]);
+
+  return (
+    <>
+      <Suspense fallback={<p>loading</p>}>
+        <Reader entry={entry} steady={steady} read={read} />
+      </Suspense>
+      {properties.map((property) => {
+        return (
+          <button
+            key={property}
+            type="button"
+            title={property}
+            onClick={() => {
+              setRead(toggled(read, property));
+            }}
+          >
+            {property}
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+describe("a component that starts to read a property, for any changes made while it did not read it", () => {
+  it("shows the newest cache in every property it reads", async () => {
+    await fc.assert(
+      fc.asyncProperty(reads, async (sequence) => {
+        const { calls, letters } = controlledQueries();
+        const client = createTestClient();
+        const entry = letters.letter(1);
+        client.set(entry, "A");
+        const steady = letters.letter(2);
+        client.set(steady, "Z");
+        let read: readonly Property[] = ["data"];
+
+        const container = mount(
+          <QueryProvider client={client}>
+            <Reading entry={entry} steady={steady} />
+          </QueryProvider>
+        );
+
+        const newest = () => {
+          const { settled, fetch } = client[INTERNAL].read(entry);
+
+          const values = {
+            data: client.get(entry),
+            isFetching: fetch !== null,
+            error: "error" in settled ? settled.error : undefined,
+          };
+
+          return read
+            .map((property) => {
+              return `${property}=${describeValue(values[property])}`;
+            })
+            .join(" ");
+        };
+
+        const showsNewest = async () => {
+          await vi.waitFor(
+            () => {
+              expect(container.querySelector("p")?.textContent).toBe(newest());
+            },
+            { timeout: 2000 }
+          );
+        };
+
+        try {
+          await showsNewest();
+
+          await inOrder(sequence.values(), async (step) => {
+            if (step.kind === "invalidate") {
+              void client.invalidate(entry);
+            } else if (step.kind === "resolve") {
+              calls.at(-1)?.resolve(step.letter);
+            } else if (step.kind === "fail") {
+              calls.at(-1)?.reject(new Error("offline"));
+            } else if (step.kind === "set") {
+              client.set(entry, step.letter);
+            } else {
+              read = toggled(read, step.property);
+              container.querySelector<HTMLElement>(`button[title="${step.property}"]`)?.click();
+            }
+
+            await showsNewest();
+          });
+        } finally {
+          unmountAll();
+
+          for (const call of calls) {
+            call.resolve("Z");
+          }
+        }
+      }),
+      {
+        numRuns: 30,
+        examples: [
+          [[{ kind: "invalidate" }, { kind: "read", property: "isFetching" }]],
+          [[{ kind: "invalidate" }, { kind: "fail" }, { kind: "read", property: "error" }]],
+        ],
+      }
+    );
+  }, 180_000);
+});
+
+type Before = "start" | "fail";
+
+describe("a component that starts to read a property during an Action, for any change made before", () => {
+  it("shows a fetch start at once, and other changes once the Action ends", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.constantFrom<Before>("start", "fail"), async (kind) => {
+        const { calls, letters } = controlledQueries();
+        const client = createTestClient();
+        const entry = letters.letter(1);
+        client.set(entry, "A");
+        const steady = letters.letter(2);
+        client.set(steady, "Z");
+
+        const property = { start: "isFetching", fail: "error" } as const;
+        const during = { start: "data=A isFetching=true", fail: "data=A error=undefined" };
+        const after = { start: "data=B isFetching=false", fail: "data=A error=offline" };
+
+        await duringAction(async (endAction) => {
+          const container = mount(
+            <QueryProvider client={client}>
+              <Reading entry={entry} steady={steady} />
+            </QueryProvider>
+          );
+
+          const shown = () => {
+            return container.querySelector("p")?.textContent;
+          };
+
+          await vi.waitFor(() => {
+            expect(shown()).toBe("data=A");
+          });
+
+          void client.invalidate(entry);
+
+          if (kind === "fail") {
+            calls.at(-1)?.reject(new Error("offline"));
+          }
+
+          await sleep(20);
+          container.querySelector<HTMLElement>(`button[title="${property[kind]}"]`)?.click();
+          await sleep(20);
+          expect(shown()).toBe(during[kind]);
+
+          endAction();
+          calls.at(-1)?.resolve("B");
+
+          await vi.waitFor(() => {
+            expect(shown()).toBe(after[kind]);
+          });
+        });
+      }),
+      { numRuns: 4, examples: [["start"], ["fail"]] }
     );
   }, 180_000);
 });
