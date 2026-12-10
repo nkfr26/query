@@ -6,13 +6,7 @@ import { createRoot } from "react-dom/client";
 import { ErrorBoundary } from "react-error-boundary";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  defineQueries,
-  QueryProvider,
-  useQueries,
-  useQuery,
-  useQueryClient,
-} from "../../src/index.ts";
+import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
 import type { QueryClient, QueryEntry, QueryResult } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
@@ -54,12 +48,18 @@ interface Commit {
   readonly read: string | undefined;
 }
 
-function Status({ entry }: { readonly entry: Parameters<typeof useQuery<string>>[0] }) {
+// renders is a prop, so that a parent render reaches Status also when React Compiler memoizes it
+function Status({
+  entry,
+  renders,
+}: {
+  readonly entry: Parameters<typeof useQuery<string>>[0];
+  readonly renders: number;
+}) {
   const { data, isFetching } = useQuery(entry);
-  const read = useQueryClient().get(entry);
 
   return (
-    <p title={isFetching ? "fetching" : "idle"} data-read={read ?? ""}>
+    <p title={isFetching ? "fetching" : "idle"} data-renders={renders}>
       {data}
     </p>
   );
@@ -68,9 +68,11 @@ function Status({ entry }: { readonly entry: Parameters<typeof useQuery<string>>
 function Screen({
   entry,
   action,
+  onStatusRender,
 }: {
   readonly entry: Parameters<typeof useQuery<string>>[0];
   readonly action: Promise<undefined>;
+  readonly onStatusRender: () => void;
 }) {
   const [, startUpload] = useTransition();
   const [renders, setRenders] = useState(0);
@@ -78,7 +80,9 @@ function Screen({
   return (
     <>
       <Suspense fallback={<p>loading</p>}>
-        <Status entry={entry} />
+        <Profiler id="status" onRender={onStatusRender}>
+          <Status entry={entry} renders={renders} />
+        </Profiler>
       </Suspense>
       <button
         type="button"
@@ -109,20 +113,35 @@ function render(client: QueryClient, entry: Parameters<typeof useQuery<string>>[
   document.body.append(container);
   const root = createRoot(container);
 
+  const shown = () => {
+    return [...container.querySelectorAll("p")].find((element) => {
+      return element.style.display !== "none";
+    });
+  };
+
   root.render(
     <StrictMode>
       <QueryProvider client={client}>
         <Profiler
           id="commits"
           onRender={() => {
-            const shown = [...container.querySelectorAll("p")].find((element) => {
-              return element.style.display !== "none";
-            });
-
-            commits.push({ shown: shown?.textContent ?? "", read: shown?.dataset["read"] });
+            commits.push({ shown: shown()?.textContent ?? "", read: undefined });
           }}
         >
-          <Screen entry={entry} action={action.promise} />
+          <Screen
+            entry={entry}
+            action={action.promise}
+            onStatusRender={() => {
+              const element = shown();
+
+              // the cache is read when Status commits, since React Compiler reuses a client.get
+              // from its render; a commit that does not render Status keeps what it showed
+              commits.push({
+                shown: element?.textContent ?? "",
+                read: element?.hasAttribute("title") === true ? client.get(entry) : undefined,
+              });
+            }}
+          />
         </Profiler>
       </QueryProvider>
     </StrictMode>
@@ -160,45 +179,49 @@ describe("a component whose data clear() removed during an Action, for any later
         client.set(entry, "A");
         const screen = render(client, entry);
 
-        await vi.waitFor(() => {
-          expect(screen.commits.at(-1)?.shown).toBe("A");
-        });
-        screen.upload();
-        await sleep(20);
-        client.clear();
-        await sleep(20);
-        const cleared = screen.commits.length;
-
-        await inOrder(sequence.values(), async (step) => {
-          if (step.kind === "resolve") {
-            calls.at(-1)?.resolve(step.letter);
-          } else if (step.kind === "invalidate") {
-            void client.invalidate(entry);
-          } else if (step.kind === "set") {
-            client.set(entry, step.letter);
-          } else {
-            screen.rerender();
-          }
-
+        try {
+          await vi.waitFor(() => {
+            expect(screen.commits.at(-1)?.shown).toBe("A");
+          });
+          screen.upload();
           await sleep(20);
-        });
+          client.clear();
+          await sleep(20);
+          const cleared = screen.commits.length;
 
-        expect(
-          screen.commits.slice(cleared).filter(({ shown, read }) => {
-            return read !== undefined && shown !== read;
-          })
-        ).toStrictEqual([]);
+          await inOrder(sequence.values(), async (step) => {
+            if (step.kind === "resolve") {
+              calls.at(-1)?.resolve(step.letter);
+            } else if (step.kind === "invalidate") {
+              void client.invalidate(entry);
+            } else if (step.kind === "set") {
+              client.set(entry, step.letter);
+            } else {
+              screen.rerender();
+            }
 
-        screen.endAction();
+            await sleep(20);
+          });
 
-        await vi.waitFor(() => {
-          expect(screen.commits.at(-1)?.shown).toBe(client.get(entry) ?? "loading");
-        });
+          expect(
+            screen.commits.slice(cleared).filter(({ shown, read }) => {
+              return read !== undefined && shown !== read;
+            })
+          ).toStrictEqual([]);
 
-        screen.unmount();
+          screen.endAction();
 
-        for (const call of calls) {
-          call.resolve("Z");
+          await vi.waitFor(() => {
+            expect(screen.commits.at(-1)?.shown).toBe(client.get(entry) ?? "loading");
+          });
+        } finally {
+          // a running Action delays every transition, including those of the next run
+          screen.endAction();
+          screen.unmount();
+
+          for (const call of calls) {
+            call.resolve("Z");
+          }
         }
       }),
       {

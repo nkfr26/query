@@ -41,8 +41,8 @@ function textOf(element: HTMLElement): string {
 
 export function CommitLog({
   log,
-  selector = "p",
-  describe = textOf,
+  selector,
+  describe,
   children,
 }: {
   readonly log: string[];
@@ -56,13 +56,13 @@ export function CommitLog({
     <Profiler
       id="commits"
       onRender={() => {
-        const shown = [...(ref.current?.querySelectorAll<HTMLElement>(selector) ?? [])].filter(
-          (element) => {
-            return element.style.display !== "none";
-          }
-        );
+        const shown = [
+          ...(ref.current?.querySelectorAll<HTMLElement>(selector ?? "p") ?? []),
+        ].filter((element) => {
+          return element.style.display !== "none";
+        });
 
-        log.push(shown.map(describe).join(" | "));
+        log.push(shown.map(describe ?? textOf).join(" | "));
       }}
     >
       <div ref={ref}>{children}</div>

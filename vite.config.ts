@@ -7,6 +7,8 @@ import vitest from "ultracite/oxlint/vitest";
 import { defineConfig } from "vite-plus";
 import { playwright } from "vite-plus/test/browser-playwright";
 
+import { reactCompiler } from "./tests/support/react-compiler.ts";
+
 const jsPlugins = selectJsPlugins(["react-doctor"]);
 
 export default defineConfig({
@@ -21,6 +23,16 @@ export default defineConfig({
         extends: true,
         test: {
           name: "dom",
+          include: ["tests/react/**/*.test.{ts,tsx}"],
+          environment: "happy-dom",
+          setupFiles: ["tests/support/setup.ts", "tests/react/vitest.setup.ts"],
+        },
+      },
+      {
+        extends: true,
+        plugins: [reactCompiler()],
+        test: {
+          name: "react-compiler",
           include: ["tests/react/**/*.test.{ts,tsx}"],
           environment: "happy-dom",
           setupFiles: ["tests/support/setup.ts", "tests/react/vitest.setup.ts"],

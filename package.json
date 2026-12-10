@@ -39,6 +39,7 @@
     "audit": "vp run coverage && fallow audit --base main --coverage .fallow/coverage/coverage-final.json"
   },
   "devDependencies": {
+    "@babel/core": "^8.1.5",
     "@formisch/react": "^1.2.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
@@ -49,6 +50,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitest/browser-playwright": "5.1.0",
     "@vitest/coverage-v8": "5.1.0",
+    "babel-plugin-react-compiler": "^1.0.0",
     "fallow": "^3.47.0",
     "fast-check": "^4.11.0",
     "happy-dom": "^21.0.4",
