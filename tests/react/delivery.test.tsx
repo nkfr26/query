@@ -1,10 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { startTransition, Suspense, useState, useTransition } from "react";
+import { startTransition, Suspense, useLayoutEffect, useState, useTransition } from "react";
+import { ErrorBoundary } from "react-error-boundary";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
-import type { QueryClient } from "../../src/index.ts";
+import type { QueryClient, QueryEntry, QueryResult } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { CommitLog, mount } from "../support/mount.tsx";
 
@@ -74,6 +75,35 @@ function waitBusily(milliseconds: number) {
 
 function BusyRenderFor20ms() {
   waitBusily(20);
+
+  return null;
+}
+
+function textOf(result: QueryResult<string>): string {
+  return `${result.data} ${result.isFetching ? "fetching" : "idle"}`;
+}
+
+function Letters({
+  one,
+  two,
+}: {
+  readonly one: QueryEntry<string>;
+  readonly two: QueryEntry<string>;
+}) {
+  const [left, right] = useQueries([one, two]);
+
+  return (
+    <>
+      <p>{textOf(left)}</p>
+      <p>{textOf(right)}</p>
+    </>
+  );
+}
+
+function Change({ change }: { readonly change: () => void }) {
+  useLayoutEffect(() => {
+    change();
+  }, [change]);
 
   return null;
 }
@@ -526,6 +556,261 @@ describe("delivering cache changes", () => {
 
     await vi.waitFor(() => {
       expect(log).toStrictEqual(["A", "B"]);
+    });
+  });
+
+  it("shows a refetch across multiple roots mounted staggered during an Action", async () => {
+    const { calls, letters } = controlledQueries();
+    const client = createTestClient();
+    const entry = letters.letter(1);
+    client.set(entry, "A");
+    const action = Promise.withResolvers<undefined>();
+    actions.add(action.resolve);
+
+    function LetterStatus() {
+      const { data, isFetching } = useQuery(entry);
+
+      return <p>{`${data} ${isFetching ? "fetching" : "idle"}`}</p>;
+    }
+
+    function UploadButton() {
+      const [, startUpload] = useTransition();
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            startUpload(async () => {
+              await action.promise;
+            });
+          }}
+        >
+          upload
+        </button>
+      );
+    }
+
+    const upload = mount(<UploadButton />);
+    await vi.waitFor(() => {
+      expect(upload.querySelector("button")).not.toBeNull();
+    });
+    upload.querySelector("button")?.click();
+    await sleep(20);
+
+    void client.invalidate(entry);
+
+    const firstRoot = mount(
+      <QueryProvider client={client}>
+        <Suspense fallback={<p>loading</p>}>
+          <LetterStatus />
+        </Suspense>
+      </QueryProvider>
+    );
+
+    await sleep(20);
+
+    const secondRoot = mount(
+      <QueryProvider client={client}>
+        <Suspense fallback={<p>loading</p>}>
+          <LetterStatus />
+          <LetterStatus />
+        </Suspense>
+      </QueryProvider>
+    );
+
+    const shown = () => {
+      return [firstRoot, secondRoot].flatMap((container) => {
+        return [...container.querySelectorAll("p")].map((element) => {
+          return element.textContent;
+        });
+      });
+    };
+
+    await sleep(20);
+    expect(calls).toHaveLength(1);
+    expect(shown()).toStrictEqual(["A fetching", "A fetching", "A fetching"]);
+
+    calls[0]?.resolve("B");
+    action.resolve(undefined);
+
+    await vi.waitFor(() => {
+      expect(shown()).toStrictEqual(["B idle", "B idle", "B idle"]);
+    });
+  });
+
+  it.each(["clear", "fail"] as const)(
+    "suspends at once when %s runs between render and subscription during an Action",
+    async (kind) => {
+      const { calls, letters } = controlledQueries();
+      const client = createTestClient();
+      const first = letters.letter(1);
+      const second = letters.letter(2);
+      client.set(first, "A");
+      client.set(second, "Z");
+      const action = Promise.withResolvers<undefined>();
+      actions.add(action.resolve);
+
+      function UploadButton() {
+        const [, startUpload] = useTransition();
+
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              startUpload(async () => {
+                await action.promise;
+              });
+            }}
+          >
+            upload
+          </button>
+        );
+      }
+
+      let changed = false;
+
+      const change = () => {
+        if (changed) {
+          return;
+        }
+
+        changed = true;
+        client.clear();
+
+        if (kind === "fail") {
+          for (const entry of [first, second]) {
+            client.query(entry).catch(() => {});
+            calls.at(-1)?.reject(new Error("offline"));
+          }
+        }
+      };
+
+      const upload = mount(<UploadButton />);
+      await vi.waitFor(() => {
+        expect(upload.querySelector("button")).not.toBeNull();
+      });
+      upload.querySelector("button")?.click();
+      await sleep(20);
+
+      const container = mount(
+        <QueryProvider client={client}>
+          <ErrorBoundary fallback={<p>failed</p>}>
+            <Suspense fallback={<p>loading</p>}>
+              <Letters one={first} two={second} />
+            </Suspense>
+          </ErrorBoundary>
+          <Change change={change} />
+        </QueryProvider>
+      );
+
+      const shown = () => {
+        return [...container.querySelectorAll("p")].flatMap((element) => {
+          return element.style.display === "none" ? [] : [element.textContent];
+        });
+      };
+
+      await sleep(30);
+      expect(calls).toHaveLength(2);
+      expect(shown()).toStrictEqual(["loading"]);
+
+      action.resolve(undefined);
+
+      await vi.waitFor(() => {
+        for (const call of calls) {
+          call.resolve("C");
+        }
+
+        expect(shown()).toStrictEqual(kind === "clear" ? ["C idle", "C idle"] : ["failed"]);
+      });
+    }
+  );
+
+  it("holds a prior fetch failure when starting to read error during an Action", async () => {
+    const { calls, letters } = controlledQueries();
+    const client = createTestClient();
+    const entry = letters.letter(1);
+    const steady = letters.letter(2);
+    client.set(entry, "A");
+    client.set(steady, "Z");
+    const action = Promise.withResolvers<undefined>();
+    actions.add(action.resolve);
+
+    function Reader({ readError }: { readonly readError: boolean }) {
+      const [result, other] = useQueries([entry, steady]);
+
+      return (
+        <>
+          <p>
+            {readError
+              ? `data=${result.data} error=${result.error instanceof Error ? result.error.message : String(result.error)}`
+              : `data=${result.data}`}
+          </p>
+          <p>{other.data}</p>
+        </>
+      );
+    }
+
+    function Screen() {
+      const [readError, setReadError] = useState(false);
+      const [, startUpload] = useTransition();
+
+      return (
+        <>
+          <Suspense fallback={<p>loading</p>}>
+            <Reader readError={readError} />
+          </Suspense>
+          <button
+            type="button"
+            onClick={() => {
+              startUpload(async () => {
+                await action.promise;
+              });
+            }}
+          >
+            upload
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setReadError(true);
+            }}
+          >
+            error
+          </button>
+        </>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <Screen />
+      </QueryProvider>
+    );
+
+    const shown = () => {
+      return container.querySelector("p")?.textContent;
+    };
+
+    await vi.waitFor(() => {
+      expect(shown()).toBe("data=A");
+    });
+
+    const [uploadButton, errorButton] = container.querySelectorAll("button");
+    uploadButton?.click();
+    await sleep(20);
+
+    void client.invalidate(entry);
+    calls.at(-1)?.reject(new Error("offline"));
+    await sleep(20);
+
+    errorButton?.click();
+    await sleep(20);
+    expect(shown()).toBe("data=A error=undefined");
+
+    action.resolve(undefined);
+
+    await vi.waitFor(() => {
+      expect(shown()).toBe("data=A error=offline");
     });
   });
 });

@@ -1,0 +1,2629 @@
+// @vitest-environment happy-dom
+
+/*
+This oracle owns optimistic updates: what `useQuery` shows as `data` and `confirmed` while
+mutations with `optimistic` run and after they end, which entries a mutation's `optimistic` makes
+it invalidate and wait for, and which errors of the app's updaters it reports. It owns
+`src/core/optimistic.ts#predictionFor`, `src/core/define-mutation.ts#defineMutation`,
+`src/react/use-mutation.ts#useMutation`, the parts of `src/react/use-base-query.ts` that hold and
+apply predictions, and the client's side of them (`src/core/query-client.ts#createQueryClient`).
+
+```tsx
+const { mutate } = useMutation(bump);
+startTransition(async () => {
+  await mutate({ input, optimistic: ({ set }) => { set(itemQueries.item(1), (old) => ({ ...old, value: old.value + 1 })); } });
+});
+// → useQuery(itemQueries.item(1)) shows data.value + 1 at once, and confirmed unchanged;
+// the mutation waits for the refetch of item 1, even outside invalidates and awaits;
+// when it ends, data and confirmed are the refetched value
+```
+
+What does a component show while mutations with `optimistic` run? Its confirmed data with the
+updaters it received applied, in the order the mutations started, until every Action has ended;
+then the server's data, without any updater.
+
+Three parts decide each result. The mutations: each holds its updaters from its start until its
+`fn` fails, or until the refetches of the entries its `set` points to end; until then a component
+that starts to show one of those entries receives them. The components: a component keeps the
+updaters it received, and the data it showed when the Action started, until every Action ends. The
+cache: the server's values arrive through refetches and `updates`, never through an updater.
+
+The laws, from SPEC.md, "楽観的更新" and "ミューテーション":
+
+- Predicted. For every history, while an Action runs, a component shows as `data` the data it
+  showed when the Action started, or when it first committed during it, with the updaters it
+  received applied in the order their mutations started, skipping an updater that throws, and as
+  `confirmed` that data without them ("useOptimistic で持つ"; "updater が受け取る old は…先に始ま
+  ったミューテーションの updater を重ねた値"; "confirmed には、元のデータが入る"; "その updater を当
+  てずに、ミューテーションを続ける").
+- Settled. For every history, once no Action runs, a component shows as `data` and `confirmed` the
+  data in the cache, with no updater ("最後に画面に出るのはいつもサーバーの値"; "失敗しても、Action
+  が終わると React が楽観的な値を消す"; "再取得に失敗したエントリは…楽観的な値を当てる前の値に戻る").
+- Refetches. For every successful mutation, each entry its `set` points to, except those `updates`
+  wrote or removed, is invalidated, and the mutation waits for its refetch, also outside
+  `invalidates` and `awaits` and with a definition's `staleTime: Infinity`; a mutation whose
+  `optimistic` throws gets no such entry; calls through `useActionState` run one at a time; a
+  mutation whose `toError` throws rejects and reaches the caller's Error Boundary ("optimistic の set が指すエントリは、updates が書
+  いたものと消したものを除いて必ず invalidate し、始めた再取得を待つ"; "optimistic…updater がない
+  ので、対象のエントリを必ず invalidate する扱いもしない"; "useActionState は順番待ちの間 Action を呼
+  ばない"; "toError が throw すると…元のエラーのまま Error Boundary に届ける").
+- Reports. For every history, an updater that throws is reported once, when a component first
+  renders it, and an `optimistic` that throws is reported once, when the mutation is called ("同じ
+  updater の報告は1回にする").
+
+How the oracle knows: the model steps the cache, the mutations, the components, and the Action
+through each action, and predicts what each component shows, how many times `fn` was asked for each
+entry, how each mutation's promise settled, and how many errors were reported. The driver renders
+two components and a caller under one `QueryProvider`, calls the real `useMutation`'s `mutate` with
+`optimistic`, and answers each `fn` of the queries and mutations as the history decides.
+
+Limits: time does not pass; components read `data` and `confirmed`; one definition of queries with
+two entries; four definitions of mutations that differ in `invalidates` and `awaits`, called with
+`mutate` inside or outside a transition, or the first through `action` and `useActionState`; no
+mutation is called after one escalated, and none is queued behind one that escalates; no render
+throws to an Error Boundary but the caller's (a fetch without data never fails); after `clear()`
+while an Action runs, or once it shows again during one, a component that showed its entry is not
+checked until the Action ends (with a prediction it keeps its fallback until then, unless React
+renders it outside a transition; whether React renders it again before then depends on how the
+Action started, so the fetches of its entries are not checked either), and reports are not checked
+after any `clear()`; after a mutation escalates while an Action runs, no component and no fetch is checked
+until the Action ends, and reports are not checked again (React recovers from the caller's throw by
+rendering every pending update at once: a component with updates in the Action may show its
+fallback, and the root may hold every render until the Action ends).
+*/
+
+import { differs, oracleProperty, pass, violation } from "@tanstack/oracles";
+import type { Observation, Verdict } from "@tanstack/oracles";
+import * as fc from "fast-check";
+import {
+  act,
+  memo,
+  StrictMode,
+  Suspense,
+  useActionState,
+  useLayoutEffect,
+  useState,
+  useTransition,
+} from "react";
+import type { ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
+import { ErrorBoundary } from "react-error-boundary";
+import { vi } from "vite-plus/test";
+
+import {
+  defineMutation,
+  defineQueries,
+  QueryProvider,
+  useMutation,
+  useQueries,
+  useQuery,
+} from "../../src/index.ts";
+import type { MutationResult, QueryClient, QueryEntry } from "../../src/index.ts";
+import { createTestClient } from "../support/client.ts";
+import { inOrder } from "../support/in-order.ts";
+
+// ---------------------------------------------------------------------------------------------
+// Histories
+
+type Input = 1 | 2;
+
+type Absent = "absent";
+
+type OptimisticKind =
+  | "entry"
+  | "definition"
+  | "value"
+  | "throwing updater"
+  | "throwing optimistic"
+  | "none";
+
+interface SlotConfig {
+  readonly kind: "query" | "queries";
+  readonly input: Input;
+  readonly select: "none" | "value";
+  readonly mounted: boolean;
+}
+
+interface MutateStep {
+  readonly kind: "mutate";
+  readonly target: Input;
+  readonly by: number;
+  // 0: defaults; 1: awaits []; 2: invalidates by input; 3: invalidates by input and awaits [].
+  readonly definition: 0 | 1 | 2 | 3;
+  readonly invalidates: "none" | "named";
+  readonly updates: "set" | "remove" | "none";
+  readonly optimistic: OptimisticKind;
+  // "transition": mutate in useTransition's startTransition; "direct": mutate outside any
+  // transition; "action": useMutation's action through useActionState, which runs one at a time
+  // and always uses definition 0.
+  readonly via: "transition" | "direct" | "action";
+}
+
+type Action =
+  | MutateStep
+  // "escalation": fn fails with an error that toError throws, which useMutation sends to the
+  // caller's Error Boundary.
+  | {
+      readonly kind: "settle";
+      readonly which: "oldest" | "newest";
+      readonly result: "success" | "failure" | "escalation";
+    }
+  | { readonly kind: "answer"; readonly input: Input; readonly result: "data" | "failure" }
+  | { readonly kind: "server edits"; readonly input: Input }
+  | { readonly kind: "invalidate"; readonly input: Input }
+  | { readonly kind: "toggle"; readonly slot: 0 | 1 }
+  // The component renders again outside a transition, for a reason of its own.
+  | { readonly kind: "rerender"; readonly slot: 0 | 1 }
+  | { readonly kind: "clear" };
+
+type ActionOf<K extends Action["kind"]> = Extract<Action, { readonly kind: K }>;
+
+interface History {
+  readonly strict: boolean;
+  readonly definitionStaleTime: number | Absent;
+  readonly slots: readonly [SlotConfig, SlotConfig];
+  readonly actions: readonly Action[];
+}
+
+const input: fc.Arbitrary<Input> = fc.constantFrom(1, 2);
+
+const mutate: fc.Arbitrary<MutateStep> = fc.record({
+  kind: fc.constant("mutate" as const),
+  target: input,
+  by: fc.constantFrom(1, 5),
+  definition: fc.constantFrom<0 | 1 | 2 | 3>(0, 1, 2, 3),
+  invalidates: fc.constantFrom("none" as const, "named" as const),
+  updates: fc.constantFrom("none" as const, "none" as const, "set" as const, "remove" as const),
+  optimistic: fc.constantFrom<OptimisticKind>(
+    "entry",
+    "entry",
+    "definition",
+    "value",
+    "throwing updater",
+    "throwing optimistic",
+    "none"
+  ),
+  via: fc.constantFrom("transition" as const, "direct" as const, "action" as const),
+});
+
+const action: fc.Arbitrary<Action> = fc.oneof(
+  { weight: 4, arbitrary: mutate },
+  {
+    weight: 4,
+    arbitrary: fc.record({
+      kind: fc.constant("settle" as const),
+      which: fc.constantFrom("oldest" as const, "newest" as const),
+      result: fc.constantFrom(
+        "success" as const,
+        "success" as const,
+        "failure" as const,
+        "success" as const,
+        "escalation" as const
+      ),
+    }),
+  },
+  {
+    weight: 5,
+    arbitrary: fc.record({
+      kind: fc.constant("answer" as const),
+      input,
+      result: fc.constantFrom("data" as const, "data" as const, "failure" as const),
+    }),
+  },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant("server edits" as const), input }) },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant("invalidate" as const), input }) },
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      kind: fc.constant("toggle" as const),
+      slot: fc.constantFrom<0 | 1>(0, 1),
+    }),
+  },
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      kind: fc.constant("rerender" as const),
+      slot: fc.constantFrom<0 | 1>(0, 1),
+    }),
+  },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant("clear" as const) }) }
+);
+
+const slotConfig = (
+  inputs: fc.Arbitrary<Input>,
+  kinds: fc.Arbitrary<"query" | "queries">
+): fc.Arbitrary<SlotConfig> => {
+  return fc.record({
+    kind: kinds,
+    input: inputs,
+    select: fc.constantFrom("none" as const, "value" as const),
+    mounted: fc.boolean(),
+  });
+};
+
+const generated: fc.Arbitrary<History> = fc.record({
+  strict: fc.boolean(),
+  definitionStaleTime: fc.constantFrom<number | Absent>("absent", Infinity),
+  slots: fc.tuple(
+    slotConfig(fc.constant(1), fc.constant("query")),
+    slotConfig(input, fc.constantFrom("query" as const, "queries" as const))
+  ),
+  actions: fc.array(action, { maxLength: 20 }),
+});
+
+// ---------------------------------------------------------------------------------------------
+// The model
+
+interface Item {
+  readonly id: Input;
+  readonly value: number;
+}
+
+interface ResultView {
+  readonly data: unknown;
+  readonly confirmed: unknown;
+}
+
+type View =
+  | { readonly status: "unmounted" }
+  | { readonly status: "loading" }
+  // `results` is undefined when only the status is owed.
+  | { readonly status: "shown"; readonly results: readonly ResultView[] | undefined };
+
+type Outcome = "pending" | "success" | "failure" | "rejected";
+
+interface Step {
+  // undefined when nothing is owed (see the limits).
+  readonly views: readonly (View | undefined)[];
+  // The caller after an escalation, once no Action holds its Error Boundary back; undefined while
+  // one does.
+  readonly caller: string | undefined;
+  // For each entry, how many times fn was asked for it; undefined while it is not owed (see the
+  // limits).
+  readonly asked: readonly (number | undefined)[];
+  readonly outcomes: readonly Outcome[];
+  // undefined when reports are not owed (after a clear()).
+  readonly reports: readonly string[] | undefined;
+  readonly action: boolean;
+}
+
+interface Expected {
+  readonly steps: readonly Step[];
+  readonly reach: readonly string[];
+  // A render threw to an Error Boundary (see the limits).
+  readonly blocked: boolean;
+}
+
+type CacheSettled =
+  | { readonly kind: "empty" }
+  | { readonly kind: "failed" }
+  | {
+      readonly kind: "data";
+      readonly data: Item;
+      readonly invalidated?: true;
+      readonly removed?: true;
+    };
+
+interface ModelCall {
+  readonly input: Input;
+  answered: boolean;
+}
+
+interface CacheEntry {
+  settled: CacheSettled;
+  mark: boolean;
+  fetch: ModelCall | undefined;
+  readonly observers: Set<number>;
+}
+
+interface MutationModel {
+  readonly index: number;
+  readonly step: MutateStep;
+  // The clear() calls before the call ran.
+  clears: number;
+  phase: "queued" | "fn" | "awaiting" | "done";
+  outcome: Outcome;
+  // The client holds its updaters until then; `keys` narrows them once it invalidates.
+  holding: boolean;
+  keys: "all" | Set<Input>;
+  readonly awaiting: Map<Input, ModelCall>;
+  // An Action runs for it: its caller's transition, or a component's that received it.
+  opened: boolean;
+  reported: boolean;
+}
+
+interface SlotModel {
+  readonly index: number;
+  readonly config: SlotConfig;
+  readonly inputs: readonly Input[];
+  mounted: boolean;
+  phase: "pending" | "hidden" | "shown";
+  observing: boolean;
+  waitingFor: ModelCall | undefined;
+  base: readonly Item[] | undefined;
+  // The mutations whose updaters it received, per entry, in the order they arrived.
+  received: Map<Input, number[]>;
+  unknown: boolean;
+}
+
+function inputsOf(config: SlotConfig): readonly Input[] {
+  return config.kind === "queries" ? [1, 2] : [config.input];
+}
+
+function scopeOf(step: MutateStep): readonly Input[] {
+  return step.optimistic === "definition" ? [1, 2] : [step.target];
+}
+
+// The updater the call gives for an entry, or "throws".
+function apply(step: MutateStep, index: number, id: Input, old: Item): Item | "throws" {
+  if (step.optimistic === "throwing updater") {
+    return "throws";
+  }
+
+  if (step.optimistic === "value") {
+    return { id: step.target, value: 1000 + index };
+  }
+
+  return id === step.target ? { ...old, value: old.value + step.by } : old;
+}
+
+function model(history: History): Expected {
+  let generation = 0;
+  let blocked = false;
+  const reports: string[] = [];
+  let cleared = false;
+  // A mutation escalated while an Action ran: what renders until the Action ends is React's to
+  // decide, and so is when an updater that throws is first rendered.
+  let recovering = false;
+  let recovered = false;
+  let escalated = false;
+
+  const server = new Map<Input, number>([
+    [1, 10],
+    [2, 20],
+  ]);
+
+  const cache = new Map<Input, CacheEntry>();
+  const calls: ModelCall[] = [];
+  const mutations: MutationModel[] = [];
+  const reach = new Set<string>();
+  const steps: Step[] = [];
+  const infinite = history.definitionStaleTime === Infinity;
+
+  const slots: SlotModel[] = history.slots.map((config, index) => {
+    return {
+      index,
+      config,
+      inputs: inputsOf(config),
+      mounted: false,
+      phase: "pending",
+      observing: false,
+      waitingFor: undefined,
+      base: undefined,
+      received: new Map(),
+      unknown: false,
+    };
+  });
+
+  const itemOf = (id: Input): Item => {
+    return { id, value: server.get(id) ?? 0 };
+  };
+
+  const dataOf = (id: Input): Item | undefined => {
+    const settled = cache.get(id)?.settled;
+
+    return settled?.kind === "data" ? settled.data : undefined;
+  };
+
+  const windowOpen = () => {
+    return mutations.some((mutation) => {
+      return mutation.phase !== "done" && mutation.opened;
+    });
+  };
+
+  const build = (id: Input): CacheEntry => {
+    const existing = cache.get(id);
+
+    if (existing !== undefined) {
+      return existing;
+    }
+
+    const created: CacheEntry = {
+      settled: { kind: "empty" },
+      mark: false,
+      fetch: undefined,
+      observers: new Set(),
+    };
+
+    cache.set(id, created);
+
+    return created;
+  };
+
+  const latestOf = (slot: SlotModel): Item[] => {
+    return slot.inputs.flatMap((id) => {
+      const data = dataOf(id);
+
+      return data === undefined ? [] : [data];
+    });
+  };
+
+  // The Action starts: each shown component keeps what it shows now.
+  const openWindow = () => {
+    for (const slot of slots) {
+      if (slot.mounted && slot.phase === "shown") {
+        slot.base = latestOf(slot);
+      }
+    }
+  };
+
+  const closeWindow = () => {
+    recovering = false;
+
+    for (const slot of slots) {
+      slot.base = undefined;
+      slot.received = new Map();
+      slot.unknown = false;
+    }
+  };
+
+  // Holds while the mutation runs, until its refetch of the entry ended or it stopped holding.
+  const holds = (mutation: MutationModel, id: Input): boolean => {
+    return (
+      mutation.phase !== "done" &&
+      mutation.holding &&
+      (mutation.keys === "all" || mutation.keys.has(id)) &&
+      scopeOf(mutation.step).includes(id)
+    );
+  };
+
+  const renders = (slot: SlotModel, mutation: MutationModel) => {
+    if (
+      mutation.step.optimistic === "throwing updater" &&
+      !mutation.reported &&
+      slot.phase === "shown" &&
+      !slot.unknown
+    ) {
+      mutation.reported = true;
+      reports.push(`updater ${mutation.index}`);
+      reach.add("an updater throws");
+    }
+  };
+
+  const receive = (slot: SlotModel, mutation: MutationModel, id: Input) => {
+    const wasOpen = windowOpen();
+    const list = slot.received.get(id) ?? [];
+
+    if (!list.includes(mutation.index)) {
+      slot.received.set(id, [...list, mutation.index]);
+    }
+
+    mutation.opened = true;
+
+    if (!wasOpen) {
+      openWindow();
+    }
+
+    renders(slot, mutation);
+  };
+
+  // The call runs: its optimistic gives the updaters, which the client hands to each component that
+  // shows an entry the set points to, and fn is called.
+  const start = (mutation: MutationModel) => {
+    const { step } = mutation;
+    mutation.phase = "fn";
+    // The client counts clear() calls from when the call runs, not from when it was queued.
+    mutation.clears = generation;
+    mutation.holding = step.optimistic !== "none" && step.optimistic !== "throwing optimistic";
+
+    if (step.optimistic === "throwing optimistic") {
+      reach.add("optimistic throws");
+      reports.push(`optimistic ${mutation.index}`);
+    }
+
+    if (!mutation.holding) {
+      return;
+    }
+
+    for (const id of cache.keys()) {
+      for (const slot of slots) {
+        if (
+          holds(mutation, id) &&
+          slot.observing &&
+          slot.inputs.includes(id) &&
+          cache.get(id)?.observers.has(slot.index) === true
+        ) {
+          receive(slot, mutation, id);
+        }
+      }
+    }
+  };
+
+  const end = (mutation: MutationModel) => {
+    const wasOpen = windowOpen();
+    mutation.phase = "done";
+    mutation.holding = false;
+
+    if (mutation.outcome === "pending") {
+      mutation.outcome = "success";
+    }
+
+    // useActionState runs the next queued action once this one ends.
+    const next = mutations.find((candidate) => {
+      return candidate.phase === "queued";
+    });
+
+    if (mutation.step.via === "action" && next !== undefined) {
+      reach.add("a queued action starts");
+      start(next);
+    }
+
+    if (wasOpen && !windowOpen()) {
+      closeWindow();
+    }
+  };
+
+  const endFetch = (id: Input, call: ModelCall) => {
+    for (const mutation of mutations) {
+      if (mutation.phase === "awaiting" && mutation.awaiting.get(id) === call) {
+        mutation.awaiting.delete(id);
+
+        if (mutation.keys !== "all") {
+          mutation.keys.delete(id);
+        }
+
+        if (mutation.awaiting.size === 0) {
+          end(mutation);
+        }
+      }
+    }
+  };
+
+  const cancel = (id: Input) => {
+    const entry = cache.get(id);
+    const call = entry?.fetch;
+
+    if (entry !== undefined && call !== undefined) {
+      entry.fetch = undefined;
+      endFetch(id, call);
+    }
+  };
+
+  const startFetch = (id: Input): ModelCall => {
+    const entry = build(id);
+    const call: ModelCall = { input: id, answered: false };
+    calls.push(call);
+    const previous = entry.fetch;
+    entry.fetch = call;
+    entry.mark = false;
+
+    // A restarted fetch keeps whoever waited on the one it replaced.
+    for (const slot of slots) {
+      if (previous !== undefined && slot.waitingFor === previous) {
+        slot.waitingFor = call;
+      }
+    }
+
+    for (const mutation of mutations) {
+      if (previous !== undefined && mutation.awaiting.get(id) === previous) {
+        mutation.awaiting.set(id, call);
+      }
+    }
+
+    return call;
+  };
+
+  const setData = (id: Input, data: Item) => {
+    cancel(id);
+    build(id).settled = { kind: "data", data };
+    build(id).mark = false;
+  };
+
+  const removeEntry = (id: Input) => {
+    const entry = cache.get(id);
+
+    if (entry === undefined) {
+      return;
+    }
+
+    cancel(id);
+
+    if (entry.observers.size === 0) {
+      cache.delete(id);
+    } else if (entry.settled.kind === "data") {
+      entry.settled = { kind: "data", data: entry.settled.data, removed: true };
+    }
+  };
+
+  const subscribe = (slot: SlotModel) => {
+    slot.observing = true;
+
+    for (const id of slot.inputs) {
+      build(id).observers.add(slot.index);
+    }
+
+    // It receives the updaters the client holds for its entries.
+    for (const id of slot.inputs) {
+      for (const mutation of mutations) {
+        if (holds(mutation, id) && mutation.clears === generation) {
+          reach.add("a component receives updaters as it mounts");
+          receive(slot, mutation, id);
+        }
+      }
+    }
+
+    // Data written in this history is never a second old, so only invalidated data is stale.
+    for (const id of slot.inputs) {
+      const entry = cache.get(id);
+
+      if (
+        entry !== undefined &&
+        entry.fetch === undefined &&
+        !(entry.settled.kind === "data" && entry.settled.removed === true) &&
+        (entry.mark || (entry.settled.kind === "data" && entry.settled.invalidated === true))
+      ) {
+        reach.add("invalidated data is fetched on mount");
+        startFetch(id);
+      }
+    }
+  };
+
+  const commit = (slot: SlotModel) => {
+    const revealed = slot.phase === "hidden";
+    slot.phase = "shown";
+    slot.waitingFor = undefined;
+
+    if (windowOpen() && revealed) {
+      slot.unknown = true;
+    } else if (windowOpen() && !slot.observing) {
+      reach.add("a component mounts during an Action");
+      slot.base = latestOf(slot);
+    }
+
+    if (!slot.observing) {
+      subscribe(slot);
+    }
+  };
+
+  const renderSlot = (slot: SlotModel) => {
+    for (const id of slot.inputs) {
+      const entry = cache.get(id);
+
+      if (entry?.settled.kind === "data" || entry?.fetch !== undefined) {
+        continue;
+      }
+
+      if (entry?.settled.kind === "failed") {
+        blocked = true;
+        continue;
+      }
+
+      startFetch(id);
+    }
+
+    const missing = slot.inputs.find((id) => {
+      return dataOf(id) === undefined;
+    });
+
+    if (missing === undefined) {
+      commit(slot);
+
+      return;
+    }
+
+    slot.phase = slot.observing ? "hidden" : "pending";
+    slot.waitingFor = cache.get(missing)?.fetch;
+  };
+
+  const renderRoot = () => {
+    for (const slot of slots) {
+      if (slot.mounted && slot.phase === "pending") {
+        renderSlot(slot);
+      }
+    }
+  };
+
+  const settle = () => {
+    for (;;) {
+      const ready = slots.find((slot) => {
+        return (
+          slot.mounted &&
+          (slot.phase === "pending" || slot.phase === "hidden") &&
+          slot.waitingFor !== undefined &&
+          cache.get(slot.waitingFor.input)?.fetch !== slot.waitingFor
+        );
+      });
+
+      if (ready === undefined || blocked) {
+        break;
+      }
+
+      renderSlot(ready);
+    }
+  };
+
+  const invalidate = (id: Input): ModelCall | undefined => {
+    const entry = cache.get(id);
+
+    if (entry === undefined || (entry.settled.kind === "data" && entry.settled.removed === true)) {
+      return undefined;
+    }
+
+    if (entry.settled.kind === "data") {
+      entry.settled = { ...entry.settled, invalidated: true };
+    }
+
+    if (entry.observers.size > 0 || entry.fetch !== undefined) {
+      return startFetch(id);
+    }
+
+    entry.mark = true;
+
+    return undefined;
+  };
+
+  // After fn succeeds: updates, then invalidate, waiting for the refetches it must.
+  const invalidateAfter = (mutation: MutationModel, data: number) => {
+    const { step } = mutation;
+    const written = new Set<Input>();
+
+    if (step.updates === "set") {
+      setData(step.target, { id: step.target, value: data });
+      written.add(step.target);
+    } else if (step.updates === "remove") {
+      const entry = cache.get(step.target);
+
+      if (entry !== undefined && entry.observers.size > 0 && entry.settled.kind !== "data") {
+        reach.add("updates removes an observed empty entry");
+      }
+
+      removeEntry(step.target);
+      written.add(step.target);
+    }
+
+    const targets = mutation.holding ? scopeOf(step) : [];
+    let scopes: readonly Input[] | undefined;
+
+    const definition = step.via === "action" ? 0 : step.definition;
+
+    if (definition >= 2) {
+      scopes = step.invalidates === "none" ? [] : [1, 2];
+    }
+
+    const waits = definition === 1 || definition === 3 ? [] : undefined;
+
+    const found = [...(scopes ?? [...cache.keys()]), ...targets].filter((id) => {
+      return cache.has(id);
+    });
+
+    // A written or removed entry is skipped; a target is refetched and awaited even outside the
+    // scopes.
+    const kindOf = (id: Input): "skip" | "invalidate" | "await" => {
+      const entry = cache.get(id);
+
+      if (entry?.settled.kind === "data" && entry.settled.removed === true) {
+        return "skip";
+      }
+
+      if (written.has(id)) {
+        return "skip";
+      }
+
+      if (targets.includes(id)) {
+        if (scopes !== undefined && !scopes.includes(id)) {
+          reach.add("a target outside invalidates is refetched");
+        }
+
+        if (scopes === undefined && infinite) {
+          reach.add("a target with staleTime Infinity is refetched");
+        }
+
+        return "await";
+      }
+
+      if (scopes === undefined && infinite) {
+        return "skip";
+      }
+
+      return waits === undefined ? "await" : "invalidate";
+    };
+
+    for (const id of new Set(found)) {
+      const kind = kindOf(id);
+
+      if (kind !== "skip") {
+        const refetch = invalidate(id);
+
+        if (kind === "await" && refetch !== undefined) {
+          mutation.awaiting.set(id, refetch);
+        }
+      }
+    }
+
+    mutation.keys = new Set(mutation.awaiting.keys());
+
+    if (mutation.awaiting.size === 0) {
+      end(mutation);
+    } else {
+      reach.add("a mutation waits for refetches");
+      mutation.phase = "awaiting";
+    }
+  };
+
+  const viewOf = (slot: SlotModel): View | undefined => {
+    if (!slot.mounted) {
+      return { status: "unmounted" };
+    }
+
+    const open = windowOpen();
+
+    // A component with a prediction keeps its fallback after clear() until the Action ends, unless
+    // React renders it outside a transition; when it shows again is React's to decide.
+    if (open && (slot.unknown || recovering)) {
+      return undefined;
+    }
+
+    if (slot.phase !== "shown") {
+      return { status: "loading" };
+    }
+
+    const confirmed = open && slot.base !== undefined ? slot.base : latestOf(slot);
+
+    return {
+      status: "shown",
+      results: slot.inputs.map((id, index) => {
+        const old = confirmed[index] ?? { id, value: 0 };
+        let data = old;
+
+        if (open) {
+          for (const mutationIndex of slot.received.get(id) ?? []) {
+            const mutation = mutations[mutationIndex];
+
+            if (mutation !== undefined && mutation.clears === generation) {
+              const next = apply(mutation.step, mutation.index, id, data);
+              data = next === "throws" ? data : next;
+            }
+          }
+        }
+
+        if (data !== old) {
+          reach.add("a component shows a prediction");
+        }
+
+        // useQueries takes no select.
+        const selects = slot.config.kind === "query" && slot.config.select === "value";
+
+        return { data: selects ? data.value : data, confirmed: old };
+      }),
+    };
+  };
+
+  const callerOf = () => {
+    if (!escalated) {
+      return "alive";
+    }
+
+    return windowOpen() ? undefined : "escalated: escalation";
+  };
+
+  // A component whose renders are React's to decide starts its fetches when React decides.
+  const askedOf = (id: Input) => {
+    const undecided =
+      windowOpen() &&
+      (recovering ||
+        slots.some((slot) => {
+          return slot.mounted && slot.unknown && slot.inputs.includes(id);
+        }));
+
+    return undecided
+      ? undefined
+      : calls.filter((call) => {
+          return call.input === id;
+        }).length;
+  };
+
+  const record = () => {
+    steps.push({
+      views: slots.map(viewOf),
+      asked: [askedOf(1), askedOf(2)],
+      outcomes: mutations.map((mutation) => {
+        return mutation.phase === "done" ? mutation.outcome : "pending";
+      }),
+      caller: callerOf(),
+      reports: cleared || recovered ? undefined : [...reports],
+      action: windowOpen(),
+    });
+  };
+
+  // Setup: both entries hold the server's data, then the components mounted at the start render.
+  setData(1, itemOf(1));
+  setData(2, itemOf(2));
+
+  for (const slot of slots) {
+    if (slot.config.mounted) {
+      slot.mounted = true;
+      renderSlot(slot);
+    }
+  }
+
+  settle();
+  record();
+
+  const callMutation = (step: MutateStep) => {
+    // The caller is gone once it escalated (left out of the histories).
+    blocked ||= escalated;
+    const wasOpen = windowOpen();
+
+    const queued =
+      step.via === "action" &&
+      mutations.some((candidate) => {
+        return candidate.step.via === "action" && candidate.phase !== "done";
+      });
+
+    const mutation: MutationModel = {
+      index: mutations.length,
+      step,
+      clears: generation,
+      phase: "queued",
+      outcome: "pending",
+      holding: false,
+      keys: "all",
+      awaiting: new Map(),
+      opened: step.via !== "direct",
+      reported: false,
+    };
+
+    mutations.push(mutation);
+
+    if (!wasOpen && windowOpen()) {
+      openWindow();
+    }
+
+    if (queued) {
+      reach.add("an action waits for the one before it");
+    } else {
+      start(mutation);
+    }
+  };
+
+  const settleMutation = (step: ActionOf<"settle">) => {
+    const running = mutations.filter((mutation) => {
+      return mutation.phase === "fn";
+    });
+
+    const mutation = step.which === "oldest" ? running[0] : running.at(-1);
+
+    if (mutation === undefined) {
+      return;
+    }
+
+    if (step.result === "failure") {
+      reach.add(windowOpen() ? "fn fails during an Action" : "fn fails");
+      mutation.outcome = "failure";
+      end(mutation);
+
+      return;
+    }
+
+    if (step.result === "escalation") {
+      reach.add("a mutation escalates");
+      escalated = true;
+      mutation.outcome = "rejected";
+
+      // React drops the actions queued behind one that throws (left out of the histories).
+      blocked ||= mutations.some((candidate) => {
+        return candidate.phase === "queued";
+      });
+      end(mutation);
+
+      // React recovers from the caller's throw by rendering every pending update at once: a
+      // component with updates in a running Action may show its fallback, and the root may hold
+      // every render until the Action ends.
+      if (windowOpen()) {
+        reach.add("a mutation escalates during an Action");
+        recovering = true;
+        recovered = true;
+      }
+
+      return;
+    }
+
+    server.set(mutation.step.target, (server.get(mutation.step.target) ?? 0) + mutation.step.by);
+    mutation.outcome = "success";
+
+    if (mutation.clears === generation) {
+      invalidateAfter(mutation, server.get(mutation.step.target) ?? 0);
+    } else {
+      reach.add("a mutation from before clear() succeeds");
+      end(mutation);
+    }
+  };
+
+  const answer = (step: ActionOf<"answer">) => {
+    const call = calls.find((candidate) => {
+      return candidate.input === step.input && !candidate.answered;
+    });
+
+    if (call === undefined) {
+      return;
+    }
+
+    call.answered = true;
+    const entry = cache.get(step.input);
+
+    if (entry?.fetch !== call) {
+      return;
+    }
+
+    entry.fetch = undefined;
+
+    if (step.result === "data") {
+      if (entry.settled.kind === "data" && windowOpen()) {
+        reach.add("a refetch ends while a mutation runs");
+      }
+
+      entry.settled = { kind: "data", data: itemOf(step.input) };
+      entry.mark = false;
+    } else if (entry.settled.kind === "data") {
+      reach.add("a refetch fails");
+    } else {
+      entry.settled = { kind: "failed" };
+      // A component that shows the entry renders and throws, also while useQueries still waits on
+      // another of its entries (left out of the histories).
+      blocked ||= slots.some((slot) => {
+        return slot.mounted && slot.inputs.includes(step.input);
+      });
+    }
+
+    endFetch(step.input, call);
+  };
+
+  const toggle = (slot: SlotModel) => {
+    if (slot.mounted) {
+      if (slot.observing) {
+        for (const id of slot.inputs) {
+          cache.get(id)?.observers.delete(slot.index);
+        }
+      }
+
+      slot.mounted = false;
+      slot.observing = false;
+      slot.phase = "pending";
+      slot.waitingFor = undefined;
+      slot.base = undefined;
+      slot.received = new Map();
+      slot.unknown = false;
+    } else {
+      slot.mounted = true;
+      slot.phase = "pending";
+      renderSlot(slot);
+    }
+
+    renderRoot();
+  };
+
+  const clear = () => {
+    if (windowOpen()) {
+      reach.add("clear() during an Action");
+    }
+
+    cleared = true;
+    generation += 1;
+
+    for (const mutation of mutations) {
+      mutation.holding = false;
+    }
+
+    for (const id of cache.keys()) {
+      cancel(id);
+      const entry = cache.get(id);
+
+      if (entry === undefined) {
+        continue;
+      }
+
+      if (entry.observers.size === 0) {
+        cache.delete(id);
+      } else {
+        entry.settled = { kind: "empty" };
+        entry.mark = false;
+      }
+    }
+
+    for (const slot of slots) {
+      if (slot.mounted && slot.observing) {
+        slot.unknown ||= windowOpen();
+        renderSlot(slot);
+      }
+    }
+  };
+
+  for (const step of history.actions) {
+    switch (step.kind) {
+      case "mutate": {
+        callMutation(step);
+        break;
+      }
+
+      case "settle": {
+        settleMutation(step);
+        break;
+      }
+
+      case "answer": {
+        answer(step);
+        break;
+      }
+
+      case "server edits": {
+        server.set(step.input, (server.get(step.input) ?? 0) + 100);
+        break;
+      }
+
+      case "invalidate": {
+        invalidate(step.input);
+        break;
+      }
+
+      case "rerender": {
+        const slot = slots[step.slot];
+
+        if (slot?.mounted === true && slot.phase === "shown" && windowOpen()) {
+          reach.add("a component renders again during an Action");
+        }
+
+        break;
+      }
+
+      case "toggle": {
+        const slot = slots[step.slot];
+
+        if (slot !== undefined) {
+          toggle(slot);
+        }
+
+        break;
+      }
+
+      case "clear": {
+        clear();
+        break;
+      }
+
+      default: {
+        break;
+      }
+    }
+
+    settle();
+    record();
+  }
+
+  return { steps, reach: [...reach], blocked };
+}
+
+// A render that throws to an Error Boundary is left out of the histories.
+const histories: fc.Arbitrary<History> = generated.filter((history) => {
+  return !model(history).blocked;
+});
+
+// ---------------------------------------------------------------------------------------------
+// The driver
+
+Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+
+interface Call {
+  readonly input: Input;
+  readonly resolve: (item: Item) => void;
+  readonly reject: (error: Error) => void;
+  answered: boolean;
+}
+
+interface Sent {
+  readonly resolve: (value: number) => void;
+  readonly reject: (error: Error) => void;
+}
+
+interface Recorder {
+  readonly commit: (slot: number, results: readonly ResultView[]) => void;
+  readonly loading: (slot: number) => void;
+  readonly settled: (index: number, result: MutationResult<number, Error> | null) => void;
+  readonly rejected: (index: number) => void;
+  readonly escalated: (error: unknown) => void;
+}
+
+interface RerendersRef {
+  readonly current: (() => void)[];
+}
+
+interface MutationInput {
+  readonly index: number;
+  readonly target: Input;
+  readonly invalidates: "none" | "named";
+  readonly updates: "set" | "remove" | "none";
+}
+
+type Mutate = ReturnType<typeof useMutation<MutationInput, number, Error>>["mutate"];
+
+type Dispatch = (payload: {
+  readonly input: MutationInput;
+  readonly optimistic?: (context: { readonly set: QueryClient["set"] }) => void;
+}) => void;
+
+interface CallerHandle {
+  current:
+    | {
+        readonly mutates: readonly Mutate[];
+        readonly startTransition: (action: () => Promise<void> | void) => void;
+        readonly dispatch: Dispatch;
+      }
+    | undefined;
+}
+
+type Entry = QueryEntry<Item, Input> & { readonly select?: (item: Item) => unknown };
+
+const selectValue = (item: Item) => {
+  return item.value;
+};
+
+function SingleView({
+  slot,
+  entry,
+  recorder,
+  rerendersRef,
+}: {
+  readonly slot: number;
+  readonly entry: Entry;
+  readonly recorder: Recorder;
+  readonly rerendersRef: RerendersRef;
+}): ReactNode {
+  const [, setRenders] = useState(0);
+  const { data, confirmed } = useQuery(entry);
+
+  useLayoutEffect(() => {
+    rerendersRef.current[slot] = () => {
+      setRenders((renders) => {
+        return renders + 1;
+      });
+    };
+
+    recorder.commit(slot, [{ data: structuredClone(data), confirmed: structuredClone(confirmed) }]);
+  });
+
+  return null;
+}
+
+const Single = memo(SingleView);
+
+function PairView({
+  slot,
+  entries,
+  recorder,
+  rerendersRef,
+}: {
+  readonly slot: number;
+  readonly entries: readonly [QueryEntry<Item, Input>, QueryEntry<Item, Input>];
+  readonly recorder: Recorder;
+  readonly rerendersRef: RerendersRef;
+}): ReactNode {
+  const [, setRenders] = useState(0);
+  const results = useQueries(entries);
+
+  const views = results.map(({ data, confirmed }) => {
+    return { data: structuredClone(data), confirmed: structuredClone(confirmed) };
+  });
+
+  useLayoutEffect(() => {
+    rerendersRef.current[slot] = () => {
+      setRenders((renders) => {
+        return renders + 1;
+      });
+    };
+
+    recorder.commit(slot, views);
+  });
+
+  return null;
+}
+
+const Pair = memo(PairView);
+
+function Escalated({
+  error,
+  recorder,
+}: {
+  readonly error: unknown;
+  readonly recorder: Recorder;
+}): ReactNode {
+  useLayoutEffect(() => {
+    recorder.escalated(error);
+  });
+
+  return null;
+}
+
+function Loading({
+  slot,
+  recorder,
+}: {
+  readonly slot: number;
+  readonly recorder: Recorder;
+}): ReactNode {
+  useLayoutEffect(() => {
+    recorder.loading(slot);
+  });
+
+  return null;
+}
+
+type Definition = ReturnType<typeof defineMutation<MutationInput, Promise<number>, Error>>;
+
+function Caller({
+  mutations,
+  callerRef,
+  recorder,
+}: {
+  readonly mutations: readonly [Definition, Definition, Definition, Definition];
+  readonly callerRef: CallerHandle;
+  readonly recorder: Recorder;
+}): ReactNode {
+  const [first, second, third, fourth] = mutations;
+  const [, startTransition] = useTransition();
+  const { mutate: zero, action: runAction } = useMutation(first);
+  const { mutate: one } = useMutation(second);
+  const { mutate: two } = useMutation(third);
+  const { mutate: three } = useMutation(fourth);
+
+  const [, dispatch] = useActionState(
+    async (previous: MutationResult<number, Error> | null, payload: Parameters<Dispatch>[0]) => {
+      try {
+        const result = await runAction(previous, payload);
+        recorder.settled(payload.input.index, result);
+
+        return result;
+      } catch {
+        recorder.rejected(payload.input.index);
+
+        return previous;
+      }
+    },
+    null
+  );
+
+  useLayoutEffect(() => {
+    callerRef.current = { mutates: [zero, one, two, three], startTransition, dispatch };
+  });
+
+  return null;
+}
+
+async function flushMicrotasks(times = 40): Promise<void> {
+  if (times > 0) {
+    await Promise.resolve();
+    await flushMicrotasks(times - 1);
+  }
+}
+
+async function settleReact(): Promise<void> {
+  await act(async () => {
+    await flushMicrotasks();
+  });
+}
+
+// The history's escalation is an error toError throws; the others become the result's error.
+function toError(error: unknown): Error {
+  if (error instanceof Error && error.message === "escalation") {
+    throw error;
+  }
+
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+interface ItemOptions {
+  readonly fn: (id: Input) => Promise<Item>;
+  staleTime?: number;
+}
+
+interface MutateCall {
+  readonly input: MutationInput;
+  optimistic?: (context: { readonly set: QueryClient["set"] }) => void;
+}
+
+let runs = 0;
+
+async function render(
+  history: History,
+  observe: (checkpoint: string, value: unknown) => void,
+  reports: unknown[]
+): Promise<void> {
+  runs += 1;
+  const calls: Call[] = [];
+  const sent: (Sent | undefined)[] = [];
+  const settled: boolean[] = [];
+  const outcomes: Outcome[] = [];
+
+  const server = new Map<Input, number>([
+    [1, 10],
+    [2, 20],
+  ]);
+
+  const itemOf = (id: Input): Item => {
+    return { id, value: server.get(id) ?? 0 };
+  };
+
+  const item: ItemOptions = {
+    fn: async (id) => {
+      const { promise, resolve, reject } = Promise.withResolvers<Item>();
+      calls.push({ input: id, resolve, reject, answered: false });
+
+      return await promise;
+    },
+  };
+
+  if (history.definitionStaleTime !== "absent") {
+    item.staleTime = history.definitionStaleTime;
+  }
+
+  const items = defineQueries(`oracle-optimistic-${runs}`, { item });
+
+  const fn = async (mutationInput: MutationInput) => {
+    const { promise, resolve, reject } = Promise.withResolvers<number>();
+    sent[mutationInput.index] = { resolve, reject };
+
+    return await promise;
+  };
+
+  const updates = ({
+    input: mutationInput,
+    data,
+    set,
+    remove,
+  }: {
+    readonly input: MutationInput;
+    readonly data: number;
+    readonly set: QueryClient["set"];
+    readonly remove: QueryClient["remove"];
+  }) => {
+    if (mutationInput.updates === "set") {
+      set(items.item(mutationInput.target), { id: mutationInput.target, value: data });
+    } else if (mutationInput.updates === "remove") {
+      remove(items.item(mutationInput.target));
+    }
+  };
+
+  const invalidates = ({ input: mutationInput }: { readonly input: MutationInput }) => {
+    return mutationInput.invalidates === "none" ? [] : [items.item];
+  };
+
+  const mutations = [
+    defineMutation<MutationInput, Promise<number>, Error>({ fn, updates, toError }),
+    defineMutation<MutationInput, Promise<number>, Error>({ fn, updates, toError, awaits: [] }),
+    defineMutation<MutationInput, Promise<number>, Error>({ fn, updates, toError, invalidates }),
+    defineMutation<MutationInput, Promise<number>, Error>({
+      fn,
+      updates,
+      toError,
+      invalidates,
+      awaits: [],
+    }),
+  ] as const;
+
+  const client: QueryClient = createTestClient();
+  const latest = new Map<number, View>();
+  let callerStatus = "alive";
+  let commits: { readonly slot: number; readonly results: readonly ResultView[] }[] = [];
+  const rerendersRef: RerendersRef = { current: [] };
+
+  const recorder: Recorder = {
+    commit: (slot, results) => {
+      latest.set(slot, { status: "shown", results });
+      commits.push({ slot, results });
+    },
+    loading: (slot) => {
+      latest.set(slot, { status: "loading" });
+    },
+    settled: (index, result) => {
+      outcomes[index] = result?.success === true ? "success" : "failure";
+    },
+    rejected: (index) => {
+      outcomes[index] = "rejected";
+    },
+    escalated: (error) => {
+      callerStatus = `escalated: ${error instanceof Error ? error.message : String(error)}`;
+    },
+  };
+
+  const entryOf = (config: SlotConfig, id: Input): Entry => {
+    return config.select === "value" ? { ...items.item(id), select: selectValue } : items.item(id);
+  };
+
+  // One element per component, made once: a render of the root does not render it again.
+  const contents = history.slots.map((config, slot) => {
+    return config.kind === "queries" ? (
+      <Pair
+        // oxlint-disable-next-line react/no-array-index-key -- the components never move
+        key={slot}
+        slot={slot}
+        entries={[items.item(1), items.item(2)]}
+        recorder={recorder}
+        rerendersRef={rerendersRef}
+      />
+    ) : (
+      <Single
+        // oxlint-disable-next-line react/no-array-index-key -- the components never move
+        key={slot}
+        slot={slot}
+        entry={entryOf(config, config.input)}
+        recorder={recorder}
+        rerendersRef={rerendersRef}
+      />
+    );
+  });
+
+  const mounted = history.slots.map((config) => {
+    return config.mounted;
+  });
+
+  const callerRef: CallerHandle = { current: undefined };
+
+  const caller = (
+    <ErrorBoundary
+      fallbackRender={({ error }) => {
+        return <Escalated error={error} recorder={recorder} />;
+      }}
+    >
+      <Caller mutations={mutations} callerRef={callerRef} recorder={recorder} />
+    </ErrorBoundary>
+  );
+
+  const tree = () => {
+    const app = (
+      <QueryProvider client={client}>
+        {contents.map((content, slot) => {
+          return mounted[slot] === true ? (
+            <ErrorBoundary
+              // oxlint-disable-next-line react/no-array-index-key -- the components never move
+              key={slot}
+              fallbackRender={() => {
+                return null;
+              }}
+            >
+              <Suspense fallback={<Loading slot={slot} recorder={recorder} />}>{content}</Suspense>
+            </ErrorBoundary>
+          ) : null;
+        })}
+        {caller}
+      </QueryProvider>
+    );
+
+    return history.strict ? <StrictMode>{app}</StrictMode> : app;
+  };
+
+  const container = document.createElement("div");
+  document.body.append(container);
+  let root: Root | undefined;
+
+  const show = () => {
+    observe("step", {
+      views: history.slots.map((_, slot) => {
+        return mounted[slot] === true
+          ? (latest.get(slot) ?? { status: "nothing" })
+          : { status: "unmounted" };
+      }),
+      asked: [1, 2].map((id) => {
+        return calls.filter((call) => {
+          return call.input === id;
+        }).length;
+      }),
+      outcomes: [...outcomes],
+      caller: callerStatus,
+      reports: reports.map((error) => {
+        return error instanceof Error ? error.message : String(error);
+      }),
+      commits,
+    });
+    commits = [];
+  };
+
+  const record = (index: number) => {
+    return (result: MutationResult<number, Error>) => {
+      outcomes[index] = result.success ? "success" : "failure";
+    };
+  };
+
+  try {
+    client.set(items.item(1), itemOf(1));
+    client.set(items.item(2), itemOf(2));
+    root = createRoot(container, {
+      onCaughtError: () => {
+        // The histories leave out a render that throws.
+      },
+    });
+    const created = root;
+
+    await act(async () => {
+      created.render(tree());
+      await flushMicrotasks();
+    });
+    await settleReact();
+    show();
+
+    const callMutation = (step: MutateStep) => {
+      const handle = callerRef.current;
+      const index = outcomes.length;
+      outcomes.push("pending");
+      settled.push(false);
+      const mutateWith = handle?.mutates[step.via === "action" ? 0 : step.definition];
+
+      if (handle === undefined || mutateWith === undefined) {
+        return;
+      }
+
+      const target = items.item(step.target);
+      const { by } = step;
+
+      const optimistic = ({ set }: { readonly set: QueryClient["set"] }) => {
+        if (step.optimistic === "definition") {
+          set(items.item, (old, { input: id }) => {
+            return id === step.target ? { ...old, value: old.value + by } : old;
+          });
+        } else if (step.optimistic === "value") {
+          set(target, { id: step.target, value: 1000 + index });
+        } else if (step.optimistic === "throwing updater") {
+          set(target, () => {
+            throw new Error(`updater ${index}`);
+          });
+        } else {
+          set(target, (old, { input: id }) => {
+            return id === step.target ? { ...old, value: old.value + by } : old;
+          });
+
+          if (step.optimistic === "throwing optimistic") {
+            throw new Error(`optimistic ${index}`);
+          }
+        }
+      };
+
+      const call: MutateCall = {
+        input: { index, target: step.target, invalidates: step.invalidates, updates: step.updates },
+      };
+
+      if (step.optimistic !== "none") {
+        call.optimistic = optimistic;
+      }
+
+      const run = async () => {
+        try {
+          record(index)(await mutateWith(call));
+        } catch {
+          outcomes[index] = "rejected";
+        }
+      };
+
+      if (step.via === "action") {
+        handle.startTransition(() => {
+          handle.dispatch(call);
+        });
+      } else if (step.via === "transition") {
+        handle.startTransition(run);
+      } else {
+        void run();
+      }
+    };
+
+    const settleCall = (step: ActionOf<"settle">) => {
+      const running = sent.flatMap((pending, index) => {
+        return pending !== undefined && settled[index] !== true ? [index] : [];
+      });
+
+      const index = step.which === "oldest" ? running[0] : running.at(-1);
+      const pending = index === undefined ? undefined : sent[index];
+
+      if (index === undefined || pending === undefined) {
+        return;
+      }
+
+      settled[index] = true;
+
+      const mutation = history.actions.filter((candidate): candidate is MutateStep => {
+        return candidate.kind === "mutate";
+      })[index];
+
+      if (step.result === "failure") {
+        pending.reject(new Error(`mutation ${index} failed`));
+      } else if (step.result === "escalation") {
+        pending.reject(new Error("escalation"));
+      } else if (mutation !== undefined) {
+        server.set(mutation.target, (server.get(mutation.target) ?? 0) + mutation.by);
+        pending.resolve(server.get(mutation.target) ?? 0);
+      }
+    };
+
+    const answerCall = (step: ActionOf<"answer">) => {
+      const call = calls.find((candidate) => {
+        return candidate.input === step.input && !candidate.answered;
+      });
+
+      if (call === undefined) {
+        return;
+      }
+
+      call.answered = true;
+
+      if (step.result === "data") {
+        call.resolve(itemOf(step.input));
+      } else {
+        call.reject(new Error(`fetch of ${step.input} failed`));
+      }
+    };
+
+    const toggle = (step: ActionOf<"toggle">) => {
+      mounted[step.slot] = mounted[step.slot] !== true;
+
+      if (mounted[step.slot] !== true) {
+        latest.delete(step.slot);
+      }
+
+      created.render(tree());
+    };
+
+    await inOrder(history.actions.values(), async (step) => {
+      await act(async () => {
+        switch (step.kind) {
+          case "mutate": {
+            callMutation(step);
+            break;
+          }
+
+          case "settle": {
+            settleCall(step);
+            break;
+          }
+
+          case "answer": {
+            answerCall(step);
+            break;
+          }
+
+          case "server edits": {
+            server.set(step.input, (server.get(step.input) ?? 0) + 100);
+            break;
+          }
+
+          case "invalidate": {
+            void client.invalidate(items.item(step.input));
+            break;
+          }
+
+          case "rerender": {
+            if (mounted[step.slot] === true) {
+              rerendersRef.current[step.slot]?.();
+            }
+
+            break;
+          }
+
+          case "toggle": {
+            toggle(step);
+            break;
+          }
+
+          case "clear": {
+            client.clear();
+            break;
+          }
+
+          default: {
+            break;
+          }
+        }
+
+        await flushMicrotasks();
+      });
+      await settleReact();
+      show();
+    });
+  } catch (error) {
+    observe("crash", String(error));
+  } finally {
+    const created = root;
+
+    // Every Action must end: React ties all pending Actions together, so one left running would
+    // hold back the next run's. Ending a call starts the action queued behind it, so repeat.
+    const endAll = async (rounds: number): Promise<void> => {
+      const open = sent.flatMap((pending, index) => {
+        return pending !== undefined && settled[index] !== true ? [index] : [];
+      });
+
+      for (const index of open) {
+        settled[index] = true;
+        sent[index]?.reject(new Error("the run ended"));
+      }
+
+      const unanswered = calls.filter((call) => {
+        return !call.answered;
+      });
+
+      for (const call of unanswered) {
+        call.answered = true;
+        call.reject(new Error("the run ended"));
+      }
+
+      await act(async () => {
+        await flushMicrotasks();
+      });
+
+      if (open.length + unanswered.length > 0 && rounds > 0) {
+        await endAll(rounds - 1);
+      }
+    };
+
+    await endAll(20);
+    await act(async () => {
+      created?.unmount();
+      await flushMicrotasks();
+    });
+    container.remove();
+    client.clear();
+  }
+}
+
+async function drive(
+  history: History,
+  observe: (checkpoint: string, value: unknown) => void
+): Promise<void> {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const reports: unknown[] = [];
+  vi.stubGlobal("reportError", (reported: unknown) => {
+    reports.push(reported);
+  });
+
+  try {
+    await render(history, observe, reports);
+  } catch (error) {
+    observe("crash", String(error));
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The checks
+
+const PREDICTED = "predicted";
+const SETTLED = "settled";
+const REFETCHES = "refetches";
+const REPORTS = "reports";
+
+interface ObservedView {
+  readonly status: string;
+  readonly results?: readonly ResultView[];
+}
+
+// What the driver observes at each step.
+interface ObservedStep {
+  readonly views: readonly ObservedView[];
+  readonly asked: readonly number[];
+  readonly outcomes: readonly Outcome[];
+  readonly caller: string;
+  readonly reports: readonly string[];
+  readonly commits: readonly { readonly slot: number; readonly results: readonly ResultView[] }[];
+}
+
+function isObservedStep(value: unknown): value is ObservedStep {
+  return typeof value === "object" && value !== null;
+}
+
+function stepsOf(observations: readonly Observation[]): ObservedStep[] {
+  return observations.flatMap((observation) => {
+    return observation.checkpoint === "step" && isObservedStep(observation.value)
+      ? [observation.value]
+      : [];
+  });
+}
+
+function crashed(observations: readonly Observation[], law: string): Verdict | undefined {
+  const crash = observations.find((observation) => {
+    return observation.checkpoint === "crash";
+  });
+
+  return crash === undefined
+    ? undefined
+    : violation("crash", "production threw", law, { actual: crash.value, expected: undefined });
+}
+
+function where(index: number): string {
+  return index === 0 ? "after the first render" : `after action ${index - 1}`;
+}
+
+// While an Action runs through a whole step, every commit of a component shows what it owes.
+function checkCommits(
+  law: string,
+  actual: readonly ObservedStep[],
+  expected: Expected
+): Verdict | undefined {
+  for (const [index, owed] of expected.steps.entries()) {
+    if (!owed.action || expected.steps[index - 1]?.action !== true) {
+      continue;
+    }
+
+    for (const commit of actual[index]?.commits ?? []) {
+      const view = owed.views[commit.slot];
+
+      if (view?.status === "shown" && view.results !== undefined) {
+        const verdict = differs(
+          "step",
+          law,
+          commit.results,
+          view.results,
+          `a commit of component ${commit.slot} ${where(index)}`
+        );
+
+        if (verdict !== undefined) {
+          return verdict;
+        }
+      }
+    }
+  }
+
+  return undefined;
+}
+
+function compareViews(law: string, during: boolean) {
+  return (_: History, observations: readonly Observation[], expected: Expected): Verdict => {
+    const crash = crashed(observations, law);
+
+    if (crash !== undefined) {
+      return crash;
+    }
+
+    const actual = stepsOf(observations);
+    const commit = during ? checkCommits(law, actual, expected) : undefined;
+
+    if (commit !== undefined) {
+      return commit;
+    }
+
+    for (const [index, owed] of expected.steps.entries()) {
+      if (owed.action !== during) {
+        continue;
+      }
+
+      const views = actual[index]?.views;
+
+      for (const [slot, view] of owed.views.entries()) {
+        if (view === undefined) {
+          continue;
+        }
+
+        const seen = views?.[slot];
+        const statusOnly = view.status === "shown" && view.results === undefined;
+
+        const verdict = differs(
+          "step",
+          law,
+          statusOnly ? { status: seen?.status } : seen,
+          statusOnly ? { status: "shown" } : view,
+          `component ${slot} ${where(index)}`
+        );
+
+        if (verdict !== undefined) {
+          return verdict;
+        }
+      }
+    }
+
+    return pass;
+  };
+}
+
+function checkRefetches(
+  _: History,
+  observations: readonly Observation[],
+  expected: Expected
+): Verdict {
+  const crash = crashed(observations, REFETCHES);
+
+  if (crash !== undefined) {
+    return crash;
+  }
+
+  const actual = stepsOf(observations);
+
+  for (const [index, owed] of expected.steps.entries()) {
+    const verdict =
+      differs(
+        "step",
+        REFETCHES,
+        actual[index]?.asked.map((count, position) => {
+          return owed.asked[position] === undefined ? undefined : count;
+        }),
+        owed.asked,
+        `fetches of entries 1 and 2 ${where(index)}`
+      ) ??
+      differs(
+        "step",
+        REFETCHES,
+        actual[index]?.outcomes,
+        owed.outcomes,
+        `the mutations' promises ${where(index)}`
+      ) ??
+      (owed.caller === undefined
+        ? undefined
+        : differs(
+            "step",
+            REFETCHES,
+            actual[index]?.caller,
+            owed.caller,
+            `the caller ${where(index)}`
+          ));
+
+    if (verdict !== undefined) {
+      return verdict;
+    }
+  }
+
+  return pass;
+}
+
+function checkReports(
+  _: History,
+  observations: readonly Observation[],
+  expected: Expected
+): Verdict {
+  const crash = crashed(observations, REPORTS);
+
+  if (crash !== undefined) {
+    return crash;
+  }
+
+  const actual = stepsOf(observations);
+
+  for (const [index, owed] of expected.steps.entries()) {
+    if (owed.reports === undefined) {
+      continue;
+    }
+
+    const verdict = differs(
+      "step",
+      REPORTS,
+      actual[index]?.reports,
+      owed.reports,
+      `errors reported ${where(index)}`
+    );
+
+    if (verdict !== undefined) {
+      return verdict;
+    }
+  }
+
+  return pass;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reach
+
+const STATES = [
+  "a component shows a prediction",
+  "a component receives updaters as it mounts",
+  "a component mounts during an Action",
+  "a mutation waits for refetches",
+  "a target outside invalidates is refetched",
+  "a target with staleTime Infinity is refetched",
+  "a refetch fails",
+  "a refetch ends while a mutation runs",
+  "fn fails during an Action",
+  "fn fails",
+  "an updater throws",
+  "optimistic throws",
+  "clear() during an Action",
+  "a mutation from before clear() succeeds",
+  "invalidated data is fetched on mount",
+  "a queued action starts",
+  "an action waits for the one before it",
+  "a component renders again during an Action",
+  "a mutation escalates",
+  "a mutation escalates during an Action",
+  "updates removes an observed empty entry",
+] as const;
+
+const slot = (overrides: Partial<SlotConfig> = {}): SlotConfig => {
+  return { kind: "query", input: 1, select: "none", mounted: true, ...overrides };
+};
+
+const base: History = {
+  strict: false,
+  definitionStaleTime: "absent",
+  slots: [slot(), slot({ input: 2 })],
+  actions: [],
+};
+
+const mutateStep = (overrides: Partial<MutateStep> = {}): MutateStep => {
+  return {
+    kind: "mutate",
+    target: 1,
+    by: 1,
+    definition: 0,
+    invalidates: "none",
+    updates: "none",
+    optimistic: "entry",
+    via: "transition",
+    ...overrides,
+  };
+};
+
+const succeed = { kind: "settle", which: "oldest", result: "success" } as const;
+
+const answer = (id: Input, result: "data" | "failure" = "data"): Action => {
+  return { kind: "answer", input: id, result };
+};
+
+const constructed = [
+  {
+    name: "two mutations predict one entry, and the later one fails first",
+    enters: [
+      "a component shows a prediction",
+      "fn fails during an Action",
+      "a mutation waits for refetches",
+      "a component renders again during an Action",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        actions: [
+          mutateStep(),
+          mutateStep({ by: 5, via: "direct" }),
+          { kind: "settle", which: "newest", result: "failure" },
+          { kind: "rerender", slot: 0 },
+          succeed,
+          answer(1),
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "a target outside invalidates and awaits, with staleTime Infinity",
+    enters: [
+      "a target outside invalidates is refetched",
+      "a target with staleTime Infinity is refetched",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        definitionStaleTime: Infinity,
+        actions: [
+          mutateStep({ definition: 3, invalidates: "none" }),
+          succeed,
+          answer(1),
+          mutateStep({ definition: 1, optimistic: "definition", target: 2 }),
+          succeed,
+          answer(1),
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "a component mounts during a mutation, before and after its refetch",
+    enters: [
+      "a component receives updaters as it mounts",
+      "a component mounts during an Action",
+      "a refetch fails",
+      "invalidated data is fetched on mount",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot(), slot({ mounted: false })],
+        actions: [
+          mutateStep({ optimistic: "definition" }),
+          { kind: "toggle", slot: 1 },
+          succeed,
+          { kind: "toggle", slot: 1 },
+          answer(1, "failure"),
+          { kind: "toggle", slot: 1 },
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "updaters and optimistic that throw, a value, and updates",
+    enters: ["an updater throws", "optimistic throws"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot({ select: "value" }), slot({ kind: "queries" })],
+        actions: [
+          mutateStep({ optimistic: "throwing updater" }),
+          mutateStep({ optimistic: "value", via: "direct" }),
+          mutateStep({
+            optimistic: "throwing optimistic",
+            target: 2,
+            definition: 2,
+            invalidates: "none",
+          }),
+          succeed,
+          succeed,
+          succeed,
+          answer(1),
+          mutateStep({ updates: "set", definition: 2, invalidates: "named" }),
+          succeed,
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "a mutation without a component to receive it fails",
+    enters: ["fn fails"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot({ mounted: false }), slot({ input: 2, mounted: false })],
+        actions: [
+          mutateStep({ via: "direct" }),
+          { kind: "settle", which: "oldest", result: "failure" },
+          { kind: "toggle", slot: 0 },
+        ],
+      };
+    },
+  },
+  {
+    name: "a refetch ends while a mutation outside an Action runs",
+    enters: ["a refetch ends while a mutation runs"],
+    build: (): History => {
+      return {
+        ...base,
+        actions: [
+          mutateStep({ target: 2, via: "direct" }),
+          { kind: "server edits", input: 2 },
+          { kind: "invalidate", input: 2 },
+          answer(2),
+          succeed,
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "clear() during a mutation",
+    enters: ["clear() during an Action", "a mutation from before clear() succeeds"],
+    build: (): History => {
+      return {
+        ...base,
+        actions: [
+          mutateStep(),
+          { kind: "clear" },
+          answer(1),
+          answer(2),
+          mutateStep({ target: 2, via: "direct" }),
+          succeed,
+          succeed,
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "components mount after the client stopped holding the updaters for their entry",
+    enters: ["a component receives updaters as it mounts", "invalidated data is fetched on mount"],
+    build: (): History => {
+      return {
+        ...base,
+        strict: true,
+        slots: [slot({ mounted: false }), slot({ input: 2 })],
+        actions: [
+          mutateStep({ optimistic: "definition" }),
+          { kind: "toggle", slot: 0 },
+          { kind: "toggle", slot: 0 },
+          succeed,
+          { kind: "toggle", slot: 0 },
+          answer(1),
+          answer(2),
+          mutateStep({ target: 1, by: 5 }),
+          { kind: "toggle", slot: 0 },
+          { kind: "toggle", slot: 0 },
+          succeed,
+          answer(1),
+          { kind: "rerender", slot: 0 },
+          { kind: "toggle", slot: 0 },
+          { kind: "toggle", slot: 0 },
+          { kind: "rerender", slot: 1 },
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "actions through useActionState run one at a time",
+    enters: ["an action waits for the one before it", "a queued action starts"],
+    build: (): History => {
+      return {
+        ...base,
+        actions: [
+          mutateStep({ via: "action" }),
+          mutateStep({ via: "action", by: 5 }),
+          succeed,
+          answer(1),
+          answer(2),
+          { kind: "rerender", slot: 0 },
+          succeed,
+          answer(1),
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "a component mounts while the refetch of its entry runs, and after clear()",
+    enters: ["a component receives updaters as it mounts", "clear() during an Action"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot(), slot({ mounted: false })],
+        actions: [
+          mutateStep(),
+          succeed,
+          { kind: "toggle", slot: 1 },
+          answer(1),
+          mutateStep({ target: 1, by: 5 }),
+          { kind: "toggle", slot: 1 },
+          { kind: "clear" },
+          answer(1),
+          { kind: "toggle", slot: 1 },
+          { kind: "rerender", slot: 1 },
+          succeed,
+        ],
+      };
+    },
+  },
+  {
+    name: "a mutation escalates while another runs",
+    enters: ["a mutation escalates", "a mutation escalates during an Action"],
+    build: (): History => {
+      return {
+        ...base,
+        actions: [
+          mutateStep(),
+          mutateStep({ target: 2, via: "direct" }),
+          { kind: "settle", which: "oldest", result: "escalation" },
+          succeed,
+          answer(1),
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "updates removes an entry cleared while observed",
+    enters: ["updates removes an observed empty entry"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot(), slot({ input: 2, mounted: false })],
+        actions: [
+          { kind: "clear" },
+          mutateStep({ target: 1, updates: "remove", optimistic: "none", via: "direct" }),
+          succeed,
+          answer(1),
+        ],
+      };
+    },
+  },
+] as const;
+
+function historiesFor() {
+  return { arbitrary: histories, states: STATES, runs: 40, fixedSeeds: [20_261_211], constructed };
+}
+
+function corruptStep(
+  trace: readonly Observation[],
+  index: number,
+  change: (value: ObservedStep) => ObservedStep
+): readonly Observation[] {
+  let seen = -1;
+
+  return trace.map((observation) => {
+    if (observation.checkpoint !== "step") {
+      return observation;
+    }
+
+    seen += 1;
+
+    return seen === index && isObservedStep(observation.value)
+      ? { ...observation, value: change(observation.value) }
+      : observation;
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The properties
+
+const reached = (_: History, __: readonly Observation[], expected: Expected) => {
+  return expected.reach;
+};
+
+oracleProperty({
+  id: "optimistic/predicted",
+  law: {
+    statement:
+      "For every history, while an Action runs, a component shows as data the data it showed when the Action started, or when it first committed during it, with the updaters it received applied in the order their mutations started, skipping an updater that throws, and as confirmed that data without them.",
+    authority:
+      'SPEC.md, "楽観的更新": "楽観的な値は、ミューテーションが終わるまで useQuery の中の useOptimistic で持つ", "updater が受け取る old は、そのエントリのデータに、先に始まったミューテーションの updater を重ねた値になる", "confirmed には、元のデータが入る", "クライアントは updater をエントリごとに持ち、ミューテーションの実行中に表示した useQuery に当てる"; "アプリが渡した関数の例外": "その updater を当てずに、ミューテーションを続ける".',
+    limits:
+      "Time does not pass; components read data and confirmed; no render throws to an Error Boundary but the caller's (no failed fetch without data while mounted, no mutation after escalation, no queued action behind an escalating mutation); after clear() or after a mutation escalates while an Action runs, affected components are not checked until the Action ends.",
+  },
+  histories: historiesFor(),
+  model,
+  reached,
+  driver: drive,
+  check: compareViews(PREDICTED, true),
+  calibrations: [
+    {
+      name: "the later mutation's updater is applied first",
+      law: PREDICTED,
+      history: { constructed: "two mutations predict one entry, and the later one fails first" },
+      corrupt: (trace) => {
+        return corruptStep(trace, 1, (value) => {
+          return {
+            ...value,
+            views: [
+              {
+                status: "shown",
+                results: [{ data: { id: 1, value: 10 }, confirmed: { id: 1, value: 10 } }],
+              },
+              ...value.views.slice(1, 2),
+            ],
+          };
+        });
+      },
+    },
+  ],
+  owns: [
+    "src/core/optimistic.ts#predictionFor",
+    "src/core/define-mutation.ts#defineMutation",
+    "src/react/use-mutation.ts#useMutation",
+    "src/react/use-base-query.ts#useBaseQuery",
+    "src/react/use-base-query.ts#reducer",
+    "src/react/use-base-query.ts#predict",
+    "src/react/use-base-query.ts#predicted",
+    "src/react/use-base-query.ts#reportFailures",
+    "src/core/query-client.ts#createQueryClient",
+  ],
+});
+
+oracleProperty({
+  id: "optimistic/settled",
+  law: {
+    statement:
+      "For every history, once no Action runs, a component shows as data and confirmed the data in the cache, with no updater.",
+    authority:
+      'SPEC.md, "楽観的更新": "楽観的な値は画面にだけ出し、キャッシュには書かない…最後に画面に出るのはいつもサーバーの値になり", "ロールバックの処理は持たない。失敗しても、Action が終わると React が楽観的な値を消す", "再取得に失敗したエントリは、ミューテーションが終わると、楽観的な値を当てる前の値に戻る".',
+    limits:
+      "Time does not pass; components read data and confirmed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation.",
+  },
+  histories: historiesFor(),
+  model,
+  reached,
+  driver: drive,
+  check: compareViews(SETTLED, false),
+  calibrations: [
+    {
+      name: "the prediction stays after the mutation",
+      law: SETTLED,
+      history: { constructed: "two mutations predict one entry, and the later one fails first" },
+      corrupt: (trace) => {
+        return corruptStep(trace, 7, (value) => {
+          return {
+            ...value,
+            views: [
+              {
+                status: "shown",
+                results: [{ data: { id: 1, value: 99 }, confirmed: { id: 1, value: 11 } }],
+              },
+              {
+                status: "shown",
+                results: [{ data: { id: 2, value: 20 }, confirmed: { id: 2, value: 20 } }],
+              },
+            ],
+          };
+        });
+      },
+    },
+  ],
+  owns: [
+    "src/core/optimistic.ts#predictionFor",
+    "src/core/define-mutation.ts#defineMutation",
+    "src/react/use-mutation.ts#useMutation",
+    "src/react/use-base-query.ts#useBaseQuery",
+    "src/react/use-base-query.ts#reducer",
+    "src/react/use-base-query.ts#predict",
+    "src/react/use-base-query.ts#predicted",
+    "src/react/use-base-query.ts#reportFailures",
+    "src/core/query-client.ts#createQueryClient",
+  ],
+});
+
+oracleProperty({
+  id: "optimistic/refetches",
+  law: {
+    statement:
+      "For every successful mutation, each entry its set points to, except those updates wrote or removed, is invalidated, and the mutation waits for its refetch, also outside invalidates and awaits and with a definition's staleTime: Infinity; a mutation whose optimistic throws gets no such entry; calls through useActionState run one at a time; a mutation whose toError throws rejects and reaches the caller's Error Boundary.",
+    authority:
+      'SPEC.md, "楽観的更新": "optimistic の set が指すエントリは、updates が書いたものと消したものを除いて必ず invalidate し、始めた再取得を待つ。invalidates や awaits の範囲から外れていても、定義に staleTime: Infinity を書いていても同じ"; "アプリが渡した関数の例外": "optimistic…updater がないので、対象のエントリを必ず invalidate する扱いもしない"; "ミューテーション": "useActionState は順番待ちの間 Action を呼ばない"; "ミューテーションのエラー": "toError が throw すると、ライブラリはエスカレートとして扱い、元のエラーのまま Error Boundary に届ける", "あわせて promise も元のエラーで reject する".',
+    limits:
+      "No failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; fetches are counted per entry, except while an Action runs for an entry that a component shows whose renders React decides (after clear(), or after a mutation escalates); a mutation's promise is seen settled or pending after each action.",
+  },
+  histories: historiesFor(),
+  model,
+  reached,
+  driver: drive,
+  check: checkRefetches,
+  calibrations: [
+    {
+      name: "the mutation ends before the target's refetch",
+      law: REFETCHES,
+      history: { constructed: "a target outside invalidates and awaits, with staleTime Infinity" },
+      corrupt: (trace) => {
+        return corruptStep(trace, 2, (value) => {
+          return { ...value, outcomes: ["success"] };
+        });
+      },
+    },
+  ],
+  owns: [
+    "src/core/optimistic.ts#predictionFor",
+    "src/core/define-mutation.ts#defineMutation",
+    "src/react/use-mutation.ts#useMutation",
+    "src/react/use-base-query.ts#useBaseQuery",
+    "src/react/use-base-query.ts#reducer",
+    "src/react/use-base-query.ts#predict",
+    "src/react/use-base-query.ts#predicted",
+    "src/react/use-base-query.ts#reportFailures",
+    "src/core/query-client.ts#createQueryClient",
+  ],
+});
+
+oracleProperty({
+  id: "optimistic/reports",
+  law: {
+    statement:
+      "For every history, an updater that throws is reported once, when a component first renders it, and an optimistic that throws is reported once, when the mutation is called.",
+    authority:
+      'SPEC.md, "アプリが渡した関数の例外": "optimistic の updater は描画の中で呼ばれる…同じ updater の報告は1回にする", "ほかにアプリが渡した関数が throw した場合は…エラーは reportError で報告する".',
+    limits:
+      "No failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; reports are not checked after any clear(), or after a mutation escalates while an Action runs.",
+  },
+  histories: historiesFor(),
+  model,
+  reached,
+  driver: drive,
+  check: checkReports,
+  calibrations: [
+    {
+      name: "an updater that throws is reported at each render",
+      law: REPORTS,
+      history: { constructed: "updaters and optimistic that throw, a value, and updates" },
+      corrupt: (trace) => {
+        return corruptStep(trace, 2, (value) => {
+          return { ...value, reports: ["updater 0", "updater 0"] };
+        });
+      },
+    },
+  ],
+  owns: [
+    "src/core/optimistic.ts#predictionFor",
+    "src/core/define-mutation.ts#defineMutation",
+    "src/react/use-mutation.ts#useMutation",
+    "src/react/use-base-query.ts#useBaseQuery",
+    "src/react/use-base-query.ts#reducer",
+    "src/react/use-base-query.ts#predict",
+    "src/react/use-base-query.ts#predicted",
+    "src/react/use-base-query.ts#reportFailures",
+    "src/core/query-client.ts#createQueryClient",
+  ],
+});

@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { runInThisContext } from "node:vm";
 
 import * as fc from "fast-check";
 import * as v from "valibot";
@@ -142,7 +143,7 @@ const batchSchema = v.array(v.object({ key: v.string() }));
 
 function sentKeys(html: string): string[] {
   return [...html.matchAll(INJECTED)].flatMap(({ groups }) => {
-    return v.parse(batchSchema, JSON.parse(groups?.["batch"] ?? "")).map(({ key }) => {
+    return v.parse(batchSchema, runInThisContext(`(${groups?.["batch"] ?? ""})`)).map(({ key }) => {
       return key;
     });
   });

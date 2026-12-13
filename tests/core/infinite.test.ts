@@ -161,8 +161,4 @@ describe("the behavior infinite gives a definition", () => {
       pagedDefinition()[INTERNAL].fetch("react", contextOf(), undefined, "next-page")
     ).resolves.toStrictEqual(firstPage);
   });
-
-  it("gives an fn that fetches the first page", async () => {
-    await expect(pagedDefinition().fn("react", contextOf())).resolves.toStrictEqual(firstPage);
-  });
 });

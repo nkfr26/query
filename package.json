@@ -36,11 +36,13 @@
     "mutation": "git diff main...HEAD -- src | fallow mutation --diff-stdin --verdicts mutation-verdicts.json",
     "mutation:all": "fallow mutation src --verdicts mutation-verdicts.json",
     "coverage": "vp test --project node --project dom --coverage --coverage.reporter=json --coverage.reportsDirectory=.fallow/coverage",
-    "audit": "vp run coverage && fallow audit --base main --coverage .fallow/coverage/coverage-final.json"
+    "audit": "vp run coverage && fallow audit --base main --coverage .fallow/coverage/coverage-final.json",
+    "oracle:gaps": "oracle-gaps --package . --config vitest.oracle.config.ts --no-store"
   },
   "devDependencies": {
     "@babel/core": "^8.1.5",
     "@formisch/react": "^1.2.0",
+    "@tanstack/oracles": "^0.0.4",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
@@ -65,7 +67,8 @@
     "typescript": "^7.0.2",
     "ultracite": "8.2.1",
     "valibot": "^1.5.0",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "vitest": "5.1.0"
   },
   "peerDependencies": {
     "react": "^19.0.0"

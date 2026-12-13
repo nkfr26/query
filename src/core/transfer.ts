@@ -26,7 +26,7 @@ export interface InjectQueryDataOptions {
 type ApplicationPhase =
   | { readonly kind: "shell"; readonly chunks: Uint8Array[] }
   | { readonly kind: "inFlush" }
-  | { readonly kind: "betweenFlushes" };
+  | undefined;
 
 // `<` in the data could close the script element.
 function htmlEscapeJsonString(json: string): string {
@@ -71,10 +71,11 @@ export function injectQueryData(
   const html = trackHtml();
   const sent = new Map<string, number>();
 
+  // JSON.parse, not an object literal: a literal's `"__proto__": value` sets the prototype.
   const toScript =
     serialize ??
     ((dehydratedState: DehydratedState) => {
-      return htmlEscapeJsonString(JSON.stringify(dehydratedState));
+      return `JSON.parse(${htmlEscapeJsonString(JSON.stringify(JSON.stringify(dehydratedState)))})`;
     });
 
   const nonceAttribute =
@@ -123,7 +124,7 @@ export function injectQueryData(
     transform(chunk, controller) {
       clearTimeout(timer);
 
-      if (applicationPhase.kind === "shell") {
+      if (applicationPhase?.kind === "shell") {
         const { chunks } = applicationPhase;
         chunks.push(chunk);
 
@@ -134,13 +135,13 @@ export function injectQueryData(
             controller.error(error);
           }
 
-          applicationPhase = { kind: "betweenFlushes" };
+          applicationPhase = undefined;
         }, 0);
 
         return;
       }
 
-      if (applicationPhase.kind === "inFlush") {
+      if (applicationPhase?.kind === "inFlush") {
         html.read(chunk, 0);
         controller.enqueue(chunk);
       } else {
@@ -156,13 +157,13 @@ export function injectQueryData(
       }
 
       timer = setTimeout(() => {
-        applicationPhase = { kind: "betweenFlushes" };
+        applicationPhase = undefined;
       }, 0);
     },
     flush(controller) {
       clearTimeout(timer);
 
-      if (applicationPhase.kind === "shell") {
+      if (applicationPhase?.kind === "shell") {
         emitShell(controller, applicationPhase.chunks);
       }
     },

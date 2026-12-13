@@ -116,15 +116,14 @@ export function infinite<I, P, Param>({
       return;
     }
 
-    const refetchFirst =
-      running === null && settled.kind === "data" && settled.invalidated === true;
+    const refetchFirst = settled.kind === "data" && settled.invalidated === true;
 
     const started = fetch(entry, refetchFirst ? "refetch" : "next-page");
     await started.promise;
 
     if (
-      started.controller.signal.aborted ||
-      (started.target === "refetch" && !("error" in read(entry).settled))
+      (started.controller.signal.aborted || started.target === "refetch") &&
+      !("error" in read(entry).settled)
     ) {
       await fetchNextPage(client, entry, clears);
     }
@@ -132,11 +131,5 @@ export function infinite<I, P, Param>({
 
   const behavior: QueryBehavior<Data, I> = { fetch: fetchPages, hasNextPage, fetchNextPage };
 
-  return {
-    ...options,
-    fn: async (input, context) => {
-      return await fetchPages(input, context, undefined, "refetch");
-    },
-    [INTERNAL]: behavior,
-  };
+  return { ...options, [INTERNAL]: behavior };
 }

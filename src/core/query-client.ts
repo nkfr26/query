@@ -253,7 +253,7 @@ export function createQueryClient(
     value: T | Updater<T, I>
   ): readonly string[] {
     if (!isUpdater(value) && ENTRY in scope) {
-      return setData(build(scope), value);
+      return value === undefined ? [] : setData(build(scope), value);
     }
 
     if (!(ENTRY in scope)) {
@@ -274,7 +274,6 @@ export function createQueryClient(
 
   async function run<T, I>(query: Query<T, I>, fetch: Fetch) {
     const { definition, input, key } = query.entry[ENTRY];
-    const { behavior } = definition;
     const { signal } = lifetime;
     const { settled } = query;
     let outcome: { readonly data: T } | { readonly error: unknown };
@@ -292,9 +291,9 @@ export function createQueryClient(
     };
 
     try {
-      const data = await (behavior === undefined
+      const data = await (definition.behavior === undefined
         ? definition.fn(input, context)
-        : behavior.fetch(
+        : definition.behavior.fetch(
             input,
             context,
             settled.kind === "data" ? settled.data : undefined,
@@ -355,11 +354,12 @@ export function createQueryClient(
     const query = build(entry);
     const { signal } = lifetime;
     const cached = query.settled;
+    const age = cached.kind === "data" ? Math.max(0, Date.now() - cached.at) : 0;
 
     if (
       cached.kind === "data" &&
       (cached.removed === true ||
-        (cached.invalidated !== true && Date.now() - cached.at < (entry.staleTime ?? staleTime)))
+        (cached.invalidated !== true && age < (entry.staleTime ?? staleTime)))
     ) {
       return cached.data;
     }
@@ -492,7 +492,6 @@ export function createQueryClient(
         queries.delete(key);
       } else {
         query.settled = { kind: "empty" };
-        query.invalidated = false;
         notify(query, true);
       }
     }

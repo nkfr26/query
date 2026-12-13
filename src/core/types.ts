@@ -39,25 +39,27 @@ export interface DefinitionOptions<I, T> {
   fn: QueryFn<I, T>;
   staleTime?: number;
   gcTime?: number;
-  [INTERNAL]?: QueryBehavior<T, I>;
 }
 
 export type DefinitionOptionKey = keyof DefinitionOptions<unknown, unknown>;
 
 export type DefinitionInput<I, T> = QueryFn<I, T> | DefinitionOptions<I, T>;
 
-export type InfiniteDefinitionInput<I, T> = DefinitionOptions<I, T> & {
+export interface InfiniteDefinitionInput<I, T> {
+  readonly staleTime?: number;
+  readonly gcTime?: number;
   readonly [INTERNAL]: QueryBehavior<T, I>;
-};
+}
 
-export interface DefinitionState<T = unknown, I = unknown> {
+export type DefinitionState<T = unknown, I = unknown> = {
   readonly namespace: string;
   readonly name: string;
-  readonly fn: QueryFn<I, T>;
   readonly staleTime: number | undefined;
   readonly gcTime: number | undefined;
-  readonly behavior: QueryBehavior<T, I> | undefined;
-}
+} & (
+  | { readonly fn: QueryFn<I, T>; readonly behavior: undefined }
+  | { readonly fn: undefined; readonly behavior: QueryBehavior<T, I> }
+);
 
 export interface QueryEntry<T = unknown, I = unknown> {
   readonly [ENTRY]: {

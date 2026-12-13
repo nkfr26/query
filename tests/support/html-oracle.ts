@@ -13,27 +13,65 @@ const MARKER = "/*injected*/";
 
 export const INJECTED_SCRIPT = `<script>${MARKER}</script>`;
 
-function isInjected(node: ChildNode): boolean {
+export interface InjectedScript {
+  readonly verdict: Verdict;
+  readonly text: string;
+  readonly nonce: string | null;
+}
+
+function injectedScriptOf(node: ChildNode, inHtml: boolean): InjectedScript | undefined {
   const [content] = "childNodes" in node ? node.childNodes : [];
 
-  return (
-    node.nodeName === "script" &&
-    "childNodes" in node &&
-    node.childNodes.length === 1 &&
-    content !== undefined &&
-    "value" in content &&
-    (content.value === MARKER || content.value.startsWith(`(self.${INBOX}||=[]).push(`))
-  );
+  if (
+    node.nodeName !== "script" ||
+    !("childNodes" in node) ||
+    !("namespaceURI" in node) ||
+    node.childNodes.length !== 1 ||
+    content === undefined ||
+    !("value" in content) ||
+    (content.value !== MARKER && !content.value.startsWith(`(self.${INBOX}||=[]).push(`))
+  ) {
+    return undefined;
+  }
+
+  const nonce =
+    node.attrs.find((attr) => {
+      return attr.name === "nonce";
+    })?.value ?? null;
+
+  return {
+    verdict: inHtml && node.namespaceURI === spec.NS.HTML ? "run" : "inert",
+    text: content.value,
+    nonce,
+  };
+}
+
+function collectScripts(parent: ParentNode, found: InjectedScript[], inHtml: boolean): void {
+  for (const child of parent.childNodes) {
+    const script = injectedScriptOf(child, inHtml);
+
+    if (script !== undefined) {
+      found.push(script);
+      continue;
+    }
+
+    if ("childNodes" in child) {
+      collectScripts(child, found, inHtml);
+    }
+
+    if ("content" in child) {
+      collectScripts(child.content, found, false);
+    }
+  }
 }
 
 // The children of a node as the browser leaves them once each injected script has run and
 // removed itself: the parser then appends the text that follows to the text before the script.
-function settledChildren(parent: ParentNode, found: Verdict[], inHtml: boolean): ChildNode[] {
+function settledChildren(parent: ParentNode): ChildNode[] {
   const children: ChildNode[] = [];
 
   for (const child of parent.childNodes) {
-    if (isInjected(child) && "namespaceURI" in child) {
-      found.push(inHtml && child.namespaceURI === spec.NS.HTML ? "run" : "inert");
+    if (injectedScriptOf(child, true) !== undefined) {
       continue;
     }
 
@@ -54,7 +92,7 @@ function settledChildren(parent: ParentNode, found: Verdict[], inHtml: boolean):
   return children;
 }
 
-function describeNode(node: ChildNode, depth: number, found: Verdict[], inHtml: boolean): string[] {
+function describeNode(node: ChildNode, depth: number): string[] {
   const indent = "  ".repeat(depth);
 
   if ("value" in node) {
@@ -77,15 +115,15 @@ function describeNode(node: ChildNode, depth: number, found: Verdict[], inHtml: 
 
   const lines = [`${indent}<${node.namespaceURI} ${node.tagName}${attributes}>`];
 
-  for (const child of settledChildren(node, found, inHtml)) {
-    lines.push(...describeNode(child, depth + 1, found, inHtml));
+  for (const child of settledChildren(node)) {
+    lines.push(...describeNode(child, depth + 1));
   }
 
   if ("content" in node) {
     lines.push(`${indent}  #content`);
 
-    for (const child of settledChildren(node.content, found, false)) {
-      lines.push(...describeNode(child, depth + 2, found, false));
+    for (const child of settledChildren(node.content)) {
+      lines.push(...describeNode(child, depth + 2));
     }
   }
 
@@ -96,17 +134,26 @@ export interface ParsedHtml {
   readonly mode: string;
   readonly tree: string;
   readonly injected: readonly Verdict[];
+  readonly scripts: readonly InjectedScript[];
 }
 
 export function parseHtml(html: string): ParsedHtml {
   const document = parse(html, { scriptingEnabled: true });
-  const found: Verdict[] = [];
+  const scripts: InjectedScript[] = [];
+  collectScripts(document, scripts, true);
 
-  const tree = settledChildren(document, found, true)
+  const tree = settledChildren(document)
     .flatMap((child) => {
-      return describeNode(child, 0, found, true);
+      return describeNode(child, 0);
     })
     .join("\n");
 
-  return { mode: document.mode, tree, injected: found };
+  return {
+    mode: document.mode,
+    tree,
+    injected: scripts.map((script) => {
+      return script.verdict;
+    }),
+    scripts,
+  };
 }

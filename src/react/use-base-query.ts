@@ -7,6 +7,7 @@ import {
   useOptimistic,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { Dispatch, SetStateAction } from "react";
 
@@ -56,12 +57,8 @@ interface Selection {
 interface Slot {
   readonly tracked: Set<Property>;
   selection: Selection | undefined;
+  select: Select | undefined;
   delivered: Snapshot<unknown>;
-}
-
-interface Tracker {
-  readonly read: Set<Property>;
-  published: Set<Property> | undefined;
 }
 
 interface Rendered {
@@ -90,6 +87,14 @@ interface Failure {
 }
 
 const noLayers: readonly Layer[] = [];
+
+function noop(): void {
+  // useSyncExternalStore checks snapshots before committing a transition without subscribing.
+}
+
+function noSubscription(): () => void {
+  return noop;
+}
 
 function reducer(layers: readonly Layer[], layer: Layer): readonly Layer[] {
   const received = layers.some(({ key, call }) => {
@@ -153,7 +158,13 @@ const fulfilled: Promise<void> =
   Object.assign(Promise.resolve(), { status: "fulfilled", value: undefined });
 
 function slotOf(slots: Map<string, Slot>, key: string, delivered: Snapshot<unknown>): Slot {
-  const slot = slots.get(key) ?? { tracked: new Set(), selection: undefined, delivered };
+  const slot = slots.get(key) ?? {
+    tracked: new Set(),
+    selection: undefined,
+    select: undefined,
+    delivered,
+  };
+
   slots.set(key, slot);
 
   return slot;
@@ -292,10 +303,11 @@ function changeOf(
   select: Select | undefined
 ): Change {
   const behavior = behaviorOf(entry);
+  const fetched = withFetchOf(latest)(shown);
 
   const urgent =
     (latest.fetch !== null || !hasData(latest)) &&
-    shouldNotifyListeners(slot, properties, shown, withFetchOf(latest)(shown), select, behavior);
+    shouldNotifyListeners(slot, properties, shown, fetched, select, behavior);
 
   slot.delivered = latest;
 
@@ -304,7 +316,14 @@ function changeOf(
     key: keyOf(entry),
     snapshot: latest,
     urgent,
-    moved: shouldNotifyListeners(slot, properties, shown, latest, select, behavior),
+    moved: shouldNotifyListeners(
+      slot,
+      properties,
+      urgent && hasData(latest) ? fetched : shown,
+      latest,
+      select,
+      behavior
+    ),
   };
 }
 
@@ -356,23 +375,25 @@ function setMoved(
 
 function publishTracked(
   slots: Map<string, Slot>,
-  items: readonly (Rendered & { readonly tracker: Tracker })[],
+  items: readonly (Rendered & { readonly read: ReadonlySet<Property> })[],
   select: Select | undefined
 ): Change[] {
-  return items.flatMap(({ entry, key, snapshot, tracker }) => {
+  return items.flatMap(({ entry, key, snapshot, read }) => {
     const slot = slotOf(slots, key, snapshot);
+    const selectChanged = slot.select !== select;
+    slot.select = select;
 
-    const fresh = [...tracker.read].filter((property) => {
+    const fresh = [...read].filter((property) => {
       return !slot.tracked.has(property);
     });
 
-    for (const property of tracker.read) {
+    for (const property of read) {
       slot.tracked.add(property);
     }
 
-    tracker.published = slot.tracked;
-
-    return fresh.length > 0 ? [changeOf(slot, entry, fresh, snapshot, slot.delivered, select)] : [];
+    return fresh.length > 0 || selectChanged
+      ? [changeOf(slot, entry, slot.tracked, snapshot, slot.delivered, select)]
+      : [];
   });
 }
 
@@ -414,13 +435,12 @@ function selectedIn(
 }
 
 function trackResult(
-  tracker: Tracker,
+  read: Set<Property>,
   result: QueryObserverResult,
   fetchNextPage: (() => Promise<void>) | undefined
 ): QueryResult<unknown> {
   const track = (property: Property) => {
-    tracker.read.add(property);
-    tracker.published?.add(property);
+    read.add(property);
   };
 
   const tracking = {
@@ -466,38 +486,55 @@ function useRendered(
   state: readonly Delivered[],
   { read, fetch }: QueryClientInternals
 ): Rendered[] {
-  const pending = entries.map((entry, index) => {
-    const key = keyOf(entry);
-    const delivered = state[index];
+  const delivered = entries.map((entry, index) => {
+    const item = state[index];
+    const cached = read(entry);
 
     const snapshot =
-      delivered?.key === key && hasData(delivered.snapshot) ? delivered.snapshot : read(entry);
+      item?.key === keyOf(entry) && hasData(item.snapshot) && hasData(cached)
+        ? item.snapshot
+        : cached;
 
     if (!hasData(snapshot)) {
       fetchOptimistic(entry, snapshot, fetch);
     }
 
-    return { entry, key, snapshot };
+    return hasData(snapshot) ? snapshot : undefined;
   });
 
   const rendered: Rendered[] = [];
 
-  for (const item of pending) {
-    let { snapshot } = item;
-    use(hasData(snapshot) ? fulfilled : fetchOptimistic(item.entry, snapshot, fetch).promise);
+  for (const [index, entry] of entries.entries()) {
+    // Starting the fetches above runs each fn up to its first await, which can write this entry.
+    const cached = read(entry);
+    let snapshot = hasData(cached) ? (delivered[index] ?? cached) : cached;
+
+    // When React renders a suspended mount again, `use` is where it starts to create the hooks that
+    // the suspended render did not reach, so each entry calls it, also with data. React gives `use`
+    // the promises it saw before, so it can return for a fetch whose data the cache lost since.
+    use(hasData(snapshot) ? fulfilled : fetchOptimistic(entry, snapshot, fetch).promise);
 
     while (!hasData(snapshot)) {
-      snapshot = read(item.entry);
-
-      if (!hasData(snapshot)) {
-        use(fetchOptimistic(item.entry, snapshot, fetch).promise);
-      }
+      snapshot = read(entry);
+      use(hasData(snapshot) ? fulfilled : fetchOptimistic(entry, snapshot, fetch).promise);
     }
 
-    rendered.push({ ...item, snapshot });
+    rendered.push({ entry, key: keyOf(entry), snapshot });
   }
 
   return rendered;
+}
+
+function usePresent(entries: readonly QueryEntry[], read: QueryClientInternals["read"]): void {
+  // Re-check before React commits a transition so a sibling whose entry lost data while another
+  // sibling suspended re-renders and waits instead of committing deleted data and flashing fallback.
+  const present = () => {
+    return entries.every((entry) => {
+      return hasData(read(entry));
+    });
+  };
+
+  useSyncExternalStore(noSubscription, present, present);
 }
 
 function useNextPages(
@@ -539,6 +576,7 @@ export function useBaseQuery(
   });
 
   const rendered = useRendered(entries, state, client[INTERNAL]);
+  usePresent(entries, read);
 
   const keyList = rendered
     .map(({ key }) => {
@@ -565,10 +603,33 @@ export function useBaseQuery(
 
       const key = keyOf(entry);
 
+      // An Action holds transition updates, so the state an urgent update renders can already show
+      // what slot.delivered did not.
       const update = (items: readonly Delivered[]) => {
-        return items.map((item) => {
-          return item.key === key ? { key, snapshot: apply(item.snapshot) } : item;
+        const updated = items.map((item) => {
+          if (item.key !== key) {
+            return item;
+          }
+
+          const snapshot = apply(item.snapshot);
+
+          return shouldNotifyListeners(
+            slot,
+            slot.tracked,
+            item.snapshot,
+            snapshot,
+            select,
+            behaviorOf(entry)
+          )
+            ? { key, snapshot }
+            : item;
         });
+
+        return updated.some((item, index) => {
+          return item !== items[index];
+        })
+          ? updated
+          : items;
       };
 
       if (urgent) {
@@ -667,19 +728,20 @@ export function useBaseQuery(
     return subscribe(client[INTERNAL], keyList);
   }, [client, keyList]);
 
-  const publish = useEffectEvent((items: readonly (Rendered & { readonly tracker: Tracker })[]) => {
-    const changes = publishTracked(slots.current, items, select);
-    setUrgent(setState, changes);
-    setMoved(setState, changes);
-  });
+  const publish = useEffectEvent(
+    (items: readonly (Rendered & { readonly read: ReadonlySet<Property> })[]) => {
+      const changes = publishTracked(slots.current, items, select);
+      setUrgent(setState, changes);
+      setMoved(setState, changes);
+    }
+  );
 
   const generation = clears();
 
   const views = rendered.map((item) => {
-    const tracker: Tracker = { read: new Set(), published: undefined };
     const prediction = predicted(item, optimisticState, held(item.entry), generation);
 
-    return { ...item, tracker, prediction };
+    return { ...item, read: new Set<Property>(), prediction };
   });
 
   const failures = views.flatMap(({ prediction }) => {
@@ -690,7 +752,7 @@ export function useBaseQuery(
     const shown = selectedIn(selectCache, index, item.prediction.value, select);
 
     return trackResult(
-      item.tracker,
+      item.read,
       createResult(item.snapshot, shown, behaviorOf(item.entry)),
       nextPages.get(item.key)
     );

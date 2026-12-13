@@ -65,6 +65,11 @@ function later(ms: number) {
   vi.setSystemTime(Date.now() + ms);
 }
 
+// Read inside a helper so React Compiler does not hoist result.isFetching into render.
+function readFetching(result: { readonly isFetching: boolean }): boolean {
+  return result.isFetching;
+}
+
 function TodoText({ entry }: { readonly entry: QueryEntry<Todo> }) {
   const { data, error } = useQuery(entry);
 
@@ -267,9 +272,11 @@ describe("useQuery reading", () => {
     });
 
     await vi.waitFor(() => {
-      expect(log.at(-1)).toMatch(/^letter/u);
+      expect(log.at(-1)).toBe("pushed");
     });
-    expect(log).toContain("pushed");
+    await sleep(40);
+    expect(log.at(-1)).toBe("pushed");
+    expect(calls).toBe(2);
   });
 
   it("throws a failure without data, and within 1 second throws it again without fetching", async () => {
@@ -490,7 +497,7 @@ describe("re-rendering", () => {
     expect(commits).toStrictEqual({ data: 1, fetching: 3 });
   });
 
-  it("renders a component again when a property that it read in an event handler changes", async () => {
+  it("does not render a component again when a property read only outside render changes", async () => {
     const refetch = Promise.withResolvers<Todo>();
 
     const todoQueries = defineQueries("todos", {
@@ -502,6 +509,7 @@ describe("re-rendering", () => {
     const client = createTestClient();
     client.set(todoQueries.detail(1), todo("Do Laundry"));
     const clicks: boolean[] = [];
+    let commits = 0;
 
     function Refresh() {
       const result = useQuery(todoQueries.detail(1));
@@ -510,7 +518,7 @@ describe("re-rendering", () => {
         <button
           type="button"
           onClick={() => {
-            clicks.push(result.isFetching);
+            clicks.push(readFetching(result));
           }}
         >
           {result.data.title}
@@ -520,7 +528,14 @@ describe("re-rendering", () => {
 
     const container = mount(
       <QueryProvider client={client}>
-        <Refresh />
+        <Profiler
+          id="refresh"
+          onRender={() => {
+            commits += 1;
+          }}
+        >
+          <Refresh />
+        </Profiler>
       </QueryProvider>
     );
 
@@ -530,8 +545,10 @@ describe("re-rendering", () => {
     await sleep(20);
     container.querySelector("button")?.click();
     refetch.resolve(todo("Do Laundry"));
+    await sleep(20);
 
-    expect(clicks).toStrictEqual([false, true]);
+    expect(commits).toBe(1);
+    expect(clicks).toStrictEqual([false, false]);
   });
 
   it("renders a component that reads only isFetching again after clear(), so it fetches anew", async () => {

@@ -48,7 +48,7 @@ const batchSchema = v.array(v.object({ key: v.string() }));
 
 function sentKeys(html: string): string[][] {
   return [...html.matchAll(INJECTED)].map(({ groups }) => {
-    return v.parse(batchSchema, JSON.parse(groups?.["batch"] ?? "")).map(({ key }) => {
+    return v.parse(batchSchema, runInThisContext(`(${groups?.["batch"] ?? ""})`)).map(({ key }) => {
       return key;
     });
   });

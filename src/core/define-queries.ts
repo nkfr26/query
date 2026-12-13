@@ -4,6 +4,7 @@ import type {
   DefinitionOptionKey,
   DefinitionOptions,
   DefinitionState,
+  InfiniteDefinitionInput,
   QueryEntry,
   QueryNamespace,
 } from "./types.ts";
@@ -21,17 +22,28 @@ export function createEntry<T, I>(definition: DefinitionState<T, I>, input: I): 
   return definition.staleTime === undefined ? entry : { ...entry, staleTime: definition.staleTime };
 }
 
-function createDefinition<T, I>(namespace: string, name: string, input: DefinitionInput<I, T>) {
-  const options: DefinitionOptions<I, T> = "fn" in input ? input : { fn: input };
+function stateOf<T, I>(
+  namespace: string,
+  name: string,
+  input: DefinitionInput<I, T> | InfiniteDefinitionInput<I, T>
+): DefinitionState<T, I> {
+  if (INTERNAL in input) {
+    const { staleTime, gcTime, [INTERNAL]: behavior } = input;
 
-  const definition: DefinitionState<T, I> = {
-    namespace,
-    name,
-    fn: options.fn,
-    staleTime: options.staleTime,
-    gcTime: options.gcTime,
-    behavior: options[INTERNAL],
-  };
+    return { namespace, name, staleTime, gcTime, fn: undefined, behavior };
+  }
+
+  const { fn, staleTime, gcTime }: DefinitionOptions<I, T> = "fn" in input ? input : { fn: input };
+
+  return { namespace, name, staleTime, gcTime, fn, behavior: undefined };
+}
+
+function createDefinition<T, I>(
+  namespace: string,
+  name: string,
+  input: DefinitionInput<I, T> | InfiniteDefinitionInput<I, T>
+) {
+  const definition = stateOf(namespace, name, input);
 
   return Object.assign(
     (entryInput: I) => {
@@ -42,10 +54,12 @@ function createDefinition<T, I>(namespace: string, name: string, input: Definiti
 }
 
 /* #__NO_SIDE_EFFECTS__ */
-export function defineQueries<D extends Record<string, DefinitionInput<unknown, unknown>>>(
-  namespace: string,
-  definitions: D & OnlyDefinitionOptions<D>
-): QueryNamespace<D> {
+export function defineQueries<
+  D extends Record<
+    string,
+    DefinitionInput<unknown, unknown> | InfiniteDefinitionInput<unknown, unknown>
+  >,
+>(namespace: string, definitions: D & OnlyDefinitionOptions<D>): QueryNamespace<D> {
   const entries = Object.entries(definitions).map(([name, input]) => {
     return [name, createDefinition(namespace, name, input)] as const;
   });

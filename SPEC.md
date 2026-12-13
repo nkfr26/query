@@ -950,6 +950,7 @@ todoQueries                       ← 根 (名前空間)
   - TanStack や [TkDodo #5] はテストで `retry: false` にして再試行を切る。この設計ではこれも通信層で行う。切らないと、失敗のテストが ky の再試行で待たされる
 - `client.query(entry)` は、TanStack の `queryClient.query()` と同じ動きにする
   - キャッシュに新しいデータがあれば (`staleTime` 以内)、取得せず、実行中の取得も待たずに返す。新しいデータがなく、実行中の取得があれば、その結果を返す。どちらもなければ取得し、終わってから返す。失敗したら reject する
+  - データの時刻が今より後なら、経過時間を 0 とみなす。サーバーの時計がブラウザより進んでいると、SSR で受け取ったデータの時刻は今より後になる (SSR の節)。経過時間を負のまま比べると、`staleTime: 0` を渡しても取得しない
 - prefetch と ensure の専用メソッドは持たない。TanStack も `fetchQuery`、`prefetchQuery`、`ensureQueryData` を `query()` にまとめ、v6 で削除する
   - prefetch は `client.query(entry).catch(() => {})` と書く。loader やイベントハンドラで使い、描画の中では呼ばない。`client.query()` はデータが古ければ取得するので、描画のたびに呼ぶと、古いだけで毎回再取得する
   - ensure は `client.query({ ...entry, staleTime: Infinity })` と書き、古くてもキャッシュを使う。TanStack は `{ staleTime: "static" }` を使う。違うのは、invalidate されたデータを再取得するかどうかだけ
@@ -983,7 +984,7 @@ todoQueries                       ← 根 (名前空間)
 
 ### キャッシュの変更の届け方
 
-- 各 `useQuery` はエントリの状態を React の state に持つ。クライアントはキャッシュの変更を `startTransition` の中でその state に書く。`useSyncExternalStore` は使わない
+- 各 `useQuery` はエントリの状態を React の state に持つ。クライアントはキャッシュの変更を `startTransition` の中でその state に書く。キャッシュの変更の購読には `useSyncExternalStore` を使わない
   - `useSyncExternalStore` の更新は transition に参加できず、常に同期で描画される。[React Labs (2025-04)] の記事は、`useSyncExternalStore` を使うと transition などの並行機能から外れ、表示中の内容が Suspense の fallback に置き換わると書いている
   - state に書けば、キャッシュの変更は React の state の更新と同じに扱われる。Action の中で起きた変更は、その Action が終わるのと同時に画面に出る。楽観的更新に使う `useOptimistic` は、この形を前提にしている (楽観的更新の節)
   - 外部のストアを transition に参加させる React の API (React Labs の Concurrent Stores) は、まだ使えないので前提にしない
@@ -995,6 +996,9 @@ todoQueries                       ← 根 (名前空間)
   - `client.clear()` でデータを消したこと。transition の中で届けると、React は再取得が終わるまで、消す前の内容を表示し続ける。消したデータを残さないため、すぐに suspend させる
 - `useQuery` はキャッシュの最新の値から表示を始める。最初の描画からマウントまでの間にキャッシュが変わった場合も、マウントしたときに届けて取りこぼさない。届け方は上と同じで、取得の開始と `clear()` は transition の外、それ以外は transition の中で届ける
   - 例: Action の実行中に、古いエントリを表示するコンポーネントを2つ同時にマウントする。1つ目はマウントしたときに再取得を始める。2つ目は描画の後に始まったこの取得をマウントしたときに受け取り、Action の終わりを待たずに `isFetching` が true になる
+- 移行の待機中にデータが消えたエントリがある場合は、消えたデータをコミットせず描画し直して再取得を待つ
+  - 兄弟コンポーネントや `useQueries` のうち、1つ目がキャッシュのデータで描画された後、別のエントリの取得を transition で待っている間に1つ目のデータが消えることがある (`client.remove` や `client.clear`)。そのままコミットすると消えたデータが画面に出た直後に Suspense の fallback に置き換わるため、コミット前にデータの有無を確かめ、消えていれば transition のまま描画し直して再取得を待つ
+  - この確認には購読しない `useSyncExternalStore` を使う。値の変更ではなくデータの有無だけを見るので、通常の再取得や Action の実行中には反応しない
 - Action の実行中に transition の外でマウントした `useQuery` は、同じエントリを前から表示しているコンポーネントと表示が違うことがある。前から表示しているコンポーネントには、実行中の Action がすべて終わるまでキャッシュの変更が出ないため。Action がすべて終わると揃う。例: Action の実行中に `useState` で開いたモーダル
   | 違いが出る値 | 前から表示しているコンポーネント | 新しく表示した `useQuery` |
   | --- | --- | --- |
@@ -1002,7 +1006,7 @@ todoQueries                       ← 根 (名前空間)
   | `fn` か再取得が失敗したミューテーションの結果 | 楽観的な値が残る | 楽観的な値を含まない |
   | Action と関係のないキャッシュの変更 (フォーカスによる再取得など) | 変わる前の値 | 変わった後の値 |
   - transition の中でマウントした `useQuery` は、前から表示しているコンポーネントと同じ描画で出るので、表示は違わない。例: ルーターの画面の移動
-  - `useSyncExternalStore` では、この食い違い (tearing) を React が防ぐ。この設計は防がない
+  - `useSyncExternalStore` で購読すれば、この食い違い (tearing) を React が防ぐ。この設計は防がない
 
 ### Suspense 前提
 
@@ -1086,6 +1090,7 @@ todoQueries                       ← 根 (名前空間)
   - 楽観的な値を持つ `useQuery` は、再取得が終わっても、実行中の Action がすべて終わるまで fallback を表示する。画面を切り替えてから `clear()` すれば、消えたエントリを表示するコンポーネントがないので起きない
     - 例外として、その間にコンポーネントが transition の外で描画し直されると、Action の途中でもキャッシュのデータを表示する。例: 親の state の変更、取得の開始。`clear()` でデータが消えたコンポーネントは、新しく表示したコンポーネントと同じく、描画のたびにキャッシュの最新の値を読むため (キャッシュの変更の届け方の節)。`clear()` の前に始まったミューテーションの楽観的な値は当てない
       - React Compiler を使うアプリでは、親の state が変わっても、props の変わらない子は描画し直されない。親の state の変更でこの例外が起きるのは、子の props が変わる場合だけ
+    - 楽観的な値がない `useQuery` も、`react` から import した `startTransition` で始めた Action の実行中は、Action が終わるまで fallback を表示する。`useTransition` の `startTransition` で始めた Action では、再取得が終わると、Action の実行中でもデータを表示する
 - `clear()` の前に始まった取得とミューテーションは、`clear()` の後のキャッシュを変えない。変えると、`clear()` の後のキャッシュに、ログアウトの前のユーザーのデータが混ざる
   - 実行中の取得は中断し、その結果はキャッシュに入れない。中断しないと、`clear()` の後に suspend したコンポーネントが、`clear()` の前に始まった取得を待つ (取得を1つにする規則)。`client.query()` で待っている側には reject を返す
     - TanStack もキャッシュから消すエントリの実行中の取得を中断する (`Query.destroy`)
@@ -1122,6 +1127,10 @@ todoQueries                       ← 根 (名前空間)
   - 構造共有を切る `structuralSharing: false` は持たない。そのため、レスポンスが大きく、比べる処理で遅くなる場合も切れない。TanStack のドキュメントも切る場面としてこの場合を挙げている
 - 使われたプロパティの追跡は常に有効にする (TanStack v4 以降の既定と同じ)。`useQuery` の戻り値は getter で返し、描画中に読まれたプロパティが変わったときだけ再描画する
   - 例: `data` だけを読むコンポーネントは再取得のたびに変わる `isFetching` では再描画されない
+  - 次の3つのコンポーネントは、読んでいる値が変わらないまま、もう1回描画することがある。表示は正しい
+    - エントリを切り替えたコンポーネント。state が新しいエントリに追いつくときに描画する
+    - Action の実行中に `clear()` の後で表示し直したコンポーネント。Action が止めた state が追いつくときに描画する
+    - Action の実行中に、読んでいる値が変わってから元に戻ったコンポーネント。React は Action が止めた更新を Action の終わりにまとめて当てるので、Action が終わるときに state が変わり、描画する
   - コンポーネントが読んでいないプロパティの変更は、state に届かない。そのため、それまで読んでいなかったプロパティを読み始めた描画は、state にある古い値を表示する。その描画をコミットした直後に、そのプロパティの最新の値を、ほかの変更と同じ届け方で届け直す (キャッシュの変更の届け方の節)
     - 取得の開始と `clear()` は transition の外で届けるので、画面が描かれる前に新しい値になる。それ以外の変更は transition の中で届けるので、届くまでに画面が描かれると、古い値が一度画面に出る。例: `data` だけを読んでいたコンポーネントが、再取得の失敗の後に `error` を読み始めたとき
     - TanStack は描画のたびにキャッシュの最新の値から結果を作るので、古い値は出ない。この設計は state に届いた値から結果を作る (キャッシュの変更の届け方の節)
@@ -1133,6 +1142,7 @@ todoQueries                       ← 根 (名前空間)
   - 結果にも構造共有をかける。複数のプロパティをオブジェクトで返しても、中身が同じなら再描画されない
   - `confirmed` は `select` の前の値なので、`confirmed` を読むコンポーネントは、エントリのデータが変わるたびに再描画する。`select` で絞った再描画は効かなくなる (楽観的更新の節)
   - `select` の結果は、データと `select` の関数がどちらも前と同じときだけ使い回す。関数が描画のたびに作り直されると、`select` も描画のたびに呼ばれる。関数の安定化はライブラリでは何もしない。[TkDodo #30] は `useCallback` を勧める。React Compiler を使うアプリでは、Compiler が関数を使い回す (React Compiler の節)
+  - 前の `select` が結果を変えなかった変更は state に届いていないため、`select` を変えた描画は state にある古い値に新しい `select` を当てて表示し、コミット直後にキャッシュの最新の値をほかの変更と同じ届け方で届け直す (読んでいなかったプロパティを読み始めたときと同じ)
 - `useQueries` は `select` と `combine` を持たない
   - TanStack の `combine` の使い道は2つある。1つ目の「配列の結果を扱いやすい形にまとめる」は要らない。Suspense 前提なので `isPending` をまとめる必要がない。`data` を集めるだけなら、描画の中で `map` すればよい
   - 2つ目の「複数のクエリにまたがる値で再描画を絞る」は書けない。そのため、複数のエントリから計算した値だけを使う画面も、どれかのエントリのデータが変わるたびに再描画する。計算した値が変わらない場合も同じ
@@ -1172,6 +1182,7 @@ todoQueries                       ← 根 (名前空間)
 - `useQuery` はデータがないときだけエラーを Error Boundary に投げる (TanStack の `useSuspenseQuery` の既定の `throwOnError` と同じ)
   - この条件はライブラリが決め、変更できない。アプリはエラーをどこで扱うかを Error Boundary の置き場所で決める
   - データがある状態で再取得に失敗した場合は、古いデータを返し続ける
+  - Action の実行中に transition の外で suspend したコンポーネントは、その取得が失敗すると、Action の実行中でも Error Boundary を表示する。ただし、そのコンポーネントの transition の更新が Action の中で止められているときは、Action が終わるまで表示しない (React の動き)
 - `useQuery` は `{ data, confirmed, error, isFetching }` を返す。無限スクロールのエントリでは `fetchNextPage` と `hasNextPage` も返す。`error` には、再取得の失敗が元のエラーのまま入る。`confirmed` は楽観的更新の節に書く
 - `createQueryClient` の `queries.onError` で、クライアント全体のエラーコールバックを登録できる。TanStack の `QueryCache` の `onError` に当たり、名前も同じにする
   - シグネチャは `(error: unknown, { entry, hasData }) => void`。`entry` は失敗したエントリで、`client.get` や `invalidate` などにそのまま渡せる
@@ -1388,6 +1399,7 @@ todoQueries                       ← 根 (名前空間)
     - 待つ間も、`startTransition` の `isPending` は true のまま
   - 次のページの取得中に invalidate すると、中断して1ページ目から再取得し、続けて次のページを取る。`fetchNextPage()` の promise は、次のページが届いた時点で解決する
     - 再取得だけで終えると、「もっと読む」を押したのにページが増えない。再取得の途中に `fetchNextPage()` を呼んだ場合 (上の規則) と同じ結果にする
+    - 再取得が失敗したら、次のページは取らずに終わる。`fetchNextPage()` の promise はその時点で解決する。失敗した再取得を繰り返さないため
   - `getNextPageParam` が `undefined` か `null` を返すと、次のページはないとみなす。TanStack と同じく、`hasNextPage` は false になり、`fetchNextPage()` は何も取得しない
   - 次のページの取得に失敗しても、すでにページがあるので Error Boundary には送らない。今のページを返し、`error` を付ける
     - `fetchNextPage()` の promise も reject しない。`startTransition` に渡した関数が reject した promise を返すと、React が Error Boundary の fallback を表示するため。`client.invalidate()` が reject しないのも同じ理由 (取得の節)
@@ -1426,6 +1438,8 @@ todoQueries                       ← 根 (名前空間)
   - `injectQueryData(client)` は HTML のストリームにつなぐ `TransformStream` を返す。この `TransformStream` がサーバーのキャッシュに入ったデータを `<script>` にして HTML に差し込む
   - `receiveQueryData(client)` は `hydrateRoot` の前に呼ぶ。それまでに届いたデータをキャッシュに入れ、後から届くデータも届いた時点で入れる
     - 同じエントリのデータがすでにあるときは、届いたデータの方が後に取得したものなら置き換え、そうでなければ届いたデータを捨てる。データは HTML と一緒に少しずつ届くので、その間にブラウザが取得し直したデータの方が新しいことがある。TanStack の `hydrate` も、届いたデータの方が新しいときだけ置き換える
+      - データの時刻はサーバーで取得した時刻をサーバーの時計のまま使う。ブラウザの時計に合わせ直さない。TanStack の `hydrate` もサーバーの `dataUpdatedAt` をそのまま比べる
+      - 置き換えたエントリの invalidate された状態は消える。`set` で書いたときと同じく、届いたデータを新しいデータとして扱う。TanStack の `hydrate` も invalidate されたかどうかをサーバーの状態で置き換える
     - データを置き換えたエントリを表示しているコンポーネントがなければ、届いた時点から `gcTime` を数え直す。数え直さないと、届いた直後にデータが消えることがある
 - データはそれを読む HTML より先に届ける。React は HTML が届いた部分から hydrate し、そのときデータがなければ、ブラウザがもう一度取得するため
   - シェルを描画する間に取得したデータは、`</head>` の前に入れる。シェルの中のスクリプトが hydrate を始める前に、キャッシュに入る。`document` ではなく要素に描画する場合は、ストリームの先頭に入れる
@@ -1437,10 +1451,14 @@ todoQueries                       ← 根 (名前空間)
 - loader で取得したものも、サーバーの描画中に `useQuery` が取得したものも、取得が終わった順に送る。Suspense 前提なので、loader を使わずコンポーネントで取得するのが普通の書き方のため
   - loader で取得したものを送るには、loader とサーバーのエントリポイントで同じクライアントを使う。リクエストごとのクライアントは、フレームワークがリクエストごとに値を渡す仕組みで受け渡す。例: React Router の middleware と `context`
 - サーバーで失敗したエントリは送らない。ブラウザでもう一度取得する
+  - データがあっても、そのあとの再取得が失敗したエントリは送らない。失敗したエントリと同じく、ブラウザでもう一度取得する
+  - サーバーで invalidate した後に取得し直していないエントリも送らない。invalidate したデータは古いとみなすので (取得の節)、ブラウザで取得し直す。TanStack は invalidate の印を付けて送り、ブラウザで再取得させる
   - React は、サーバーの描画でエラーが起きた Suspense の境界を、ブラウザでもう一度描画する ([Providing a fallback for server errors and client-only content])。失敗を送ると、届いたのが失敗から1秒以内なら、ブラウザは再取得せずに throw する (Suspense 前提の節の1秒の規則)。届く速さで動きが変わる
   - クエリのエラーは元のまま扱う。送ると、サーバーのエラーの中身がブラウザに渡る
   - TanStack も既定では成功したクエリだけを送る (`defaultShouldDehydrateQuery`)。取得中に送ったクエリが後で失敗したときは、エラーの中身を伏せる (`shouldRedactErrors`)
 - 送る値は既定では `JSON.stringify` で文字列にし、`<` などをエスケープして `<script>` に入れる。`Date` は文字列になり、`Map` と `Set` は中身が失われる
+  - `-0` は `0` になる。`JSON.stringify` が `-0` を `0` と書くため
+  - `<script>` の中では文字列を `JSON.parse` に渡して値に戻す。オブジェクトのリテラルとして実行すると、`__proto__` というキーがプロトタイプの指定になり、データから消えるため。`JSON.parse` を通せば、`__proto__` もほかのキーと同じく届く
   - JSON にできない値を送るときは、`injectQueryData` の `serialize` に、値を JavaScript の式の文字列にする関数を渡す。この関数が返す文字列は `<script>` にそのまま入るので、エスケープはこの関数が受け持つ。例: seroval の `serialize`、devalue の `uneval`。どちらもエスケープする
   - ブラウザで値に戻す関数は要らない。`<script>` で式を実行した結果がそのまま値になるため
   - フレームワークのシリアライザ (TanStack Start の seroval、React Router の turbo-stream) は使わない。フレームワークに依らずに送るため

@@ -50,7 +50,7 @@ describe("the SSR example's server", () => {
     ] as const) {
       const boundary = page.indexOf('<div hidden id="S:0">');
 
-      expect(page.slice(0, boundary)).toContain(`"title":"Todo of user=${user}"`);
+      expect(page.slice(0, boundary)).toContain(String.raw`\"title\":\"Todo of user=${user}\"`);
       expect(page.slice(boundary)).toContain(`Todo of user=${user}`);
       expect(page).not.toContain(user === "alice" ? "bob" : "alice");
     }

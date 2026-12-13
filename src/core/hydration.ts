@@ -60,6 +60,7 @@ export function hydrate(client: QueryClient, dehydratedState: DehydratedState): 
         holdUntilRead(received, key, settled, delay);
       } else {
         query.settled = settled;
+        query.invalidated = false;
         changed(query);
       }
     }
