@@ -2,9 +2,9 @@
 
 /*
 This oracle owns infinite queries as a component sees them: the pages and page params that
-`useQuery` returns, `hasNextPage`, `error`, the pages `fn` is asked for, and when each
-`fetchNextPage()` and `client.invalidate()` promise settles, while the server's pages change; and,
-for several entries in one `useQueries`, which properties and which `fetchNextPage` each result
+`useQuery` returns, `hasNextPage`, `queries.onError` reports, the pages `fn` is asked for, and when
+each `fetchNextPage()` and `client.invalidate()` promise settles, while the server's pages change;
+and, for several entries in one `useQueries`, which properties and which `fetchNextPage` each result
 has. It owns `src/core/infinite.ts#infinite`, the parts of `src/react/use-base-query.ts` that give
 a component `fetchNextPage` and `hasNextPage`, and the client's fetch of a page
 (`src/core/query-client.ts#createQueryClient`).
@@ -14,7 +14,7 @@ const { data, fetchNextPage, hasNextPage } = useQuery(projectQueries.list());
 await fetchNextPage(); // → one more page, at the param getNextPageParam gave
 await client.invalidate(); // → every loaded page again, from initialPageParam, in order
 fetchNextPage(); fetchNextPage(); // → one more page, not two, while a next page loads
-// a fetch fails → the pages stay, error is set, and fetchNextPage() still resolves
+// a fetch fails → the pages stay, queries.onError receives the failure, and fetchNextPage() resolves
 ```
 
 What does `fetchNextPage()` do when the entry is being refetched, or is idle after a failed
@@ -27,7 +27,7 @@ all loaded pages from `initialPageParam` first so pages before and after `invali
 Three parts decide each result. The sequence: one fetch at a time runs for the entry, either a
 refetch of every loaded page from `initialPageParam` or a fetch of the next page, and an invalidate
 ends the running one and starts a refetch. The pages: a refetch replaces all pages at once, and a
-next page is appended; a failure keeps the pages and sets the error. The waiters: a
+next page is appended; a failure keeps the pages and notifies `queries.onError`. The waiters: a
 `fetchNextPage()` that finds a fetch running waits on it, and after a refetch that succeeded, or a
 fetch that an invalidate replaced and that then succeeded, it goes on to the next page.
 
@@ -44,25 +44,25 @@ The laws, from SPEC.md, "無限スクロールのクエリ", and INVARIANTS.md:
   fetches ends ("取得中に fetchNextPage() を呼ぶと…"; "次のページの取得中に invalidate すると…";
   F1; F2 "失敗した再取得を繰り返さない").
 - Failures. For every failed fetch, a page `fn` returned as `undefined` included, the pages stay,
-  `error` is set to the thrown error (or an `Error` for `undefined`) until a fetch succeeds, and no
-  promise rejects ("今のページを返し、error を付ける"; "fetchNextPage() の promise も reject しな
-  い").
+  `queries.onError` receives the thrown error (or an `Error` for `undefined`) with `hasData: true`,
+  and no promise rejects ("今のページを返し、queries.onError に知らせる"; "fetchNextPage() の
+  promise も reject しない").
 - `hasNextPage`. For every state, `hasNextPage` is whether `getNextPageParam` of the last page is
-  neither `null` nor `undefined`, also in a component that reads no other property, from the step
-  where it starts to read `hasNextPage` ("hasNextPage は false になり、fetchNextPage() は何も取得
-  しない"; "再描画を減らす仕組み": "描画中に読まれたプロパティが変わったときだけ再描画する").
-- Results. For every list of infinite entries in one `useQueries`, each result has exactly `data`,
-  `confirmed`, `error`, `isFetching`, `fetchNextPage`, and `hasNextPage` and shows its own entry's
-  pages, and its `fetchNextPage` fetches its own entry's next page, stays the same function while
-  the entry stays in the list on the same client, and changes when the client changes ("無限スクロー
-  ルのエントリでは fetchNextPage と hasNextPage も返す"; "React Compiler": "fetchNextPage はエント
-  リとクライアントが変わるまで…同じになる").
+  neither `null` nor `undefined`, also in a component that reads only `hasNextPage` ("hasNextPage は
+  false になり、fetchNextPage() は何も取得しない").
+- Results. For every list of infinite entries in one `useQueries`, each result is a plain object
+  with no getters whose own enumerable properties are exactly `data`, `confirmed`, `fetchNextPage`,
+  and `hasNextPage` and shows its own entry's pages, and its `fetchNextPage` fetches its own entry's
+  next page, stays the same function while the entry stays in the list on the same client, and
+  changes when the client changes ("useQuery は { data, confirmed } (無限スクロールのエントリでは
+  fetchNextPage と hasNextPage も) を返し、error は含めない"; "React Compiler": "fetchNextPage はエ
+  ントリとクライアントが変わるまで…同じになる").
 
 How the oracle knows: the model steps the sequence, the pages, and the waiters through each action
-and predicts what a component shows and which promises settled. The driver renders a component
-with the real `useQuery` and an `fn` whose answers the history decides, one at a time in the order
-they were asked for, from a server whose pages change between versions. Beside it, a second
-component reads nothing until the history makes it read `hasNextPage`. For the results law, a
+and predicts what a component shows, which failures `queries.onError` received, and which promises
+settled. The driver renders a component with the real `useQuery` and an `fn` whose answers the
+history decides, one at a time in the order they were asked for, from a server whose pages change
+between versions. Beside it, a second component reads only `hasNextPage`. For the results law, a
 separate history changes the list of entries a component passes to `useQueries` or switches the
 client, and `fn` answers each page at once.
 
@@ -80,7 +80,12 @@ import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 
 import { defineQueries, infinite, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
-import type { InfiniteData, InfiniteQueryEntry, QueryClient } from "../../src/index.ts";
+import type {
+  InfiniteData,
+  InfiniteQueryEntry,
+  InfiniteQueryResult,
+  QueryClient,
+} from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
 
@@ -94,8 +99,7 @@ type Action =
   | { readonly kind: "server changes"; readonly total: number }
   | { readonly kind: "remove" }
   // clear(), then the page that the suspended component fetches arrives.
-  | { readonly kind: "clear" }
-  | { readonly kind: "read hasNextPage" };
+  | { readonly kind: "clear" };
 
 type ActionOf<K extends Action["kind"]> = Extract<Action, { readonly kind: K }>;
 
@@ -133,8 +137,7 @@ const histories: fc.Arbitrary<History> = fc.record({
         }),
       },
       { weight: 1, arbitrary: fc.record({ kind: fc.constant("remove" as const) }) },
-      { weight: 1, arbitrary: fc.record({ kind: fc.constant("clear" as const) }) },
-      { weight: 1, arbitrary: fc.record({ kind: fc.constant("read hasNextPage" as const) }) }
+      { weight: 1, arbitrary: fc.record({ kind: fc.constant("clear" as const) }) }
     ),
     { maxLength: 14 }
   ),
@@ -149,15 +152,19 @@ interface Page {
   readonly next: number | null | undefined;
 }
 
-type ShownError = "none" | "failed" | "undefined" | "other";
+type ErrorKind = "failed" | "undefined" | "other";
+
+interface ReportedError {
+  readonly kind: ErrorKind;
+  readonly hasData: boolean;
+}
 
 interface Shown {
   readonly pages: readonly (readonly [number, number])[];
   readonly pageParams: readonly number[];
   readonly hasNextPage: boolean;
-  // hasNextPage in a second component that reads nothing else, null until it starts to read it.
-  readonly status: boolean | null;
-  readonly error: ShownError;
+  readonly statusHasNextPage: boolean;
+  readonly errors: readonly ReportedError[];
   readonly asked: readonly number[];
   readonly promises: readonly (readonly [number, string])[];
 }
@@ -184,13 +191,9 @@ function model(history: History): Expected {
   let version = 1;
   let { total } = history;
   let pages: Page[] = [];
-  let error: ShownError = "none";
+  const errors: ReportedError[] = [];
   let invalidated = false;
   let removed = false;
-  let reading = false;
-  // What the second component last rendered before it read hasNextPage: it renders again only
-  // when clear() suspends it.
-  let seen = false;
   let live: Sequence | undefined;
   let waiters: Waiter[] = [];
 
@@ -294,10 +297,9 @@ function model(history: History): Expected {
     live = undefined;
 
     if (outcome === "failed" || outcome === "undefined") {
-      error = outcome;
+      errors.push({ kind: outcome, hasData: true });
     } else {
       pages = outcome;
-      error = "none";
       invalidated = false;
     }
 
@@ -307,7 +309,6 @@ function model(history: History): Expected {
   // Setup: the first page loads.
   asked.push({ param: 0, sequence: undefined, answered: true });
   pages = [pageAt(0)];
-  seen = hasNext();
 
   const show = (): Shown => {
     if (history.end === undefined && !hasNext()) {
@@ -322,8 +323,8 @@ function model(history: History): Expected {
         return page.param;
       }),
       hasNextPage: hasNext(),
-      status: reading ? hasNext() : null,
-      error,
+      statusHasNextPage: hasNext(),
+      errors: [...errors],
       asked: asked.map((call) => {
         return call.param;
       }),
@@ -361,12 +362,10 @@ function model(history: History): Expected {
 
     abandon();
     removed = false;
-    error = "none";
     invalidated = false;
     // The component suspends and fetches the first page, which the driver answers.
     asked.push({ param: 0, sequence: undefined, answered: true });
     pages = [pageAt(0)];
-    seen = hasNext();
   };
 
   const answer = (result: ActionOf<"answer">["result"]) => {
@@ -447,22 +446,12 @@ function model(history: History): Expected {
         reach.add("removed");
         abandon();
         removed = true;
-        error = "none";
         invalidated = false;
         break;
       }
 
       case "clear": {
         clear();
-        break;
-      }
-
-      case "read hasNextPage": {
-        if (!reading && seen !== hasNext()) {
-          reach.add("a late read of hasNextPage finds it changed");
-        }
-
-        reading = true;
         break;
       }
 
@@ -482,7 +471,7 @@ function model(history: History): Expected {
       }
     }
 
-    if (reading && before !== hasNext()) {
+    if (before !== hasNext()) {
       reach.add("hasNextPage changes in a component that reads only it");
     }
 
@@ -510,7 +499,6 @@ interface Latest {
         readonly pages: readonly (Page | undefined)[];
         readonly pageParams: readonly number[];
         readonly hasNextPage: boolean;
-        readonly error: unknown;
         readonly fetchNextPage: () => Promise<void>;
       }
     | undefined;
@@ -540,7 +528,7 @@ async function syncAct(scope: () => void): Promise<void> {
 }
 
 interface StatusRef {
-  current: boolean | null;
+  current: boolean;
 }
 
 function Projects({
@@ -550,7 +538,7 @@ function Projects({
   readonly entry: InfiniteQueryEntry<InfiniteData<Page | undefined, number>, undefined>;
   readonly latestRef: Latest;
 }): ReactNode {
-  const { data, hasNextPage, error, fetchNextPage, isFetching } = useQuery(entry);
+  const { data, hasNextPage, fetchNextPage } = useQuery(entry);
 
   // The committed result: a ref may not change during render.
   useLayoutEffect(() => {
@@ -558,27 +546,21 @@ function Projects({
       pages: data.pages,
       pageParams: data.pageParams,
       hasNextPage,
-      error,
       fetchNextPage,
     };
   });
 
-  return (
-    <p>{`${data.pages.length} ${String(hasNextPage)} ${String(error)} ${String(isFetching)}`}</p>
-  );
+  return <p>{`${data.pages.length} ${String(hasNextPage)}`}</p>;
 }
 
 function NextPageStatus({
   entry,
-  reads,
   statusRef,
 }: {
   readonly entry: InfiniteQueryEntry<InfiniteData<Page | undefined, number>, undefined>;
-  readonly reads: boolean;
   readonly statusRef: StatusRef;
 }): ReactNode {
-  const result = useQuery(entry);
-  const hasNextPage = reads ? result.hasNextPage : null;
+  const { hasNextPage } = useQuery(entry);
 
   useLayoutEffect(() => {
     statusRef.current = hasNextPage;
@@ -623,25 +605,10 @@ async function render(
   const calls: Call[] = [];
   const projects = projectsOf(calls, `oracle-infinite-${runs}`);
   const entry = projects.list();
-  const client: QueryClient = createTestClient({ queries: { staleTime: Infinity } });
-  const latestRef: Latest = { current: undefined };
-  const statusRef: StatusRef = { current: null };
-  const promises = new Map<number, string>();
   const thrown = new Set<Error>();
-  const roots: Root[] = [];
-  let version = 1;
-  let { total } = history;
-  let reads = false;
+  const reported: ReportedError[] = [];
 
-  const pageAt = (param: number): Page => {
-    return { version, param, next: param + 1 < total ? param + 1 : history.end };
-  };
-
-  const errorKind = (value: unknown): ShownError => {
-    if (value === undefined || value === null) {
-      return "none";
-    }
-
+  const errorKind = (value: unknown): ErrorKind => {
     if (value instanceof Error && thrown.has(value)) {
       return "failed";
     }
@@ -651,6 +618,26 @@ async function render(
     }
 
     return "other";
+  };
+
+  const client: QueryClient = createTestClient({
+    queries: {
+      staleTime: Infinity,
+      onError: (error, { hasData }) => {
+        reported.push({ kind: errorKind(error), hasData });
+      },
+    },
+  });
+
+  const latestRef: Latest = { current: undefined };
+  const statusRef: StatusRef = { current: false };
+  const promises = new Map<number, string>();
+  const roots: Root[] = [];
+  let version = 1;
+  let { total } = history;
+
+  const pageAt = (param: number): Page => {
+    return { version, param, next: param + 1 < total ? param + 1 : history.end };
   };
 
   const track = async (index: number, promise: Promise<void>) => {
@@ -673,8 +660,8 @@ async function render(
       }),
       pageParams: shown?.pageParams ?? [],
       hasNextPage: shown?.hasNextPage ?? false,
-      status: statusRef.current,
-      error: errorKind(shown?.error),
+      statusHasNextPage: statusRef.current,
+      errors: [...reported],
       asked: calls.map((call) => {
         return call.param;
       }),
@@ -695,7 +682,7 @@ async function render(
         <QueryProvider client={client}>
           <Suspense fallback={null}>
             <Projects entry={entry} latestRef={latestRef} />
-            <NextPageStatus entry={entry} reads={reads} statusRef={statusRef} />
+            <NextPageStatus entry={entry} statusRef={statusRef} />
           </Suspense>
         </QueryProvider>
       );
@@ -767,15 +754,6 @@ async function render(
           await syncAct(() => {
             client.remove(entry);
           });
-          break;
-        }
-
-        case "read hasNextPage": {
-          if (!reads) {
-            reads = true;
-            await syncAct(paint);
-          }
-
           break;
         }
 
@@ -912,7 +890,7 @@ function checkFailures(
     const verdict =
       differs("shown", FAILURES, rejected, [], `a promise rejected after action ${index - 1}`) ??
       differs("shown", FAILURES, step?.pages, owed.pages, `pages after action ${index - 1}`) ??
-      differs("shown", FAILURES, step?.error, owed.error, `error after action ${index - 1}`);
+      differs("shown", FAILURES, step?.errors, owed.errors, `errors after action ${index - 1}`);
 
     if (verdict !== undefined) {
       return verdict;
@@ -940,7 +918,6 @@ const STATES = [
   "removed",
   "fetchNextPage on a removed entry",
   "cleared while a promise waits",
-  "a late read of hasNextPage finds it changed",
   "hasNextPage changes in a component that reads only it",
 ] as const;
 
@@ -1126,17 +1103,10 @@ const constructed = [
     },
   },
   {
-    name: "a component starts to read hasNextPage after the last page loads",
-    enters: ["a late read of hasNextPage finds it changed"],
-    build: (history: History): History => {
-      return { ...history, total: 2, actions: [next, answerPage, { kind: "read hasNextPage" }] };
-    },
-  },
-  {
     name: "the last page loads in a component that reads only hasNextPage",
     enters: ["hasNextPage changes in a component that reads only it"],
     build: (history: History): History => {
-      return { ...history, total: 2, actions: [{ kind: "read hasNextPage" }, next, answerPage] };
+      return { ...history, total: 2, actions: [next, answerPage] };
     },
   },
 ] as const;
@@ -1207,7 +1177,6 @@ oracleProperty({
     "src/react/use-base-query.ts#nextPagesOf",
     "src/react/use-base-query.ts#useNextPages",
     "src/react/use-base-query.ts#createResult",
-    "src/react/use-base-query.ts#trackResult",
   ],
 });
 
@@ -1246,7 +1215,6 @@ oracleProperty({
     "src/react/use-base-query.ts#nextPagesOf",
     "src/react/use-base-query.ts#useNextPages",
     "src/react/use-base-query.ts#createResult",
-    "src/react/use-base-query.ts#trackResult",
   ],
 });
 
@@ -1254,9 +1222,9 @@ oracleProperty({
   id: "infinite/failures",
   law: {
     statement:
-      "For every failed fetch, a page that fn returned as undefined included, the pages stay, error is set to the thrown error (or an Error for undefined) until a fetch succeeds, and no fetchNextPage() or invalidate promise rejects.",
+      "For every failed fetch, a page that fn returned as undefined included, the pages stay, queries.onError receives the thrown error (or an Error for undefined) with hasData: true, and no fetchNextPage() or invalidate promise rejects.",
     authority:
-      'SPEC.md, "無限スクロールのクエリ": "次のページの取得に失敗しても…今のページを返し、error を付ける" and "fetchNextPage() の promise も reject しない"; "取得": "fn が undefined を返したら、失敗として扱う".',
+      'SPEC.md, "無限スクロールのクエリ": "次のページの取得に失敗しても…今のページを返し、queries.onError に知らせる" and "fetchNextPage() の promise も reject しない"; "取得": "fn が undefined を返したら、失敗として扱う".',
     limits: "The first page always loads, so a failure never reaches an Error Boundary here.",
   },
   histories: historiesFor(),
@@ -1268,11 +1236,11 @@ oracleProperty({
   check: checkFailures,
   calibrations: [
     {
-      name: "a failure clears the error at once",
+      name: "a failure is not reported to queries.onError",
       law: FAILURES,
       history: { constructed: "a next page fails, then loads" },
       corrupt: (trace) => {
-        return corruptStep(trace, 2, "error", "none");
+        return corruptStep(trace, 2, "errors", []);
       },
     },
   ],
@@ -1285,7 +1253,6 @@ oracleProperty({
     "src/react/use-base-query.ts#nextPagesOf",
     "src/react/use-base-query.ts#useNextPages",
     "src/react/use-base-query.ts#createResult",
-    "src/react/use-base-query.ts#trackResult",
   ],
 });
 
@@ -1293,9 +1260,9 @@ oracleProperty({
   id: "infinite/has-next-page",
   law: {
     statement:
-      "For every state, hasNextPage is whether getNextPageParam of the last page is neither null nor undefined, also in a component that reads no other property, from the step where it starts to read hasNextPage.",
+      "For every state, hasNextPage is whether getNextPageParam of the last page is neither null nor undefined, also in a component that reads only hasNextPage.",
     authority:
-      'SPEC.md, "無限スクロールのクエリ": "getNextPageParam が undefined か null を返すと、次のページはないとみなす。TanStack と同じく、hasNextPage は false になり、fetchNextPage() は何も取得しない"; "再描画を減らす仕組み": "描画中に読まれたプロパティが変わったときだけ再描画する" and "それまで読んでいなかったプロパティを読み始めた描画は…その描画をコミットした直後に、そのプロパティの最新の値を…届け直す".',
+      'SPEC.md, "無限スクロールのクエリ": "getNextPageParam が undefined か null を返すと、次のページはないとみなす。TanStack と同じく、hasNextPage は false になり、fetchNextPage() は何も取得しない".',
     limits: "Page params are page numbers; at most four pages.",
   },
   histories: historiesFor(),
@@ -1304,7 +1271,7 @@ oracleProperty({
     return expected.reach;
   },
   driver: drive,
-  check: compare(HAS_NEXT_PAGE, ["hasNextPage", "status"]),
+  check: compare(HAS_NEXT_PAGE, ["hasNextPage", "statusHasNextPage"]),
   calibrations: [
     {
       name: "the last page still has a next page",
@@ -1315,11 +1282,11 @@ oracleProperty({
       },
     },
     {
-      name: "a late read shows hasNextPage from before the last page",
+      name: "a component reading only hasNextPage misses the change",
       law: HAS_NEXT_PAGE,
-      history: { constructed: "a component starts to read hasNextPage after the last page loads" },
+      history: { constructed: "the last page loads in a component that reads only hasNextPage" },
       corrupt: (trace) => {
-        return corruptStep(trace, 3, "status", true);
+        return corruptStep(trace, 2, "statusHasNextPage", true);
       },
     },
   ],
@@ -1332,7 +1299,6 @@ oracleProperty({
     "src/react/use-base-query.ts#nextPagesOf",
     "src/react/use-base-query.ts#useNextPages",
     "src/react/use-base-query.ts#createResult",
-    "src/react/use-base-query.ts#trackResult",
   ],
 });
 
@@ -1352,7 +1318,7 @@ interface ListHistory {
 
 const NAMES = ["a", "b", "c"] as const;
 const PAGE_COUNT = 3;
-const RESULT_KEYS = ["confirmed", "data", "error", "fetchNextPage", "hasNextPage", "isFetching"];
+const RESULT_KEYS = ["confirmed", "data", "fetchNextPage", "hasNextPage"];
 
 const listHistories: fc.Arbitrary<ListHistory> = fc.record({
   actions: fc.array(
@@ -1382,6 +1348,7 @@ interface ListResult {
   readonly pages: readonly string[];
   readonly hasNextPage: boolean;
   readonly keys: readonly string[];
+  readonly hasGetter: boolean;
   // Whether fetchNextPage is the function the previous step showed for this entry, null when the
   // previous step did not show the entry.
   readonly same: boolean | null;
@@ -1412,6 +1379,7 @@ function listModel(history: ListHistory): ListExpected {
           }),
           hasNextPage: count < PAGE_COUNT,
           keys: RESULT_KEYS,
+          hasGetter: false,
           same: previous.includes(name) ? !switched : null,
         };
       })
@@ -1494,6 +1462,7 @@ interface ListShown {
   readonly pages: readonly string[];
   readonly hasNextPage: boolean;
   readonly keys: readonly string[];
+  readonly hasGetter: boolean;
   readonly fetchNextPage: () => Promise<void>;
 }
 
@@ -1515,6 +1484,12 @@ function listsOf(namespace: string) {
   });
 }
 
+function hasAnyGetter(value: InfiniteQueryResult<InfiniteData<ListPage, number>>): boolean {
+  return Object.keys(value).some((key) => {
+    return Object.getOwnPropertyDescriptor(value, key)?.get !== undefined;
+  });
+}
+
 function Lists({
   list,
   names,
@@ -1533,6 +1508,7 @@ function Lists({
       }),
       hasNextPage: result.hasNextPage,
       keys: Object.keys(result).toSorted(),
+      hasGetter: hasAnyGetter(result),
       fetchNextPage: result.fetchNextPage,
     };
   });
@@ -1610,6 +1586,7 @@ async function driveLists(
               pages: result.pages,
               hasNextPage: result.hasNextPage,
               keys: result.keys,
+              hasGetter: result.hasGetter,
               same: before === undefined ? null : before === result.fetchNextPage,
             };
       })
@@ -1760,9 +1737,9 @@ oracleProperty({
   id: "infinite/results",
   law: {
     statement:
-      "For every list of infinite entries that a component passes to useQueries, each result has exactly data, confirmed, error, isFetching, fetchNextPage, and hasNextPage as its own enumerable properties and shows the pages of its own entry, its fetchNextPage() fetches the next page of its own entry, and fetchNextPage stays the same function in each step that keeps its entry in the list on the same client and changes when the client changes.",
+      "For every list of infinite entries that a component passes to useQueries, each result is a plain object with no getters whose own enumerable properties are exactly data, confirmed, fetchNextPage, and hasNextPage and shows the pages of its own entry, its fetchNextPage() fetches the next page of its own entry, and fetchNextPage stays the same function in each step that keeps its entry in the list on the same client and changes when the client changes.",
     authority:
-      'SPEC.md, "クエリのエラー": "useQuery は { data, confirmed, error, isFetching } を返す。無限スクロールのエントリでは fetchNextPage と hasNextPage も返す"; "無限スクロールのクエリ": "フックとクライアントのメソッドは、useQuery、client.query、useQueries を普通のクエリと共通にする"; "React Compiler": "fetchNextPage と…は、同じ関数を返し続ける。fetchNextPage はエントリとクライアントが変わるまで…同じになる".',
+      'SPEC.md, "クエリのエラー": "useQuery は { data, confirmed } (無限スクロールのエントリでは fetchNextPage と hasNextPage も) を返し、error は含めない"; "再描画を減らす仕組み": "普通のオブジェクトとして返し、getter によるプロパティ追跡は持たない"; "無限スクロールのクエリ": "フックとクライアントのメソッドは、useQuery、client.query、useQueries を普通のクエリと共通にする"; "React Compiler": "fetchNextPage と…は、同じ関数を返し続ける。fetchNextPage はエントリとクライアントが変わるまで…同じになる".',
     limits:
       "Three pages per entry, each answered at once; an entry that leaves the list keeps its pages in the cache.",
   },
@@ -1812,6 +1789,5 @@ oracleProperty({
     "src/react/use-base-query.ts#nextPagesOf",
     "src/react/use-base-query.ts#useNextPages",
     "src/react/use-base-query.ts#createResult",
-    "src/react/use-base-query.ts#trackResult",
   ],
 });

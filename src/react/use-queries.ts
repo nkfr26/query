@@ -19,5 +19,5 @@ export function useQueries<const E extends readonly QueryEntry[]>(
   // SAFETY: each result reads the data of the entry at the same position, and has fetchNextPage and
   // hasNextPage when that entry is infinite, as ResultOf says.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return useBaseQuery(entries, undefined) as { readonly [K in keyof E]: ResultOf<E[K]> };
+  return useBaseQuery(entries) as { readonly [K in keyof E]: ResultOf<E[K]> };
 }

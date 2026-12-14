@@ -110,7 +110,7 @@ describe("definition types", () => {
         },
         staleTime: 1000,
         gcTime: 1000,
-        // @ts-expect-error select belongs to useQuery, not to the definition
+        // @ts-expect-error unknown options are not part of a definition
         select: (todo: { title: string }) => {
           return todo.title;
         },

@@ -63,12 +63,21 @@ function pagedQueries(server: Server) {
 function setup(overrides: Partial<Server> = {}) {
   const server: Server = { version: 1, step: 1, last: 3, failing: new Set(), ...overrides };
   const { fn, queries, pageParams } = pagedQueries(server);
-  const client = createTestClient();
+  const errors: unknown[] = [];
+
+  const client = createTestClient({
+    queries: {
+      onError: (error) => {
+        errors.push(error);
+      },
+    },
+  });
+
   const entry = queries.list();
   const loaded: number[] = [];
 
   function List() {
-    const { data, error, hasNextPage, fetchNextPage } = useQuery(entry);
+    const { data, hasNextPage, fetchNextPage } = useQuery(entry);
     const [isPending, startTransition] = useTransition();
 
     return (
@@ -79,7 +88,6 @@ function setup(overrides: Partial<Server> = {}) {
               return items;
             })
             .join(" ")}
-          {error instanceof Error ? ` (${error.message})` : ""}
         </p>
         <button
           type="button"
@@ -111,6 +119,7 @@ function setup(overrides: Partial<Server> = {}) {
     fn,
     client,
     entry,
+    errors,
     loaded,
     pageParams,
     text: () => {
@@ -218,7 +227,10 @@ describe("infinite queries in useQuery", () => {
     view.server.version = 2;
     view.server.failing.add(0);
     await view.client.invalidate(view.entry);
-    await shown(view, "v1p0 (page 0 failed)");
+    await vi.waitFor(() => {
+      expect(view.errors).toStrictEqual([new Error("page 0 failed")]);
+    });
+    expect(view.text()).toBe("v1p0");
 
     view.server.failing.delete(0);
     view.loadMore();
@@ -245,7 +257,7 @@ describe("infinite queries in useQuery", () => {
     expect(view.fn.mock.calls[1]?.[1]).toHaveProperty("signal.aborted", true);
   });
 
-  it("keeps the pages and fills error when the next page fails, without the Error Boundary", async () => {
+  it("keeps the pages and reports to onError when the next page fails, without the Error Boundary", async () => {
     const view = setup({ failing: new Set([1]) });
     await shown(view, "v1p0");
 
@@ -254,7 +266,8 @@ describe("infinite queries in useQuery", () => {
       expect(view.loaded).toStrictEqual([1]);
     });
 
-    await shown(view, "v1p0 (page 1 failed)");
+    expect(view.text()).toBe("v1p0");
+    expect(view.errors).toStrictEqual([new Error("page 1 failed")]);
 
     view.server.failing.clear();
     view.loadMore();
@@ -588,10 +601,7 @@ describe("the properties of a result", () => {
         [...container.querySelectorAll("p")].map((element) => {
           return element.textContent;
         })
-      ).toStrictEqual([
-        "confirmed,data,error,isFetching",
-        "confirmed,data,error,fetchNextPage,hasNextPage,isFetching",
-      ]);
+      ).toStrictEqual(["confirmed,data", "confirmed,data,fetchNextPage,hasNextPage"]);
     });
   });
 });
@@ -631,21 +641,11 @@ describe("infinite query types", () => {
 
     const useTypeChecks = () => {
       const projects = useQuery(projectQueries.list());
-
-      const selected = useQuery({
-        ...projectQueries.list(),
-        select: (data) => {
-          return data.pages.length;
-        },
-      });
-
       const todo = useQuery(todoQueries.detail(1));
 
       expectTypeOf(projects.data).toEqualTypeOf<InfiniteData<ProjectPage, number>>();
       expectTypeOf(projects.fetchNextPage).toEqualTypeOf<() => Promise<void>>();
       expectTypeOf(projects.hasNextPage).toEqualTypeOf<boolean>();
-      expectTypeOf(selected.data).toEqualTypeOf<number>();
-      expectTypeOf(selected.hasNextPage).toEqualTypeOf<boolean>();
       // @ts-expect-error a plain entry has no next page
       expectTypeOf(todo.fetchNextPage).toBeFunction();
       // @ts-expect-error a plain entry has no next page

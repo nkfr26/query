@@ -1,5 +1,5 @@
 import type { Prediction } from "./optimistic.ts";
-import type { QueryEntry } from "./types.ts";
+import type { QueryEntry, QueryScope } from "./types.ts";
 
 export const MIN_SUSPENSE_TIME_MS = 1000;
 
@@ -46,6 +46,11 @@ export interface Observer<T> {
   readonly deliver: Deliver<T>;
   readonly receive: (prediction: Prediction) => void;
   readonly staleTime: () => number;
+}
+
+export interface FetchingObserver {
+  readonly scope: QueryScope | undefined;
+  readonly deliver: (fetching: boolean, urgent: boolean) => void;
 }
 
 export interface Query<T, I> {

@@ -113,6 +113,7 @@ import {
   injectQueryData,
   QueryProvider,
   receiveQueryData,
+  useIsFetching,
   useQuery,
 } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
@@ -1841,9 +1842,9 @@ function Shown({
   readonly id: number;
   readonly queries: BrowserQueries;
 }): ReactNode {
-  const { isFetching } = useQuery(queries.detail(id));
+  const { confirmed } = useQuery(queries.detail(id));
 
-  return <p>{String(isFetching)}</p>;
+  return <p>{confirmed === undefined ? "empty" : "shown"}</p>;
 }
 
 function Watched({
@@ -1855,7 +1856,9 @@ function Watched({
   readonly queries: BrowserQueries;
   readonly onCommit: (view: WatchedView) => void;
 }): ReactNode {
-  const { data, isFetching } = useQuery(queries.detail(id));
+  const entry = queries.detail(id);
+  const { data } = useQuery(entry);
+  const isFetching = useIsFetching(entry);
 
   useLayoutEffect(() => {
     onCommit({ data: recordOf(data, "keep"), isFetching });

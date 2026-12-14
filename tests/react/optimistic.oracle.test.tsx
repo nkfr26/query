@@ -121,7 +121,6 @@ type OptimisticKind =
 interface SlotConfig {
   readonly kind: "query" | "queries";
   readonly input: Input;
-  readonly select: "none" | "value";
   readonly mounted: boolean;
 }
 
@@ -234,12 +233,7 @@ const slotConfig = (
   inputs: fc.Arbitrary<Input>,
   kinds: fc.Arbitrary<"query" | "queries">
 ): fc.Arbitrary<SlotConfig> => {
-  return fc.record({
-    kind: kinds,
-    input: inputs,
-    select: fc.constantFrom("none" as const, "value" as const),
-    mounted: fc.boolean(),
-  });
+  return fc.record({ kind: kinds, input: inputs, mounted: fc.boolean() });
 };
 
 const generated: fc.Arbitrary<History> = fc.record({
@@ -891,10 +885,7 @@ function model(history: History): Expected {
           reach.add("a component shows a prediction");
         }
 
-        // useQueries takes no select.
-        const selects = slot.config.kind === "query" && slot.config.select === "value";
-
-        return { data: selects ? data.value : data, confirmed: old };
+        return { data, confirmed: old };
       }),
     };
   };
@@ -1261,11 +1252,7 @@ interface CallerHandle {
     | undefined;
 }
 
-type Entry = QueryEntry<Item, Input> & { readonly select?: (item: Item) => unknown };
-
-const selectValue = (item: Item) => {
-  return item.value;
-};
+type Entry = QueryEntry<Item, Input>;
 
 function SingleView({
   slot,
@@ -1534,10 +1521,6 @@ async function render(
     },
   };
 
-  const entryOf = (config: SlotConfig, id: Input): Entry => {
-    return config.select === "value" ? { ...items.item(id), select: selectValue } : items.item(id);
-  };
-
   // One element per component, made once: a render of the root does not render it again.
   const contents = history.slots.map((config, slot) => {
     return config.kind === "queries" ? (
@@ -1554,7 +1537,7 @@ async function render(
         // oxlint-disable-next-line react/no-array-index-key -- the components never move
         key={slot}
         slot={slot}
-        entry={entryOf(config, config.input)}
+        entry={items.item(config.input)}
         recorder={recorder}
         rerendersRef={rerendersRef}
       />
@@ -2130,7 +2113,7 @@ const STATES = [
 ] as const;
 
 const slot = (overrides: Partial<SlotConfig> = {}): SlotConfig => {
-  return { kind: "query", input: 1, select: "none", mounted: true, ...overrides };
+  return { kind: "query", input: 1, mounted: true, ...overrides };
 };
 
 const base: History = {
@@ -2236,7 +2219,7 @@ const constructed = [
     build: (): History => {
       return {
         ...base,
-        slots: [slot({ select: "value" }), slot({ kind: "queries" })],
+        slots: [slot(), slot({ kind: "queries" })],
         actions: [
           mutateStep({ optimistic: "throwing updater" }),
           mutateStep({ optimistic: "value", via: "direct" }),

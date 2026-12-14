@@ -1,11 +1,17 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import * as fc from "fast-check";
-import { Profiler, StrictMode, Suspense, useState, useTransition } from "react";
+import { Profiler, StrictMode, Suspense, useLayoutEffect, useState, useTransition } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
+import {
+  defineQueries,
+  QueryProvider,
+  useIsFetching,
+  useQueries,
+  useQuery,
+} from "../../src/index.ts";
 import type { QueryClient, QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
@@ -51,11 +57,18 @@ interface Commit {
 function Status({
   entry,
   renders,
+  onCommit,
 }: {
   readonly entry: Parameters<typeof useQuery<string>>[0];
   readonly renders: number;
+  readonly onCommit: () => void;
 }) {
-  const { data, isFetching } = useQuery(entry);
+  const { data } = useQuery(entry);
+  const isFetching = useIsFetching(entry);
+
+  useLayoutEffect(() => {
+    onCommit();
+  });
 
   return (
     <p title={isFetching ? "fetching" : "idle"} data-renders={renders}>
@@ -79,9 +92,7 @@ function Screen({
   return (
     <>
       <Suspense fallback={<p>loading</p>}>
-        <Profiler id="status" onRender={onStatusRender}>
-          <Status entry={entry} renders={renders} />
-        </Profiler>
+        <Status entry={entry} renders={renders} onCommit={onStatusRender} />
       </Suspense>
       <button
         type="button"
@@ -134,7 +145,7 @@ function render(client: QueryClient, entry: Parameters<typeof useQuery<string>>[
               const element = shown();
 
               // the cache is read when Status commits, since React Compiler reuses a client.get
-              // from its render; a commit that does not render Status keeps what it showed
+              // from its render; a commit that bails out of Status keeps what it showed
               commits.push({
                 shown: element?.textContent ?? "",
                 read: element?.hasAttribute("title") === true ? client.get(entry) : undefined,

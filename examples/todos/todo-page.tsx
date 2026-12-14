@@ -1,8 +1,10 @@
-import { useQuery } from "../../src/index.ts";
+import { useIsFetching, useQuery } from "../../src/index.ts";
 import { todoQueries } from "./queries.ts";
 
 export function TodoPage({ todoId }: { todoId: number }) {
-  const { data: todo, isFetching } = useQuery(todoQueries.detail(todoId));
+  const detail = todoQueries.detail(todoId);
+  const { data: todo } = useQuery(detail);
+  const isFetching = useIsFetching(detail);
 
   return (
     <article>
@@ -10,17 +12,6 @@ export function TodoPage({ todoId }: { todoId: number }) {
       <h1>{todo.title}</h1>
     </article>
   );
-}
-
-export function TodoTitle({ todoId }: { todoId: number }) {
-  const { data: title } = useQuery({
-    ...todoQueries.detail(todoId),
-    select: (todo) => {
-      return todo.title;
-    },
-  });
-
-  return <h1>{title}</h1>;
 }
 
 export function EditTodoPage({ todoId }: { todoId: number }) {

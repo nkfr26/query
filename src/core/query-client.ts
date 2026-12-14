@@ -3,7 +3,16 @@ import { createNotifier } from "./notify.ts";
 import { predictionFor } from "./optimistic.ts";
 import type { OptimisticLayer, Prediction } from "./optimistic.ts";
 import { MIN_SUSPENSE_TIME_MS, getSnapshot, isRemoved, isStaleByTime } from "./query.ts";
-import type { Fetch, FetchTarget, Observer, Query, Received, Settled, Snapshot } from "./query.ts";
+import type {
+  Fetch,
+  FetchTarget,
+  FetchingObserver,
+  Observer,
+  Query,
+  Received,
+  Settled,
+  Snapshot,
+} from "./query.ts";
 import { attempt } from "./report-global-error.ts";
 import { ENTRY, INTERNAL } from "./types.ts";
 import type {
@@ -48,6 +57,8 @@ export type QueryClientOptions = {
 
 export interface QueryClientInternals {
   readonly observe: <T>(entry: QueryEntry<T>, observer: Observer<T>) => () => void;
+  readonly observeFetching: (observer: FetchingObserver) => () => void;
+  readonly isFetching: (scope?: QueryScope) => boolean;
   readonly read: <T>(entry: QueryEntry<T>) => Snapshot<T>;
   readonly fetch: (entry: QueryEntry, target?: FetchTarget) => Fetch;
   readonly refetchStale: () => void;
@@ -65,7 +76,7 @@ export interface QueryClientInternals {
   readonly clears: () => number;
   readonly queries: ReadonlyMap<string, Query<unknown, unknown>>;
   readonly received: Map<string, Received>;
-  readonly changed: (query: Query<unknown, unknown>) => void;
+  readonly changed: (query: Query<unknown, unknown>, dataChanged: boolean) => void;
   readonly toError: ToError<MutationError> | undefined;
   readonly staleTime: number;
   readonly gcTime: number;
@@ -111,10 +122,12 @@ export function isUpdater<T, I>(value: T | Updater<T, I>): value is Updater<T, I
   return typeof value === "function";
 }
 
-function cancel(query: Query<unknown, unknown>) {
+function cancel(query: Query<unknown, unknown>): boolean {
   const { fetch } = query;
   query.fetch = null;
   fetch?.controller.abort();
+
+  return fetch !== null;
 }
 
 export function createQueryClient(
@@ -133,17 +146,50 @@ export function createQueryClient(
 
   const queries = new Map<string, Query<unknown, unknown>>();
   const received = new Map<string, Received>();
+  const fetchingObservers = new Set<FetchingObserver>();
   const optimisticLayers = new Set<OptimisticLayer>();
   let lifetime = new AbortController();
   let generation = 0;
 
-  const notify = createNotifier((query: Query<unknown, unknown>, urgent) => {
+  function isFetching(scope?: QueryScope): boolean {
+    if (scope === undefined) {
+      return [...queries.values()].some((query) => {
+        return query.fetch !== null;
+      });
+    }
+
+    if (ENTRY in scope) {
+      const query = queries.get(scope[ENTRY].key);
+
+      return query !== undefined && query.fetch !== null;
+    }
+
+    return [...queries.values()].some((query) => {
+      return query.fetch !== null && matchQuery(scope, query.entry);
+    });
+  }
+
+  const notifyData = createNotifier((query: Query<unknown, unknown>, urgent) => {
     const snapshot = getSnapshot(query);
 
     for (const observer of query.observers) {
       observer.deliver(snapshot, urgent);
     }
   });
+
+  const notifyFetching = createNotifier((observer: FetchingObserver, urgent) => {
+    if (fetchingObservers.has(observer)) {
+      observer.deliver(isFetching(observer.scope), urgent);
+    }
+  });
+
+  function notifyFetchingFor(entry: QueryEntry, urgent: boolean) {
+    for (const observer of fetchingObservers) {
+      if (observer.scope === undefined || matchQuery(observer.scope, entry)) {
+        notifyFetching(observer, urgent);
+      }
+    }
+  }
 
   function scheduleGc(query: Query<unknown, unknown>) {
     clearTimeout(query.gc);
@@ -233,16 +279,22 @@ export function createQueryClient(
       return [];
     }
 
-    cancel(query);
+    const wasFetching = cancel(query);
+    const { settled } = query;
+    const previous = settled.kind === "data" ? settled.data : undefined;
+    const next = freezeInDevelopment(replaceEqualDeep(previous, data));
 
-    const previous = query.settled.kind === "data" ? query.settled.data : undefined;
-    query.settled = {
-      kind: "data",
-      data: freezeInDevelopment(replaceEqualDeep(previous, data)),
-      at: Date.now(),
-    };
+    query.settled = { kind: "data", data: next, at: Date.now() };
     query.invalidated = false;
-    notify(query, false);
+
+    if (!Object.is(previous, next)) {
+      notifyData(query, false);
+    }
+
+    if (wasFetching) {
+      notifyFetchingFor(query.entry, false);
+    }
+
     scheduleGc(query);
 
     return [query.entry[ENTRY].key];
@@ -310,6 +362,7 @@ export function createQueryClient(
     }
 
     query.fetch = null;
+    notifyFetchingFor(query.entry, false);
 
     if ("data" in outcome) {
       setData(query, outcome.data);
@@ -321,7 +374,11 @@ export function createQueryClient(
     const { error } = outcome;
     query.settled =
       current.kind === "data" ? { ...current, error } : { kind: "failed", error, at: Date.now() };
-    notify(query, false);
+
+    if (current.kind !== "data") {
+      notifyData(query, false);
+    }
+
     scheduleGc(query);
 
     attempt(() => {
@@ -339,12 +396,16 @@ export function createQueryClient(
     };
 
     query.fetch?.resolve(promise);
-    cancel(query);
+    const wasFetching = cancel(query);
     controller.signal.addEventListener("abort", done);
     query.fetch = fetch;
     query.invalidated = false;
     clearTimeout(query.gc);
-    notify(query, true);
+
+    if (!wasFetching) {
+      notifyFetchingFor(query.entry, true);
+    }
+
     void run(query, fetch).finally(done);
 
     return fetch;
@@ -354,12 +415,12 @@ export function createQueryClient(
     const query = build(entry);
     const { signal } = lifetime;
     const cached = query.settled;
-    const age = cached.kind === "data" ? Math.max(0, Date.now() - cached.at) : 0;
 
     if (
       cached.kind === "data" &&
       (cached.removed === true ||
-        (cached.invalidated !== true && age < (entry.staleTime ?? staleTime)))
+        (cached.invalidated !== true &&
+          Math.max(0, Date.now() - cached.at) < (entry.staleTime ?? staleTime)))
     ) {
       return cached.data;
     }
@@ -372,7 +433,9 @@ export function createQueryClient(
     const deleted = queries.get(entry[ENTRY].key) !== query;
 
     if (deleted || settled === cached || settled.kind === "empty") {
-      throw fetch.controller.signal.reason;
+      throw fetch.controller.signal.aborted
+        ? fetch.controller.signal.reason
+        : AbortSignal.abort().reason;
     }
 
     if (!("error" in settled)) {
@@ -460,7 +523,12 @@ export function createQueryClient(
       return;
     }
 
-    cancel(query);
+    const wasFetching = cancel(query);
+
+    if (wasFetching) {
+      notifyFetchingFor(query.entry, false);
+    }
+
     const { settled } = query;
 
     if (query.observers.size === 0) {
@@ -468,7 +536,6 @@ export function createQueryClient(
       queries.delete(entry[ENTRY].key);
     } else if (settled.kind === "data") {
       query.settled = { kind: "data", data: settled.data, at: settled.at, removed: true };
-      notify(query, false);
     }
   }
 
@@ -485,14 +552,18 @@ export function createQueryClient(
     received.clear();
 
     for (const [key, query] of queries) {
-      cancel(query);
+      const wasFetching = cancel(query);
       clearTimeout(query.gc);
+
+      if (wasFetching) {
+        notifyFetchingFor(query.entry, true);
+      }
 
       if (query.observers.size === 0) {
         queries.delete(key);
       } else {
         query.settled = { kind: "empty" };
-        notify(query, true);
+        notifyData(query, true);
       }
     }
   }
@@ -524,6 +595,14 @@ export function createQueryClient(
           scheduleGc(query);
         };
       },
+      observeFetching: (observer) => {
+        fetchingObservers.add(observer);
+
+        return () => {
+          fetchingObservers.delete(observer);
+        };
+      },
+      isFetching,
       read: (entry) => {
         const [query] = findAll(entry);
 
@@ -577,8 +656,11 @@ export function createQueryClient(
       },
       queries,
       received,
-      changed: (query) => {
-        notify(query, false);
+      changed: (query, dataChanged) => {
+        if (dataChanged) {
+          notifyData(query, false);
+        }
+
         scheduleGc(query);
       },
       toError: mutations?.toError,

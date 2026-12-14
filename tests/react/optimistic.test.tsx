@@ -8,6 +8,7 @@ import {
   defineMutation,
   defineQueries,
   QueryProvider,
+  useIsFetching,
   useMutation,
   useQueries,
   useQuery,
@@ -54,7 +55,8 @@ function controlledMutation() {
 }
 
 function Letter({ entry }: { readonly entry: QueryEntry<string> }) {
-  const { data, confirmed, isFetching } = useQuery(entry);
+  const { data, confirmed } = useQuery(entry);
+  const isFetching = useIsFetching(entry);
 
   return <p>{`data=${data} confirmed=${confirmed} fetching=${isFetching}`}</p>;
 }
@@ -817,7 +819,7 @@ describe("optimistic updates", () => {
     expect(log.join("\n")).not.toContain("*");
   });
 
-  it("gives updaters no structural sharing, and select the prediction", async () => {
+  it("gives updaters no structural sharing", async () => {
     const { sent, rename } = controlledMutation();
     const client = createTestClient();
 
@@ -831,14 +833,6 @@ describe("optimistic updates", () => {
 
     function List() {
       const { data, confirmed } = useQuery(listQueries.list());
-
-      const { data: count } = useQuery({
-        ...listQueries.list(),
-        select: (items) => {
-          return items.length;
-        },
-      });
-
       const { mutate } = useMutation(rename);
 
       const sameItems = confirmed.every((item, index) => {
@@ -864,7 +858,7 @@ describe("optimistic updates", () => {
             });
           }}
         >
-          {`same=${data === confirmed} sameItems=${sameItems} count=${count} confirmed=${confirmed.length}`}
+          {`same=${data === confirmed} sameItems=${sameItems} count=${data.length} confirmed=${confirmed.length}`}
         </button>
       );
     }

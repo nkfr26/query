@@ -6,7 +6,14 @@ import { ErrorBoundary } from "react-error-boundary";
 import type { FallbackProps } from "react-error-boundary";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
-import { defineQueries, infinite, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
+import {
+  defineQueries,
+  infinite,
+  QueryProvider,
+  useIsFetching,
+  useQueries,
+  useQuery,
+} from "../../src/index.ts";
 import type {
   InfiniteData,
   InfiniteQueryDefinition,
@@ -16,6 +23,7 @@ import type {
   QueryDefinition,
   QueryEntry,
   QueryResult,
+  QueryScope,
   Updater,
 } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
@@ -65,15 +73,10 @@ function later(ms: number) {
   vi.setSystemTime(Date.now() + ms);
 }
 
-// Read inside a helper so React Compiler does not hoist result.isFetching into render.
-function readFetching(result: { readonly isFetching: boolean }): boolean {
-  return result.isFetching;
-}
-
 function TodoText({ entry }: { readonly entry: QueryEntry<Todo> }) {
-  const { data, error } = useQuery(entry);
+  const { data } = useQuery(entry);
 
-  return <p>{`${data.title}${error instanceof Error ? ` (${error.message})` : ""}`}</p>;
+  return <p>{data.title}</p>;
 }
 
 function RetryButton({ error, resetErrorBoundary }: FallbackProps) {
@@ -318,9 +321,10 @@ describe("useQuery reading", () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the data and fills error when a refetch fails", async () => {
+  it("keeps the data and reports to onError when a refetch fails", async () => {
     const { todoQueries } = scripted(new Error("boom"));
-    const client = createTestClient();
+    const onError = vi.fn<(error: unknown) => void>();
+    const client = createTestClient({ queries: { onError } });
     client.set(todoQueries.detail(1), todo("Do Laundry"));
     const view = show(client, <TodoText entry={todoQueries.detail(1)} />);
     await vi.waitFor(() => {
@@ -330,8 +334,9 @@ describe("useQuery reading", () => {
     await client.invalidate(todoQueries.detail(1));
 
     await vi.waitFor(() => {
-      expect(view.text()).toBe("Do Laundry (boom)");
+      expect(onError).toHaveBeenCalledWith(new Error("boom"), expect.anything());
     });
+    expect(view.text()).toBe("Do Laundry");
   });
 
   it("uses the staleTime written for the screen", async () => {
@@ -449,7 +454,7 @@ describe("reading several entries", () => {
 });
 
 describe("re-rendering", () => {
-  it("does not commit a component that reads only data when isFetching changes", async () => {
+  it("does not commit a component that reads data when fetching state changes", async () => {
     const { todoQueries } = scripted(todo("Do Laundry"));
     const client = createTestClient();
     client.set(todoQueries.detail(1), todo("Do Laundry"));
@@ -462,7 +467,7 @@ describe("re-rendering", () => {
     }
 
     function Fetching() {
-      const { isFetching } = useQuery(todoQueries.detail(1));
+      const isFetching = useIsFetching(todoQueries.detail(1));
 
       return <p>{String(isFetching)}</p>;
     }
@@ -497,301 +502,83 @@ describe("re-rendering", () => {
     expect(commits).toStrictEqual({ data: 1, fetching: 3 });
   });
 
-  it("does not render a component again when a property read only outside render changes", async () => {
-    const refetch = Promise.withResolvers<Todo>();
+  it("returns a plain object with own data properties", async () => {
+    const { todoQueries } = scripted(todo("Do Laundry"));
+    const client = createTestClient();
+    client.set(todoQueries.detail(1), todo("Do Laundry"));
 
-    const todoQueries = defineQueries("todos", {
-      detail: async (_id: number) => {
-        return await refetch.promise;
+    function Inspect() {
+      const result = useQuery(todoQueries.detail(1));
+      const keys = Object.keys(result).toSorted().join(",");
+      const dataOwn = "value" in (Object.getOwnPropertyDescriptor(result, "data") ?? {});
+      const confirmedOwn = "value" in (Object.getOwnPropertyDescriptor(result, "confirmed") ?? {});
+
+      return (
+        <p>{`${keys} data=${dataOwn} confirmed=${confirmedOwn} title=${result.data.title}`}</p>
+      );
+    }
+
+    const view = show(client, <Inspect />);
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("confirmed,data data=true confirmed=true title=Do Laundry");
+    });
+  });
+
+  it("observes fetching state passively with useIsFetching across scopes without fetching", async () => {
+    const pending = Promise.withResolvers<Todo>();
+
+    const fn = vi.fn<(id: number) => Promise<Todo>>(async () => {
+      return await pending.promise;
+    });
+
+    const todoQueries = defineQueries("todos", { detail: fn });
+
+    const otherQueries = defineQueries("other", {
+      item: () => {
+        return "other";
       },
     });
 
     const client = createTestClient();
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
-    const clicks: boolean[] = [];
-    let commits = 0;
 
-    function Refresh() {
-      const result = useQuery(todoQueries.detail(1));
+    function Indicators() {
+      const entry = useIsFetching(todoQueries.detail(1));
+      const otherEntry = useIsFetching(todoQueries.detail(2));
+      const definition = useIsFetching(todoQueries.detail);
+      const namespace = useIsFetching(todoQueries);
+      const otherNamespace = useIsFetching(otherQueries);
+      const all = useIsFetching();
 
       return (
-        <button
-          type="button"
-          onClick={() => {
-            clicks.push(readFetching(result));
-          }}
-        >
-          {result.data.title}
-        </button>
+        <p>
+          {`entry=${entry} other=${otherEntry} def=${definition} ns=${namespace} otherNs=${otherNamespace} all=${all}`}
+        </p>
       );
     }
 
-    const container = mount(
-      <QueryProvider client={client}>
-        <Profiler
-          id="refresh"
-          onRender={() => {
-            commits += 1;
-          }}
-        >
-          <Refresh />
-        </Profiler>
-      </QueryProvider>
-    );
-
-    await sleep(20);
-    container.querySelector("button")?.click();
-    void client.invalidate(todoQueries.detail(1));
-    await sleep(20);
-    container.querySelector("button")?.click();
-    refetch.resolve(todo("Do Laundry"));
-    await sleep(20);
-
-    expect(commits).toBe(1);
-    expect(clicks).toStrictEqual([false, false]);
-  });
-
-  it("renders a component that reads only isFetching again after clear(), so it fetches anew", async () => {
-    const { fn, todoQueries } = scripted(todo("Do Laundry"), todo("Buy Milk"));
-    const client = createTestClient();
-
-    function Fetching() {
-      const { isFetching } = useQuery(todoQueries.detail(1));
-
-      return <p>{String(isFetching)}</p>;
-    }
-
-    const view = show(client, <Fetching />);
+    const view = show(client, <Indicators />);
     await vi.waitFor(() => {
-      expect(view.text()).toBe("false");
+      expect(view.text()).toBe(
+        "entry=false other=false def=false ns=false otherNs=false all=false"
+      );
     });
-    await sleep(20);
+    expect(fn).not.toHaveBeenCalled();
+
+    const running = client.query(todoQueries.detail(1));
+    await vi.waitFor(() => {
+      expect(view.text()).toBe("entry=true other=false def=true ns=true otherNs=false all=true");
+    });
 
     client.clear();
+    await running.catch(() => {});
 
     await vi.waitFor(() => {
-      expect(fn).toHaveBeenCalledTimes(2);
-    });
-  });
-
-  it("commits a selecting component only when the selected value changes", async () => {
-    const { todoQueries } = scripted(todo("Do Laundry"));
-    const client = createTestClient();
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
-    let commits = 0;
-
-    function Summary() {
-      const { data } = useQuery({
-        ...todoQueries.detail(1),
-        select: (item) => {
-          return { title: item.title };
-        },
-      });
-
-      return <p>{data.title}</p>;
-    }
-
-    const container = mount(
-      <QueryProvider client={client}>
-        <Profiler
-          id="summary"
-          onRender={() => {
-            commits += 1;
-          }}
-        >
-          <Summary />
-        </Profiler>
-      </QueryProvider>
-    );
-
-    await sleep(20);
-    client.set(todoQueries.detail(1), todo("Do Laundry", true));
-    await sleep(20);
-
-    expect(commits).toBe(1);
-
-    client.set(todoQueries.detail(1), todo("Buy Milk", true));
-    await sleep(20);
-
-    expect(commits).toBe(2);
-    expect(container.textContent).toBe("Buy Milk");
-  });
-
-  it("commits a component that reads confirmed whenever the data changes, despite select", async () => {
-    const { todoQueries } = scripted(todo("Do Laundry"));
-    const client = createTestClient();
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
-
-    function Status() {
-      const { data, confirmed } = useQuery({
-        ...todoQueries.detail(1),
-        select: (item) => {
-          return item.title;
-        },
-      });
-
-      return <p>{`${data} done=${confirmed.done}`}</p>;
-    }
-
-    const view = show(client, <Status />);
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Do Laundry done=false");
-    });
-
-    client.set(todoQueries.detail(1), todo("Do Laundry", true));
-
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Do Laundry done=true");
-    });
-  });
-
-  it("does not run a stable select again when only the component re-renders", async () => {
-    const { todoQueries } = scripted(todo("Do Laundry"));
-    const client = createTestClient();
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
-
-    const pickTitle = vi.fn<(item: Todo) => string>((item) => {
-      return item.title;
-    });
-
-    function Title() {
-      const [clicks, setClicks] = useState(0);
-      const { data } = useQuery({ ...todoQueries.detail(1), select: pickTitle });
-
-      return (
-        <button
-          type="button"
-          onClick={() => {
-            setClicks(clicks + 1);
-          }}
-        >
-          {`${data} ${clicks}`}
-        </button>
+      expect(view.text()).toBe(
+        "entry=false other=false def=false ns=false otherNs=false all=false"
       );
-    }
-
-    const view = show(client, <Title />);
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Do Laundry 0");
     });
     await sleep(20);
-    const calls = pickTitle.mock.calls.length;
-
-    view.retry();
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Do Laundry 1");
-    });
-
-    expect(pickTitle).toHaveBeenCalledTimes(calls);
-  });
-
-  it("renders an inline select that returns a new object on every call", async () => {
-    const { todoQueries } = scripted(todo("Do Laundry"));
-    const client = createTestClient();
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
-
-    function Title() {
-      const [clicks, setClicks] = useState(0);
-
-      const { data } = useQuery({
-        ...todoQueries.detail(1),
-        select: (item: Todo) => {
-          return { title: item.title, seenAt: new Date(0) };
-        },
-      });
-
-      return (
-        <button
-          type="button"
-          onClick={() => {
-            setClicks(clicks + 1);
-          }}
-        >
-          {`${data.title} ${clicks}`}
-        </button>
-      );
-    }
-
-    const view = show(client, <Title />);
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Do Laundry 0");
-    });
-
-    view.retry();
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Do Laundry 1");
-    });
-  });
-
-  it("runs a new select on the same data", async () => {
-    const { todoQueries } = scripted(todo("Do Laundry"));
-    const client = createTestClient();
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
-
-    function Prefix() {
-      const [length, setLength] = useState(2);
-
-      const { data } = useQuery({
-        ...todoQueries.detail(1),
-        select: (item) => {
-          return item.title.slice(0, length);
-        },
-      });
-
-      return (
-        <button
-          type="button"
-          onClick={() => {
-            setLength(length + 3);
-          }}
-        >
-          {data}
-        </button>
-      );
-    }
-
-    const view = show(client, <Prefix />);
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Do");
-    });
-
-    view.retry();
-
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Do La");
-    });
-  });
-
-  it("throws to the Error Boundary when select throws on new data", async () => {
-    const { todoQueries } = scripted(todo("Do Laundry"));
-    const client = createTestClient();
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
-
-    function Title() {
-      const { data } = useQuery({
-        ...todoQueries.detail(1),
-        select: (item) => {
-          if (item.done) {
-            throw new Error("a done todo has no title");
-          }
-
-          return item.title;
-        },
-      });
-
-      return <p>{data}</p>;
-    }
-
-    const view = show(client, <Title />);
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Do Laundry");
-    });
-
-    client.set(todoQueries.detail(1), todo("Do Laundry", true));
-
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("retry after a done todo has no title");
-    });
+    expect(fn).toHaveBeenCalledOnce();
   });
 });
 
@@ -948,7 +735,9 @@ describe("a removed entry", () => {
     client.set(todoQueries.detail(1), todo("Do Laundry"));
 
     function Title() {
-      const { data, isFetching } = useQuery(todoQueries.detail(1));
+      const detail = todoQueries.detail(1);
+      const { data } = useQuery(detail);
+      const isFetching = useIsFetching(detail);
 
       return <p>{`${data.title} fetching=${isFetching}`}</p>;
     }
@@ -995,19 +784,19 @@ describe("a removed entry", () => {
 });
 
 describe("useQuery types", () => {
-  it("infers select and rejects options that belong elsewhere", () => {
+  it("types useQuery, useIsFetching, and rejects options that belong elsewhere", () => {
     const { todoQueries } = scripted(todo("Do Laundry"));
 
-    const useTypeChecks = () => {
-      const { data, confirmed } = useQuery({
-        ...todoQueries.detail(1),
-        select: (item) => {
-          return item.title;
-        },
-      });
+    const useTypeChecks = (scope: QueryScope) => {
+      const { data, confirmed } = useQuery(todoQueries.detail(1));
 
-      expectTypeOf(data).toEqualTypeOf<string>();
+      expectTypeOf(data).toEqualTypeOf<Todo>();
       expectTypeOf(confirmed).toEqualTypeOf<Todo>();
+      expectTypeOf(useIsFetching()).toEqualTypeOf<boolean>();
+      expectTypeOf(useIsFetching(scope)).toEqualTypeOf<boolean>();
+      expectTypeOf(useIsFetching(todoQueries.detail(1))).toEqualTypeOf<boolean>();
+      expectTypeOf(useIsFetching(todoQueries.detail)).toEqualTypeOf<boolean>();
+      expectTypeOf(useIsFetching(todoQueries)).toEqualTypeOf<boolean>();
 
       // @ts-expect-error gcTime belongs to the definition or the client
       useQuery({ ...todoQueries.detail(1), gcTime: 1000 });

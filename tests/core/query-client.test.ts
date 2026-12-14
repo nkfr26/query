@@ -89,13 +89,13 @@ describe("client.query", () => {
     expect(onError).toHaveBeenCalledOnce();
   });
 
-  it("rejects a select option on the entry it is given", () => {
+  it("rejects unknown options on the entry it is given", () => {
     const todoQueries = defineQueries("todos", { detail: fetchTodo });
 
     const query = async () => {
       await createTestClient().query({
         ...todoQueries.detail(1),
-        // @ts-expect-error select is a per-screen option of useQuery
+        // @ts-expect-error unknown options are not part of a query entry
         select: (data: Todo) => {
           return data.title;
         },
@@ -296,6 +296,35 @@ describe("aborting a running fetch", () => {
 
     await expect(detail).rejects.toThrow(expect.objectContaining({ name: "AbortError" }));
     expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "after clear"));
+  });
+
+  it("rejects a query when remove deletes the entry after the fetch settles but before the caller resumes", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    const entry = todoQueries.detail(1);
+
+    const detail = client.query(entry);
+    calls[0]?.resolve(todo(1, "settled"));
+
+    const { promise: removed, resolve: markRemoved } = Promise.withResolvers<undefined>();
+
+    const removeOnceCached = () => {
+      if (client.get(entry) !== undefined) {
+        client.remove(entry);
+        markRemoved(undefined);
+
+        return;
+      }
+
+      queueMicrotask(removeOnceCached);
+    };
+
+    queueMicrotask(removeOnceCached);
+    await removed;
+
+    await expect(detail).rejects.toThrow(expect.objectContaining({ name: "AbortError" }));
+    expect(client.get(entry)).toBeUndefined();
   });
 });
 
@@ -975,5 +1004,125 @@ describe("optimistic updaters", () => {
     expect(receive).toHaveBeenCalledOnce();
     calls[0]?.resolve(todo(1, "Buy Milk"));
     await renamed;
+  });
+});
+
+describe("data notification channel", () => {
+  it("skips data notification when set or hydrate writes structurally equal data, and notifies on change", async () => {
+    const todoQueries = defineQueries("todos", { detail: fetchTodo });
+    const client = createTestClient();
+    const entry = todoQueries.detail(1);
+    const { key } = entry[ENTRY];
+
+    client.set(entry, todo(1, "Buy milk"));
+    await Promise.resolve();
+    const deliver = vi.fn<() => void>();
+    client[INTERNAL].observe(entry, {
+      deliver,
+      receive: vi.fn<() => void>(),
+      staleTime: () => {
+        return 0;
+      },
+    });
+
+    client.set(entry, todo(1, "Buy milk"));
+    await Promise.resolve();
+    expect(deliver).not.toHaveBeenCalled();
+
+    hydrate(client, [{ key, data: todo(1, "Buy milk"), at: Date.now() + 1000 }]);
+    await Promise.resolve();
+    expect(deliver).not.toHaveBeenCalled();
+
+    hydrate(client, [{ key, data: todo(1, "Buy oat milk"), at: Date.now() + 2000 }]);
+    await Promise.resolve();
+    expect(deliver).toHaveBeenCalledOnce();
+  });
+
+  it("notifies data observers when a fetch without data fails, but not when a refetch with data fails", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    const entry = todoQueries.detail(1);
+    const deliver = vi.fn<(snapshot: unknown, urgent: boolean) => void>();
+
+    client[INTERNAL].observe(entry, {
+      deliver,
+      receive: vi.fn<() => void>(),
+      staleTime: () => {
+        return 0;
+      },
+    });
+
+    const first = client.query(entry);
+    calls[0]?.reject(new Error("initial failure"));
+    await expect(first).rejects.toThrow("initial failure");
+    await Promise.resolve();
+    expect(deliver).toHaveBeenCalledExactlyOnceWith(expect.anything(), false);
+
+    client.set(entry, todo(1, "Recovered"));
+    await Promise.resolve();
+
+    const refetch = client.query(entry);
+    calls[1]?.reject(new Error("refetch failure"));
+    await expect(refetch).rejects.toThrow("refetch failure");
+    await Promise.resolve();
+    expect(
+      deliver.mock.calls.map(([, urgent]) => {
+        return urgent;
+      })
+    ).toStrictEqual([false, false]);
+  });
+});
+
+describe("fetching notification channel", () => {
+  it("stops notifying a fetching observer after unsubscribe, including a pending batched notification", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    const entry = todoQueries.detail(1);
+    const deliver1 = vi.fn<(fetching: boolean, urgent: boolean) => void>();
+    const deliver2 = vi.fn<(fetching: boolean, urgent: boolean) => void>();
+
+    const unobserve1 = client[INTERNAL].observeFetching({ scope: entry, deliver: deliver1 });
+    const unobserve2 = client[INTERNAL].observeFetching({ scope: entry, deliver: deliver2 });
+
+    const first = client.query(entry);
+    unobserve1();
+    await Promise.resolve();
+
+    expect(deliver1).not.toHaveBeenCalled();
+    expect(deliver2).toHaveBeenCalledExactlyOnceWith(true, true);
+
+    calls[0]?.resolve(todo(1));
+    await first;
+    await Promise.resolve();
+
+    expect(deliver2).toHaveBeenCalledTimes(2);
+    expect(deliver2).toHaveBeenLastCalledWith(false, false);
+
+    unobserve2();
+    const second = client.query(entry);
+    await Promise.resolve();
+    expect(deliver2).toHaveBeenCalledTimes(2);
+
+    calls[1]?.resolve(todo(1, "Updated"));
+    await second;
+  });
+
+  it("does not notify fetching observers when set or remove touches an entry that is not fetching", async () => {
+    const todoQueries = defineQueries("todos", { detail: fetchTodo });
+    const client = createTestClient();
+    const entry = todoQueries.detail(1);
+    const deliver = vi.fn<(fetching: boolean, urgent: boolean) => void>();
+
+    client[INTERNAL].observeFetching({ scope: entry, deliver });
+
+    client.set(entry, todo(1, "Idle"));
+    await Promise.resolve();
+    expect(deliver).not.toHaveBeenCalled();
+
+    client.remove(entry);
+    await Promise.resolve();
+    expect(deliver).not.toHaveBeenCalled();
   });
 });

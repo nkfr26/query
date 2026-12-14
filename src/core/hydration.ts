@@ -49,19 +49,16 @@ export function hydrate(client: QueryClient, dehydratedState: DehydratedState): 
 
     if (current?.kind !== "data" || current.at < at) {
       const previous = current?.kind === "data" ? current.data : undefined;
+      const next = freezeInDevelopment(replaceEqualDeep(previous, data));
 
-      const settled = {
-        kind: "data",
-        data: freezeInDevelopment(replaceEqualDeep(previous, data)),
-        at,
-      } as const;
+      const settled = { kind: "data", data: next, at } as const;
 
       if (query === undefined) {
         holdUntilRead(received, key, settled, delay);
       } else {
         query.settled = settled;
         query.invalidated = false;
-        changed(query);
+        changed(query, !Object.is(previous, next));
       }
     }
   }

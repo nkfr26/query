@@ -1,10 +1,18 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { startTransition, Suspense, useLayoutEffect, useState, useTransition } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { ErrorBoundary } from "react-error-boundary";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
+import {
+  defineQueries,
+  QueryProvider,
+  useIsFetching,
+  useQueries,
+  useQuery,
+} from "../../src/index.ts";
 import type { QueryClient, QueryEntry, QueryResult } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { CommitLog, mount } from "../support/mount.tsx";
@@ -31,7 +39,8 @@ function DataWithAction({
   readonly entry: Parameters<typeof useQuery<string>>[0];
   readonly action: Promise<undefined>;
 }) {
-  const { data, isFetching } = useQuery(entry);
+  const { data } = useQuery(entry);
+  const isFetching = useIsFetching(entry);
   const [isPending, startUpload] = useTransition();
 
   return (
@@ -79,8 +88,8 @@ function BusyRenderFor20ms() {
   return null;
 }
 
-function textOf(result: QueryResult<string>): string {
-  return `${result.data} ${result.isFetching ? "fetching" : "idle"}`;
+function textOf(result: QueryResult<string>, isFetching: boolean): string {
+  return `${result.data} ${isFetching ? "fetching" : "idle"}`;
 }
 
 function Letters({
@@ -91,11 +100,13 @@ function Letters({
   readonly two: QueryEntry<string>;
 }) {
   const [left, right] = useQueries([one, two]);
+  const leftFetching = useIsFetching(one);
+  const rightFetching = useIsFetching(two);
 
   return (
     <>
-      <p>{textOf(left)}</p>
-      <p>{textOf(right)}</p>
+      <p>{textOf(left, leftFetching)}</p>
+      <p>{textOf(right, rightFetching)}</p>
     </>
   );
 }
@@ -474,9 +485,24 @@ describe("delivering cache changes", () => {
     actions.add(action.resolve);
 
     function Status() {
-      const { data, isFetching } = useQuery(letters.letter(1));
+      const entry = letters.letter(1);
+      const { data } = useQuery(entry);
+      const isFetching = useIsFetching(entry);
+      const [renders, setRenders] = useState(0);
 
-      return <p>{`data=${data} fetching=${isFetching}`}</p>;
+      return (
+        <>
+          <p>{`data=${data} fetching=${isFetching}`}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setRenders(renders + 1);
+            }}
+          >
+            {`render=${renders}`}
+          </button>
+        </>
+      );
     }
 
     function UploadButton() {
@@ -508,11 +534,11 @@ describe("delivering cache changes", () => {
     );
 
     await vi.waitFor(() => {
-      expect(log.at(-1)).toBe("data=A fetching=false | pending=false");
+      expect(log.at(-1)).toBe("data=A fetching=false | render=0 | pending=false");
     });
-    container.querySelector("button")?.click();
+    container.querySelectorAll("button")[1]?.click();
     await vi.waitFor(() => {
-      expect(log.at(-1)).toBe("data=A fetching=false | pending=true");
+      expect(log.at(-1)).toBe("data=A fetching=false | render=0 | pending=true");
     });
     client.clear();
     await vi.waitFor(() => {
@@ -522,14 +548,14 @@ describe("delivering cache changes", () => {
     await sleep(20);
     void client.invalidate(letters.letter(1));
     await vi.waitFor(() => {
-      expect(log.at(-1)).toBe("data=B fetching=true | pending=true");
+      expect(log.at(-1)).toBe("data=B fetching=true | render=0 | pending=true");
     });
     calls[1]?.resolve("C");
     await sleep(20);
-    void client.invalidate(letters.letter(1));
+    container.querySelectorAll("button")[0]?.click();
 
     await vi.waitFor(() => {
-      expect(log.at(-1)).toBe("data=C fetching=true | pending=true");
+      expect(log.at(-1)).toBe("data=C fetching=true | render=1 | pending=true");
     });
   });
 
@@ -568,7 +594,8 @@ describe("delivering cache changes", () => {
     actions.add(action.resolve);
 
     function LetterStatus() {
-      const { data, isFetching } = useQuery(entry);
+      const { data } = useQuery(entry);
+      const isFetching = useIsFetching(entry);
 
       return <p>{`${data} ${isFetching ? "fetching" : "idle"}`}</p>;
     }
@@ -725,92 +752,271 @@ describe("delivering cache changes", () => {
     }
   );
 
-  it("holds a prior fetch failure when starting to read error during an Action", async () => {
+  it("hydrates useIsFetching without a mismatch even when a fetch is already running on the client", async () => {
     const { calls, letters } = controlledQueries();
-    const client = createTestClient();
+    const serverClient = createTestClient();
+    const browserClient = createTestClient();
     const entry = letters.letter(1);
-    const steady = letters.letter(2);
-    client.set(entry, "A");
-    client.set(steady, "Z");
-    const action = Promise.withResolvers<undefined>();
-    actions.add(action.resolve);
 
-    function Reader({ readError }: { readonly readError: boolean }) {
-      const [result, other] = useQueries([entry, steady]);
-
-      return (
-        <>
-          <p>
-            {readError
-              ? `data=${result.data} error=${result.error instanceof Error ? result.error.message : String(result.error)}`
-              : `data=${result.data}`}
-          </p>
-          <p>{other.data}</p>
-        </>
-      );
+    function Indicator() {
+      return <p>{useIsFetching(entry) ? "fetching" : "idle"}</p>;
     }
 
-    function Screen() {
-      const [readError, setReadError] = useState(false);
-      const [, startUpload] = useTransition();
+    const serverFetch = serverClient.query(entry).catch(() => {});
+
+    const html = renderToString(
+      <QueryProvider client={serverClient}>
+        <Indicator />
+      </QueryProvider>
+    );
+
+    expect(html).toBe("<p>idle</p>");
+    serverClient.clear();
+    await serverFetch;
+
+    const browserFetch = browserClient.query(entry).catch(() => {});
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.append(container);
+    const onRecoverableError = vi.fn<() => void>();
+
+    const root = hydrateRoot(
+      container,
+      <QueryProvider client={browserClient}>
+        <Indicator />
+      </QueryProvider>,
+      { onRecoverableError }
+    );
+
+    try {
+      await vi.waitFor(() => {
+        expect(container.textContent).toBe("fetching");
+      });
+
+      expect(onRecoverableError).not.toHaveBeenCalled();
+
+      calls.at(-1)?.resolve("A");
+      await browserFetch;
+
+      await vi.waitFor(() => {
+        expect(container.textContent).toBe("idle");
+      });
+    } finally {
+      root.unmount();
+      container.remove();
+      browserClient.clear();
+    }
+  });
+
+  it("turns useIsFetching false at once during an Action when clear() runs between render and mount", async () => {
+    const { letters } = controlledQueries();
+    const client = createTestClient();
+    const entry = letters.letter(1);
+    const action = Promise.withResolvers<undefined>();
+    actions.add(action.resolve);
+    const pendingFetch = client.query(entry).catch(() => {});
+
+    function Indicator() {
+      return <p>{useIsFetching(entry) ? "fetching" : "idle"}</p>;
+    }
+
+    function ClearBeforeEffect() {
+      useLayoutEffect(() => {
+        client.clear();
+      }, []);
+
+      return null;
+    }
+
+    function App() {
+      const [show, setShow] = useState(false);
+      const [isPending, startAction] = useTransition();
 
       return (
         <>
-          <Suspense fallback={<p>loading</p>}>
-            <Reader readError={readError} />
-          </Suspense>
+          <span>{isPending ? "pending" : "done"}</span>
           <button
             type="button"
             onClick={() => {
-              startUpload(async () => {
+              startAction(async () => {
                 await action.promise;
               });
             }}
           >
-            upload
+            start
           </button>
           <button
             type="button"
             onClick={() => {
-              setReadError(true);
+              setShow(true);
             }}
           >
-            error
+            mount
           </button>
+          {show ? (
+            <>
+              <Indicator />
+              <ClearBeforeEffect />
+            </>
+          ) : null}
         </>
       );
     }
 
     const container = mount(
       <QueryProvider client={client}>
-        <Screen />
+        <App />
       </QueryProvider>
     );
 
-    const shown = () => {
-      return container.querySelector("p")?.textContent;
+    const click = (name: string) => {
+      [...container.querySelectorAll("button")]
+        .find((element) => {
+          return element.textContent === name;
+        })
+        ?.click();
     };
 
     await vi.waitFor(() => {
-      expect(shown()).toBe("data=A");
+      expect(container.querySelector("span")?.textContent).toBe("done");
     });
 
-    const [uploadButton, errorButton] = container.querySelectorAll("button");
-    uploadButton?.click();
-    await sleep(20);
+    click("start");
+    await vi.waitFor(() => {
+      expect(container.querySelector("span")?.textContent).toBe("pending");
+    });
 
-    void client.invalidate(entry);
-    calls.at(-1)?.reject(new Error("offline"));
-    await sleep(20);
-
-    errorButton?.click();
-    await sleep(20);
-    expect(shown()).toBe("data=A error=undefined");
-
-    action.resolve(undefined);
+    click("mount");
 
     await vi.waitFor(() => {
-      expect(shown()).toBe("data=A error=offline");
+      expect(container.querySelector("p")?.textContent).toBe("idle");
+      expect(container.querySelector("span")?.textContent).toBe("pending");
+    });
+
+    action.resolve(undefined);
+    await pendingFetch;
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("span")?.textContent).toBe("done");
+    });
+  });
+
+  it("reads fetching state on the first render when switching from an idle scope to a fetching scope", async () => {
+    const { calls, letters } = controlledQueries();
+    const client = createTestClient();
+    const first = letters.letter(1);
+    const second = letters.letter(2);
+    const secondFetch = client.query(second);
+    const observed: { id: number; fetching: boolean }[] = [];
+
+    function Indicator({ id }: { readonly id: number }) {
+      const fetching = useIsFetching(id === 1 ? first : second);
+      observed.push({ id, fetching });
+
+      return <p>{fetching ? "fetching" : "idle"}</p>;
+    }
+
+    function App() {
+      const [id, setId] = useState(1);
+
+      return (
+        <QueryProvider client={client}>
+          <Indicator id={id} />
+          <button
+            type="button"
+            onClick={() => {
+              setId(2);
+            }}
+          >
+            switch
+          </button>
+        </QueryProvider>
+      );
+    }
+
+    const container = mount(<App />);
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("idle");
+    });
+
+    observed.length = 0;
+    container.querySelector("button")?.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("fetching");
+    });
+
+    expect(observed.length).toBeGreaterThan(0);
+    expect(
+      observed.every((entry) => {
+        return entry.id === 2 && entry.fetching;
+      })
+    ).toBeTruthy();
+
+    calls[0]?.resolve("B");
+    await secondFetch;
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("idle");
+    });
+  });
+
+  it("updates useIsFetching when QueryProvider switches to another QueryClient", async () => {
+    const { calls, letters } = controlledQueries();
+    const clientA = createTestClient();
+    const clientB = createTestClient();
+    const entry = letters.letter(1);
+    const fetchB = clientB.query(entry);
+    const observed: boolean[] = [];
+
+    function Indicator() {
+      const fetching = useIsFetching(entry);
+      observed.push(fetching);
+
+      return <p>{fetching ? "fetching" : "idle"}</p>;
+    }
+
+    function App() {
+      const [useB, setUseB] = useState(false);
+
+      return (
+        <QueryProvider client={useB ? clientB : clientA}>
+          <Indicator />
+          <button
+            type="button"
+            onClick={() => {
+              setUseB(true);
+            }}
+          >
+            switch
+          </button>
+        </QueryProvider>
+      );
+    }
+
+    const container = mount(<App />);
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("idle");
+    });
+
+    observed.length = 0;
+    container.querySelector("button")?.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("fetching");
+    });
+
+    expect(observed.length).toBeGreaterThan(0);
+    expect(observed.every(Boolean)).toBeTruthy();
+
+    calls[0]?.resolve("B");
+    await fetchB;
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("idle");
     });
   });
 });

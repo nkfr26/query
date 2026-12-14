@@ -324,11 +324,13 @@ prefetch のコメントは TanStack の [Prefetching & Router Integration] の�
 
 ### データを読む
 
-`useQuery` は Suspense 前提で、データがない間は suspend する。描画された時点で `data` は必ずある。
+`useQuery` は Suspense 前提で、データがない間は suspend する。描画された時点で `data` は必ずある。取得中かどうかは別のフック `useIsFetching` で読む。`useIsFetching` はスコープを渡すとその範囲のエントリのどれかが取得中かどうかを、引数を省くとキャッシュ全体で取得中のエントリがあるかどうかを `boolean` で返す。
 
 ```tsx
 function TodoPage({ todoId }: { todoId: number }) {
-  const { data: todo, isFetching } = useQuery(todoQueries.detail(todoId));
+  const detail = todoQueries.detail(todoId);
+  const { data: todo } = useQuery(detail);
+  const isFetching = useIsFetching(detail);
 
   return (
     <article>
@@ -348,22 +350,7 @@ const [{ data: todo }, { data: labels }] = useQueries([
 ]);
 ```
 
-画面ごとのオプションは TanStack の `queryOptions` と同じく、エントリをスプレッドして書く。`select` を書くと、コンポーネントは取り出した値が変わったときだけ再描画する。
-
-```tsx
-function TodoTitle({ todoId }: { todoId: number }) {
-  const { data: title } = useQuery({
-    ...todoQueries.detail(todoId),
-    select: (todo) => {
-      return todo.title;
-    },
-  });
-
-  return <h1>{title}</h1>;
-}
-```
-
-画面ごとに `staleTime` を上書きできる。例: フォームの編集中は再取得しない。
+画面ごとのオプションは TanStack の `queryOptions` と同じく、エントリをスプレッドして書く。例: フォームの編集中は `staleTime: Infinity` にして再取得しない。
 
 ```tsx
 function EditTodoPage({ todoId }: { todoId: number }) {
@@ -781,7 +768,7 @@ todoQueries                       ← 根 (名前空間)
   - TanStack の `exact` は持たない。データを持つのは葉のエントリだけで、エントリは `input` 全体で比べる。そのため、範囲を指すスコープと1件を指すスコープが重ならない。名前空間や定義に `exact` を付けても何にも一致せず、エントリに付けても結果は変わらない
     - TanStack で `exact` が要るのは、アプリが書くキーを前方一致で比べるため。`['todos']` のように、範囲でもありデータでもあるキーがある。オブジェクトは部分一致で比べ、`{ type: 'done' }` は `{ type: 'done', page: 2 }` に一致する
 - 受け取れる階層は API ごとに決める
-  - `client.invalidate` と、`defineMutation` の `invalidates` は、すべての階層を受け取る。`client.invalidate` は、引数がなければすべてのエントリを対象にする
+  - `client.invalidate`、`useIsFetching`、`defineMutation` の `invalidates` は、すべての階層を受け取る。`client.invalidate` と `useIsFetching` は、引数がなければすべてのエントリを対象にする
   - `client.get` と `client.set` は定義とエントリだけを受け取る。名前空間は配下のデータ型がばらばらで、型を付けられないため。`updates` と `optimistic` の `set` も同じ
   - `client.query`、`useQuery`、`useQueries` は、エントリだけを受け取る。`client.remove` と `updates` の `remove` も同じ (キャッシュを消す操作の節)
 - `client.invalidate` に定義を渡したときは、第2引数の `predicate` で、`input` の値から対象を選べる。TanStack の `predicate` に当たる。例: TanStack のドキュメントにある、`version` が 10 以上のものを invalidate する例は、`client.invalidate(definition, { predicate: ({ input }) => input.version >= 10 })` と書く
@@ -812,7 +799,7 @@ todoQueries                       ← 根 (名前空間)
   - 名前で比べるのは、サーバーとブラウザで同じ文字列を作るため (SSR の節)。定義のオブジェクトはサーバーとブラウザで別のものになるので、比べる材料にできない
 - エントリは TanStack の `queryOptions` の戻り値と同じく、オプションのオブジェクトにする。画面ごとのオプションはエントリをスプレッドして書く。例: `useQuery({ ...entry, staleTime: Infinity })` ([TkDodo #31])
   - `useQuery` と `client.query` はTanStack と同じくオブジェクト1つを受け取る。定義の値と画面ごとの値のどちらを使うかは、スプレッドの順番で決まる
-  - エントリはキャッシュのどこを指すかを、表に出ない symbol のキーに持つ。スプレッドしてもこのキーは消えず、データの型も残る。そのため、`select` の引数の型も推論される
+  - エントリはキャッシュのどこを指すかを、表に出ない symbol のキーに持つ。スプレッドしてもこのキーは消えず、データの型も残る
   - エントリのプロパティにする定義の値は、画面ごとに変えてよい `staleTime` だけにする。`fn`、`gcTime`、`initialPageParam`、`getNextPageParam` はエントリに1つしか効かないので、プロパティにしない
   - 打ち間違いや `gcTime` のように、受け付けないプロパティを書くと型エラーになる。エントリをスプレッドしていないオブジェクトも型エラーになる
 - `scope` がどのクエリを指すかは、`scope` のプロパティではなく別の関数 `describeScope` で読み出す。ログ、エラー監視、devtools で使う
@@ -838,7 +825,6 @@ todoQueries                       ← 根 (名前空間)
 | --- | --- | --- |
 | クエリの `fn` | `input` | `(input, { signal, client, pageParam })` |
 | ミューテーションの `fn` | `input` | `(input)` |
-| `select` | `data` | `(data)` |
 | `queries.onError` | `error` | `(error, { entry, hasData })` |
 | `toError` | `error` | `(error)` |
 | `set` の updater | `old` | `(old, { input })` |
@@ -866,7 +852,7 @@ todoQueries                       ← 根 (名前空間)
   | ページ数が決まった一覧 | `lastPageParam`               |
   - TanStack は4つの値を `(lastPage, allPages, lastPageParam, allPageParams)` の位置で受け取る。そのため、ページ番号の方式では `(lastPage, _allPages, lastPageParam)` と書く。この設計では `({ lastPage, lastPageParam })` で済む
   - TanStack と同じつもりで `(lastPage) => lastPage.nextCursor` と書くと、`nextCursor` がないという型エラーになる
-  - 名前は TanStack の引数名と同じにする。`lastPage` などの名前を付け直す場面はないので、位置で受け取る利点もない。位置で受け取る利点は`select: (todo) => ...` のように値の意味に合った名前を付けられることだけ
+  - 名前は TanStack の引数名と同じにする。`lastPage` などの名前を付け直す場面はないので、位置で受け取る利点もない。位置で受け取る利点は `set` の updater (`(old) => ...`) のように値の意味に合った名前を付けられることだけ
 - `context` を最後に置く点は TanStack と同じ。TanStack も`context` とアプリの値を両方受け取る関数では `context` を最後に置く。例: `mutationFn(variables, context)`、`onSuccess(data, variables, onMutateResult, context)`
   - TanStack の `queryFn` が `context` だけを受け取るのは、`input` に当たる引数がないため。TanStack では、値はキーとクロージャから来る
   - Solid Router の `query` は呼び出しの引数をそのまま受け取る。`context` は持たない
@@ -901,8 +887,8 @@ todoQueries                       ← 根 (名前空間)
   - 分けておけば、クエリとミューテーションの両方に効き、意味や既定値が違う設定も同じ名前で足せる。例: TanStack の `retry` の既定値は、クエリでは3回、ミューテーションでは0回。この設計は再試行を持たない (取得の節)
   - TanStack も `defaultOptions: { queries, mutations }` と種類ごとに分ける。`defaultOptions` という名前は使わない。`queries` には `refetchOnWindowFocus` と `refetchOnReconnect` のように、クライアント全体にしか書けず、既定値にならない設定も入るため
 - クエリの `fn`、`initialPageParam`、`getNextPageParam` と、ミューテーションの `fn`、`invalidates`、`updates`、`awaits` は、定義の中身なので、定義にだけ書く
-- 画面や呼び出しの都合で決まる値は、その場所にだけ書く。`select` は画面ごとにだけ書く。`predicate`、ミューテーションの `input` と `optimistic` は、呼び出しごとにだけ書く
-  - `select` を定義に置かない理由は再描画を減らす仕組みの節に、`optimistic` を呼び出し側に置く理由は楽観的更新の節に書く
+- 呼び出しの都合で決まる値は、呼び出しごとにだけ書く。`predicate`、ミューテーションの `input` と `optimistic` が当たる
+  - `optimistic` を呼び出し側に置く理由は楽観的更新の節に書く
 - 設定は効く単位の場所と、それより広い場所に書ける。より具体的な場所が優先する。優先する順は画面ごとや呼び出しごとの値、定義、クライアント全体になる
   | 設定 | 効く単位 | クライアント全体 (環境) | 定義 (データの性質) | 画面ごとと呼び出しごと (画面や呼び出しの都合) |
   | --- | --- | --- | --- | --- |
@@ -922,7 +908,7 @@ todoQueries                       ← 根 (名前空間)
   - フォーカスや再接続での再取得を画面ごとに止めるときは、`staleTime: Infinity` を書く。定義では `staleTime` を長くして間隔を空ける。定義の `staleTime: Infinity` はミューテーションの後の既定の invalidate からも外れる (ミューテーションの節)
   - [TkDodo #10] も、再取得のフラグを切るのは意味があると分かっている場面だけにし、たいていは `staleTime` の調整で足りるとしている
   - loader を使わない場合、「表示したときは取るが、タブに戻ったときは取らない」は書けない。`staleTime` は、表示したときとタブに戻ったときに同じ値で効くため。loader を使う場合は、loader で `client.query({ ...entry, staleTime: 0 })` を呼んで毎回取得し、画面では `staleTime: Infinity` にすれば書ける
-- 書けない場所に書くと型エラーになる。例: 定義に `select` を書く、画面ごとに `gcTime` を書く、`client.query` に `select` を渡す
+- 書けない場所に書くと型エラーになる。例: 画面ごとに `gcTime` を書く、`useQuery` や `client.query` に受け付けないプロパティを渡す
 - 既定値は TanStack と同じにする。ただし、再試行は持たない (取得の節)
   | 項目                                         | 既定値                                   |
   | -------------------------------------------- | ---------------------------------------- |
@@ -942,7 +928,7 @@ todoQueries                       ← 根 (名前空間)
   - `fn` が `undefined` を返したら、失敗として扱う (TanStack と同じ)。キャッシュでは、`undefined` が「データがない」を表す。データがないことを返すときは `null` を使う
   - `fn` が `AsyncIterable` を返し、届いた分から表示するストリーミングのクエリは持たない。TanStack v6 で stable になる `streamedQuery` に当たる。`fn` の promise が解決するまで何も表示できないので、AI の返答のように少しずつ届くデータを、届いた分から表示する画面は書けない
 - 失敗した取得もミューテーションも、ライブラリは再試行しない。TanStack の `retry` に当たるものは持たず、再試行は通信層に任せる。401 を通信層で扱うのと同じ方針にする (ミューテーションのエラーの節)
-  - これがなくて書けない場面はない。通信層で再試行しても、ライブラリには時間のかかる1回の取得に見えるので、suspend、`isFetching`、`queries.onError` の動きは変わらない
+  - これがなくて書けない場面はない。通信層で再試行しても、ライブラリには時間のかかる1回の取得に見えるので、suspend、`useIsFetching`、`queries.onError` の動きは変わらない
   - ky は既定で、GET などが 408、413、429、5xx で失敗したときに2回まで再試行し、`Retry-After` も見る。ライブラリでも再試行すると回数が重なる。TanStack の既定の3回と ky の2回が重なると、1回の取得で最大12回のリクエストになる
   - 通信層はステータスコードを見て再試行する失敗を選べる。TanStack の既定の再試行はエラーの中身を見ないので、404 や 403 も再試行する。待ち時間は1秒、2秒、4秒と続き、失敗の確定まで約7秒かかる。その間 Suspense の fallback が出続ける
   - POST などを送るミューテーションは、再試行すると二重に送ることになる。ky が POST と PATCH を既定で再試行しないのも同じ理由
@@ -984,18 +970,25 @@ todoQueries                       ← 根 (名前空間)
 
 ### キャッシュの変更の届け方
 
-- 各 `useQuery` はエントリの状態を React の state に持つ。クライアントはキャッシュの変更を `startTransition` の中でその state に書く。キャッシュの変更の購読には `useSyncExternalStore` を使わない
+- クライアントから React 層への通知はデータの変更 (`useQuery` と `useQueries`) と取得中かどうかの変化 (`useIsFetching`) の2つの経路に分ける。どちらのフックも購読した値を React の state に持ち、通常の変更は `startTransition` の中で書き込む。キャッシュの変更の購読には `useSyncExternalStore` を使わない
   - `useSyncExternalStore` の更新は transition に参加できず、常に同期で描画される。[React Labs (2025-04)] の記事は、`useSyncExternalStore` を使うと transition などの並行機能から外れ、表示中の内容が Suspense の fallback に置き換わると書いている
   - state に書けば、キャッシュの変更は React の state の更新と同じに扱われる。Action の中で起きた変更は、その Action が終わるのと同時に画面に出る。楽観的更新に使う `useOptimistic` は、この形を前提にしている (楽観的更新の節)
-  - 外部のストアを transition に参加させる React の API (React Labs の Concurrent Stores) は、まだ使えないので前提にしない
-- 実行中の Action があると、キャッシュの変更は、実行中の Action がすべて終わるまで画面に出ない。React が実行中の transition をまとめて扱うため (react.dev の `useTransition` の注意書き)
+  - 外部のストアを transition に参加させる React の API (Concurrent Stores) は安定版に入っていないため、現行の安定版 React 上で動く構成を採る。データと取得状態を別経路・別フックに分けておくと、将来 Concurrent Stores が安定版に入ったときに公開 API を変えずに内部だけ置き換えられる (`CONCURRENT_STORES.md`)
+- 実行中の Action があると、transition の中で届けた変更は、実行中の Action がすべて終わるまで画面に出ない。React が実行中の transition をまとめて扱うため (react.dev の `useTransition` の注意書き)
   - 例: 長いアップロードを Action で送っている間は、ほかのクエリの再取得の結果も画面に出ない
   - ミューテーションを同時に行っても、表示が古い値に戻らないのは、この性質のため (楽観的更新の節)
-- 次の2つは transition の外で届ける
-  - 取得が始まったこと。`isFetching` が true になる。Action の実行中でも、取得中であることをすぐ示すため。取得が終わったことは、結果と一緒に transition の中で届ける
-  - `client.clear()` でデータを消したこと。transition の中で届けると、React は再取得が終わるまで、消す前の内容を表示し続ける。消したデータを残さないため、すぐに suspend させる
-- `useQuery` はキャッシュの最新の値から表示を始める。最初の描画からマウントまでの間にキャッシュが変わった場合も、マウントしたときに届けて取りこぼさない。届け方は上と同じで、取得の開始と `clear()` は transition の外、それ以外は transition の中で届ける
-  - 例: Action の実行中に、古いエントリを表示するコンポーネントを2つ同時にマウントする。1つ目はマウントしたときに再取得を始める。2つ目は描画の後に始まったこの取得をマウントしたときに受け取り、Action の終わりを待たずに `isFetching` が true になる
+- `useQuery` と `useQueries` に届く変更は次の規則で扱う
+  - データが変わったときだけ `startTransition` の中で届ける。構造共有で `data` が前と同じオブジェクトのままの書き込み、データがある状態での再取得の失敗、取得の開始、`remove` では通知しない
+  - `client.clear()` でデータを消したことだけは transition の外で届ける。transition の中で届けると、React は再取得が終わるまで消す前の内容を表示し続けるため、消したデータを残さないようすぐに suspend させる
+- `useIsFetching` は対象スコープに取得中のエントリがあるかどうか (`boolean`) を購読し、次の規則で扱う
+  - 取得が始まって `false` から `true` に変わるときと、`client.clear()` で実行中の取得が中断されて `false` に変わるときは、transition の外で届ける。Action の実行中でも取得中であることをすぐ示し、`clear()` の後には取得中の表示を残さないため
+  - 通常の取得の終了 (取得の完了、`set` や `remove` による中断) で `true` から `false` に変わるときは、`startTransition` の中で届ける。新しいデータの表示や Action の完了と同じ描画で取得中の表示を消すため
+  - `useIsFetching` は受動的な購読であり、suspend せず、取得を始めない。エントリを表示中とはみなさないため、GC を止めず、invalidate やフォーカス・再接続による再取得の対象にもしない
+  - サーバーでの描画ではハイドレーションの食い違いを防ぐため常に `false` を返す
+- `useQuery`、`useQueries`、`useIsFetching` はいずれも描画時点のキャッシュの最新の値から表示を始める。最初の描画からマウントまでの間にキャッシュが変わった場合も、マウントしたときに同じ規則で届けて取りこぼさない
+  - `useQuery` と `useQueries` では、`clear()` が起きていれば transition の外、それ以外のデータ変更は transition の中で届ける
+  - `useIsFetching` では、`true` への変化と `clear()` を伴う変化は transition の外、通常の `false` への変化は transition の中で届ける
+  - 例: Action の実行中に、古いエントリを表示する `useQuery` と同じエントリを見る `useIsFetching` を同時にマウントする。`useQuery` がマウントしたときに再取得を始めると、`useIsFetching` は描画の後に始まったこの取得をマウントしたときに受け取り、Action の終わりを待たずに `true` になる
 - 移行の待機中にデータが消えたエントリがある場合は、消えたデータをコミットせず描画し直して再取得を待つ
   - 兄弟コンポーネントや `useQueries` のうち、1つ目がキャッシュのデータで描画された後、別のエントリの取得を transition で待っている間に1つ目のデータが消えることがある (`client.remove` や `client.clear`)。そのままコミットすると消えたデータが画面に出た直後に Suspense の fallback に置き換わるため、コミット前にデータの有無を確かめ、消えていれば transition のまま描画し直して再取得を待つ
   - この確認には購読しない `useSyncExternalStore` を使う。値の変更ではなくデータの有無だけを見るので、通常の再取得や Action の実行中には反応しない
@@ -1088,7 +1081,7 @@ todoQueries                       ← 根 (名前空間)
   - 消したことは transition の外で届ける (キャッシュの変更の届け方の節)。そのため、消えたエントリを表示しているコンポーネントは、すぐに suspend して再取得する
   - ログアウトでは画面を切り替えてから `clear()` する。`clear()` の代わりに、ページを読み込み直してもよい
   - 楽観的な値を持つ `useQuery` は、再取得が終わっても、実行中の Action がすべて終わるまで fallback を表示する。画面を切り替えてから `clear()` すれば、消えたエントリを表示するコンポーネントがないので起きない
-    - 例外として、その間にコンポーネントが transition の外で描画し直されると、Action の途中でもキャッシュのデータを表示する。例: 親の state の変更、取得の開始。`clear()` でデータが消えたコンポーネントは、新しく表示したコンポーネントと同じく、描画のたびにキャッシュの最新の値を読むため (キャッシュの変更の届け方の節)。`clear()` の前に始まったミューテーションの楽観的な値は当てない
+    - 例外として、その間にコンポーネントが transition の外で描画し直されると、Action の途中でもキャッシュのデータを表示する。例: 親の state の変更。`clear()` でデータが消えたコンポーネントは、新しく表示したコンポーネントと同じく、描画のたびにキャッシュの最新の値を読むため (キャッシュの変更の届け方の節)。`clear()` の前に始まったミューテーションの楽観的な値は当てない
       - React Compiler を使うアプリでは、親の state が変わっても、props の変わらない子は描画し直されない。親の state の変更でこの例外が起きるのは、子の props が変わる場合だけ
     - 楽観的な値がない `useQuery` も、`react` から import した `startTransition` で始めた Action の実行中は、Action が終わるまで fallback を表示する。`useTransition` の `startTransition` で始めた Action では、再取得が終わると、Action の実行中でもデータを表示する
 - `clear()` の前に始まった取得とミューテーションは、`clear()` の後のキャッシュを変えない。変えると、`clear()` の後のキャッシュに、ログアウトの前のユーザーのデータが混ざる
@@ -1105,7 +1098,7 @@ todoQueries                       ← 根 (名前空間)
 - キャッシュに入ったデータは、ライブラリもアプリも書き換えない。変えるときは、新しいオブジェクトを作って書く。`set` の updater と `optimistic` の updater も、`old` を書き換えずに新しい値を返す
   - 次の仕組みがこの前提に頼る
     - 構造共有。中身の変わらない部分に前のオブジェクトを使い回すので、書き換えると、そのオブジェクトを使うすべての場所が変わる (再描画を減らす仕組みの節)
-    - `select` と使われたプロパティの追跡。前の値と比べて再描画するかを決めるので、書き換えた値は変化として見えない (再描画を減らす仕組みの節)
+    - データの変更通知。構造共有の結果が前と同じオブジェクトなら `useQuery` に通知しないため、書き換えた値は変化として見えない (再描画を減らす仕組みの節)
     - `confirmed` との比較。オブジェクトが同じかどうかで、未確定かどうかを判断する (楽観的更新の節)
   - 書き換えても例外は出ない。同じエントリを表示している別の部品にも、次に描画したときに書き換えが出る。再描画の判断と未確定の印は、書き換えを変化とみなさない
     - React Compiler を使うアプリでは、次に描画しても書き換えが出ない部分がある。Compiler は、オブジェクトが前と同じなら、そのオブジェクトから作った前の結果を使うため (React Compiler の節)
@@ -1122,54 +1115,43 @@ todoQueries                       ← 根 (名前空間)
 
 - 構造共有は常に有効にする (TanStack と同じ)。再取得の結果のうち中身が変わっていない部分は、前のオブジェクトを使い回す
   - `set` で書いた値にもかける (TanStack と同じ)。`updates` で一覧を丸ごと書いても、変わっていない項目は前のオブジェクトのままになる。その代わり、`client.get()` は `set` に渡したオブジェクトそのものを返すとは限らない
+  - 構造共有の結果が前の `data` と同じオブジェクト (`Object.is`) であれば、クライアントは `useQuery` と `useQueries` の購読者へ通知しない。中身が変わっていない再取得ではコンポーネントは再描画されない
   - 使い回せるのは普通のオブジェクトと配列だけ。`Date` などは毎回新しいオブジェクトになる。再描画が増えるだけで、表示は正しい
   - 入れ子が 500 段より深い部分は比べずに、新しいデータをそのまま使う (TanStack と同じ)。比べる処理は入れ子を1段ずつたどるので、上限がないと深いデータでスタックがあふれる
   - 構造共有を切る `structuralSharing: false` は持たない。そのため、レスポンスが大きく、比べる処理で遅くなる場合も切れない。TanStack のドキュメントも切る場面としてこの場合を挙げている
-- 使われたプロパティの追跡は常に有効にする (TanStack v4 以降の既定と同じ)。`useQuery` の戻り値は getter で返し、描画中に読まれたプロパティが変わったときだけ再描画する
-  - 例: `data` だけを読むコンポーネントは再取得のたびに変わる `isFetching` では再描画されない
-  - 次の3つのコンポーネントは、読んでいる値が変わらないまま、もう1回描画することがある。表示は正しい
+- 購読する状態ごとにフックと通知経路を分ける。`useQuery` は `{ data, confirmed }` (無限スクロールでは `fetchNextPage` と `hasNextPage` も) を普通のオブジェクトとして返し、getter によるプロパティ追跡は持たない
+  - 取得中かどうかは `useIsFetching(scope?)` に分けている。取得のたびに変わる状態とデータ本体を別フック・別経路にすることで、データだけを読むコンポーネントは取得の開始・終了や再取得の失敗では再描画されず、getter による追跡も要らない
+  - 将来の Concurrent Stores ([React PR #38728]) でも、セレクタや getter 追跡ではなくストアの分割と `use(store)` による購読が前提であり、`flushSync` は同じストア内の保留中の transition もフラッシュする。データと取得状態を別フック・別経路に分けておけば、公開 API を変えずにそのまま置き換えられる (`CONCURRENT_STORES.md`)
+  - 次の3つのコンポーネントは、`data` が変わらないまま、もう1回描画することがある。表示は正しい
     - エントリを切り替えたコンポーネント。state が新しいエントリに追いつくときに描画する
     - Action の実行中に `clear()` の後で表示し直したコンポーネント。Action が止めた state が追いつくときに描画する
-    - Action の実行中に、読んでいる値が変わってから元に戻ったコンポーネント。React は Action が止めた更新を Action の終わりにまとめて当てるので、Action が終わるときに state が変わり、描画する
-  - コンポーネントが読んでいないプロパティの変更は、state に届かない。そのため、それまで読んでいなかったプロパティを読み始めた描画は、state にある古い値を表示する。その描画をコミットした直後に、そのプロパティの最新の値を、ほかの変更と同じ届け方で届け直す (キャッシュの変更の届け方の節)
-    - 取得の開始と `clear()` は transition の外で届けるので、画面が描かれる前に新しい値になる。それ以外の変更は transition の中で届けるので、届くまでに画面が描かれると、古い値が一度画面に出る。例: `data` だけを読んでいたコンポーネントが、再取得の失敗の後に `error` を読み始めたとき
-    - TanStack は描画のたびにキャッシュの最新の値から結果を作るので、古い値は出ない。この設計は state に届いた値から結果を作る (キャッシュの変更の届け方の節)
-  - `...rest` で分割代入すると、すべてのプロパティを追跡する。TanStack と同じ
-- `select` は `useQuery({ ...entry, select })` で受け取る。結果が変わったときだけ再描画する
-  - `useMemo` は、再描画の中の計算を省くだけで、再描画そのものは止められない。そのため、`select` の代わりにならない
-  - `select` は、定義 (`defineQueries`) には置かない。何を取り出すかは使うコンポーネントごとに違うため
-  - `select` には楽観的な値を渡す。そうしないと、楽観的更新が `select` した値に反映されない
-  - 結果にも構造共有をかける。複数のプロパティをオブジェクトで返しても、中身が同じなら再描画されない
-  - `confirmed` は `select` の前の値なので、`confirmed` を読むコンポーネントは、エントリのデータが変わるたびに再描画する。`select` で絞った再描画は効かなくなる (楽観的更新の節)
-  - `select` の結果は、データと `select` の関数がどちらも前と同じときだけ使い回す。関数が描画のたびに作り直されると、`select` も描画のたびに呼ばれる。関数の安定化はライブラリでは何もしない。[TkDodo #30] は `useCallback` を勧める。React Compiler を使うアプリでは、Compiler が関数を使い回す (React Compiler の節)
-  - 前の `select` が結果を変えなかった変更は state に届いていないため、`select` を変えた描画は state にある古い値に新しい `select` を当てて表示し、コミット直後にキャッシュの最新の値をほかの変更と同じ届け方で届け直す (読んでいなかったプロパティを読み始めたときと同じ)
-- `useQueries` は `select` と `combine` を持たない
-  - TanStack の `combine` の使い道は2つある。1つ目の「配列の結果を扱いやすい形にまとめる」は要らない。Suspense 前提なので `isPending` をまとめる必要がない。`data` を集めるだけなら、描画の中で `map` すればよい
-  - 2つ目の「複数のクエリにまたがる値で再描画を絞る」は書けない。そのため、複数のエントリから計算した値だけを使う画面も、どれかのエントリのデータが変わるたびに再描画する。計算した値が変わらない場合も同じ
-- fate は宣言したフィールドだけを view で受け取る。Solid は読んだ箇所だけを更新する。どちらも、仕組みとして `select` が要らない。この設計は TanStack と同じくレスポンスを丸ごとキャッシュするので、`select` で絞る
+    - Action の実行中に、`data` が変わってから元に戻ったコンポーネント。React は Action が止めた更新を Action の終わりにまとめて当てるので、Action が終わるときに state が変わり、描画する
+- `useQuery` は `select` を、`useQueries` は `select` と `combine` を持たない
+  - コンポーネントの中で `data` から直接プロパティを取り出し、派生値の計算と再描画の抑制は React Compiler のメモ化に任せる。構造共有で変わっていない部分オブジェクトの参照が保たれるため、React Compiler は必要な部分だけを再計算・再描画する
+  - React Compiler を使わないアプリや、重い派生計算を共有したい場面では、`data` の参照が安定しているため、アプリ側で `useMemo` や `WeakMap` ベースのメモ化を書いて対処する
+  - `select` がなくて書けない場面: React Compiler を使わないアプリで、キャッシュのあるフィールドが変わったときに、別フィールドだけを読むコンポーネント本体の関数実行そのものを止めること (`useMemo` や `WeakMap` は計算を省くが、コンポーネント本体の再実行は止めない)。この設計では React Compiler と小さなコンポーネント分割に任せ、ライブラリの購読を単純に保つ
+  - `useQueries` の `combine` も同じ理由で持たない。Suspense 前提なので `isPending` をまとめる必要がなく、`data` を集めるだけなら描画の中で `map` すればよい
+  - fate は宣言したフィールドだけを view で受け取り、Solid は読んだ箇所だけを更新する。React では Concurrent Stores と React Compiler がその仕組みを受け持つ
 
 ### React Compiler
 
-- アプリが React Compiler を使っても使わなくても、同じに動く。`useQuery` を使うコンポーネントに `"use no memo"` は要らない
+- アプリが React Compiler を使っても使わなくても、同じに動く。`useQuery` や `useIsFetching` を使うコンポーネントに `"use no memo"` は要らない
   - Compiler はコンポーネントとフックを、前の描画と値が同じなら前の結果を使う形に書き換える。値が同じかは、オブジェクトそのものか、描画の中で読むプロパティで比べる
   - Compiler はフックの戻り値と引数を、書き換わらないものとみなす ([Return values and arguments to Hooks are immutable])。同じオブジェクトのまま中身が変わる値を描画の中で読むと、Compiler は値が変わっていないとみなし、前の結果を使い続ける。React のドキュメントはこの性質を interior mutability と呼ぶ ([incompatible-library])
-- `useQuery` と `useQueries` は描画のたびに新しい結果のオブジェクトを返す。結果のプロパティはその描画の時点の値で、後から読んでも変わらない。そのため、Compiler がオブジェクトで比べても、プロパティで比べても、前の結果を使い続けることはない
+- `useQuery` と `useQueries` は getter も内部可変性もない普通の不変オブジェクトを返す。結果のプロパティはその描画の時点の値で、後から読んでも変わらない。そのため、Compiler がオブジェクトで比べても、プロパティで比べても、前の結果を使い続けることはない
   - 結果を丸ごと子のコンポーネントに渡しても、子は新しい値で描画される
-  - 使われたプロパティの追跡 (再描画を減らす仕組みの節) も、Compiler がないときと同じに動く。Compiler は比べるために描画のたびにプロパティを読むため
-  - Compiler はイベントハンドラの中でだけ読むプロパティも、比べるために描画の中で読む ([React #35762])。そのため、そのプロパティも追跡され、変わると再描画する。表示は変わらず、再描画が増えるだけ
-    - [React #35762] は読み込み中に `undefined` になる値のプロパティを Compiler が描画の中で読み、TypeError になる不具合。`useQuery` が描画された時点で `data` は必ずあるので、`data` のプロパティでは起きない
+  - `data` から直接プロパティを取り出す書き方は Compiler と相性がよい。構造共有で変わっていない部分オブジェクトの参照が保たれるため、子コンポーネントや派生計算で前の結果を再利用できる
   - 結果のオブジェクトを `useEffect` の依存配列に入れると、描画のたびに effect が動く。依存配列には分割代入した値を入れる。TanStack Query も結果を描画のたびに作り、ESLint のルール `no-unstable-deps` で、結果を依存配列に入れないよう求める
 - `fetchNextPage` と、`useMutation` の `mutate` と `action` は、同じ関数を返し続ける。`fetchNextPage` はエントリとクライアントが変わるまで、`mutate` と `action` はミューテーションの定義とクライアントが変わるまで同じになる。どれも描画に使う値を返さないので、Compiler が関数を使い回しても、古い値は表示されない
 - クライアント (`useQueryClient()` の戻り値) は、同じオブジェクトのまま中のキャッシュが変わる。クライアントとエントリが同じ間、Compiler は描画の中で呼んだ `client.get` の戻り値を使い回す。そのため、キャッシュが変わっても、最初に読んだ値を表示し続ける。キャッシュの変更に合わせて表示を変える値は `useQuery` で読む
   - Compiler がなくても、描画の中の `client.get` はキャッシュの変更を追わない。ほかの理由で描画し直されたときに読み直すだけ
   - Suspense の fallback の中の pull (Suspense 前提の節) も `client.get` で書ける
   - イベントハンドラ、effect、loader の中で呼ぶクライアントのメソッドは、呼んだ時点のキャッシュを使う。Compiler が関数を使い回しても、関数の中の呼び出しは関数を呼んだときに実行される
-- Compiler は `select` に書いた関数を、閉じ込めた値が変わるまで使い回す。`select` の結果は、データと関数が前と同じ間は使い回す (再描画を減らす仕組みの節)。そのため、`select` はデータか閉じ込めた値が変わったときだけ呼ばれる
-- `useQuery` を包む関数は名前を `use` で始める。始めないと、Compiler はその関数をフックではない関数とみなし、引数が変わらない間は呼び出しを省く。省いた描画では `useQuery` が呼ばれない ([TanStack #9977])
+- `useQuery` や `useIsFetching` を包む関数は名前を `use` で始める。始めないと、Compiler はその関数をフックではない関数とみなし、引数が変わらない間は呼び出しを省く。省いた描画ではフックが呼ばれない ([TanStack #9977])
 - ライブラリは Compiler で事前にコンパイルせずに配る。React のドキュメントは、事前にコンパイルすれば Compiler を使わないアプリでもライブラリのコンポーネントが memo 化されるとして、ライブラリに事前のコンパイルを勧める ([Compiling Libraries])
   - コンパイルしても省ける処理がない。`useQuery` の結果は描画のたびに作るので、Compiler は結果を使い回せない。ライブラリのフックは JSX を返さず、JSX を返すのはアプリの根元に置く `QueryProvider` だけ。アプリのコンポーネントは、アプリの Compiler が memo 化する
-  - `useQuery` は描画の中で、コンポーネントごとに持つ `select` の結果を書き換え、キャッシュの最新の値を読む。どちらも Compiler の前提に合わない。Compiler は state に持つオブジェクトとクライアントから読む値を、書き換わらないものとみなす。別の関数の中で書き換えても、Compiler はその書き換えを変化として扱わない。そのため、コンパイルした `useQuery` は、結果を作る処理がほかの理由で描画のたびに作り直されることに頼って正しく動く
-  - バンドルが大きくなる。Compiler は値を比べて前の結果を使い回す処理を足すため。このライブラリをコンパイルすると、バンドルを minify して gzip にした大きさは、`useQuery` だけを使うアプリで約800バイト (約15%)、ライブラリ全体で約900バイト (約11%) 増える
+  - `useQuery` や `useIsFetching` は描画の中でクライアントからキャッシュの最新の値を読む。Compiler は同じクライアントから読む値を書き換わらないものとみなすため、ライブラリの内部実装をコンパイルする前提に合わない
+  - Compiler が値を比べて前の結果を使い回す処理を足す分だけ、バンドルが大きくなる
   - 事前にコンパイルしないことで書けなくなる場面はない。コンパイルしても `useQuery` の結果は使い回せず、Compiler を使わないアプリで省ける描画もないため
   - React Compiler の作業部会は、アプリは自分のコードだけをコンパイルし、ライブラリのコードはコンパイルしないことを勧める ([React Compiler WG #10])。そのため、ライブラリのコードはコンパイルされない前提で書く
   - TanStack Query も事前にコンパイルしない
@@ -1177,13 +1159,16 @@ todoQueries                       ← 根 (名前空間)
 ### クエリのエラー
 
 - クエリのエラーは変換せず、どの経路でも元のエラー (`unknown`) のまま扱う
-  - 経路は Error Boundary、`client.query()` の reject、`useQuery().error`、`queries.onError` の引数の4つ
+  - 経路は Error Boundary、`client.query()` の reject、`queries.onError` の引数の3つ
   - TanStack、fate、Solid Router は、どれもクエリのエラーを変換しない
 - `useQuery` はデータがないときだけエラーを Error Boundary に投げる (TanStack の `useSuspenseQuery` の既定の `throwOnError` と同じ)
   - この条件はライブラリが決め、変更できない。アプリはエラーをどこで扱うかを Error Boundary の置き場所で決める
-  - データがある状態で再取得に失敗した場合は、古いデータを返し続ける
+  - データがある状態で再取得に失敗した場合は、古いデータを返し続け、`queries.onError` に通知する
   - Action の実行中に transition の外で suspend したコンポーネントは、その取得が失敗すると、Action の実行中でも Error Boundary を表示する。ただし、そのコンポーネントの transition の更新が Action の中で止められているときは、Action が終わるまで表示しない (React の動き)
-- `useQuery` は `{ data, confirmed, error, isFetching }` を返す。無限スクロールのエントリでは `fetchNextPage` と `hasNextPage` も返す。`error` には、再取得の失敗が元のエラーのまま入る。`confirmed` は楽観的更新の節に書く
+- `useQuery` は `{ data, confirmed }` (無限スクロールのエントリでは `fetchNextPage` と `hasNextPage` も) を返し、`error` は含めない。`confirmed` は楽観的更新の節に書く
+  - Suspense 前提では、データがない初回の失敗は Error Boundary に届く。データがある状態での再取得の失敗は、[TkDodo #11] が示すとおり表示中の画面を失わずにトーストなどで知らせる用途が中心であり、`queries.onError` (`hasData: true`) で1か所にまとめられる
+  - `useQuery` の結果に `error` を含めると、`data` が変わっていない再取得失敗でもすべての `useQuery` が再描画される。getter によるプロパティ追跡を持たない設計では、エラーを読まないコンポーネントまで再描画される
+  - `useQuery` に `error` がなくて書けない場面: すでにデータを表示している特定のコンポーネントの中にだけ、直近の再取得エラーのインライン表示を出したい場合。今は `queries.onError` からトーストやアプリ側のストアへ渡して表示する。必要になった場合も、受動的な別フック (例: `useQueryError(entry)`) として後から非破壊で足せる
 - `createQueryClient` の `queries.onError` で、クライアント全体のエラーコールバックを登録できる。TanStack の `QueryCache` の `onError` に当たり、名前も同じにする
   - シグネチャは `(error: unknown, { entry, hasData }) => void`。`entry` は失敗したエントリで、`client.get` や `invalidate` などにそのまま渡せる
   - TanStack の `query` (キャッシュ内の Query オブジェクト) は渡さない。キーや内部状態を公開 API にしないため。同じ名前だと `query.state` のように誤解されるので、名前も `entry` にする
@@ -1321,7 +1306,6 @@ todoQueries                       ← 根 (名前空間)
   - そのエントリにサーバーの値が届いた後に表示した `useQuery` では、ミューテーションの変更は届いた値に入っているので、`confirmed` にも入る。そのため、前から表示しているコンポーネントでは未確定の印が付き、新しく表示したものでは付かない。実行中の Action がすべて終わると揃う (キャッシュの変更の届け方の節)
   - `data` と比べるのは、同じ `useQuery` が返した `confirmed` だけにする。一覧と詳細は別のエントリで、データを別々に持つ。そのため、一覧の todo を詳細の `confirmed` と比べると、確定していても未確定に見えることがある
   - 項目単位の比較は、updater が変えないオブジェクトをそのまま返すことに頼る。`map`、`flatMap`、`filter`、スプレッドで書いた updater は、変えないオブジェクトをそのまま返す。ライブラリは楽観的な値に構造共有をかけず、updater が返したオブジェクトをそのまま `data` にする
-  - `select` を使うと、`confirmed` は `select` の前の値になり、`data` と形が違う。`select` の結果には構造共有がかかるので、行が写しに置き換わることがある。そのため、同じオブジェクトかどうかでは比べられない。id で探して、プロパティを比べる
   - TanStack は別のコンポーネントでは `useMutationState` でミューテーションの `variables` を読む。この設計はミューテーションの状態を読む hook を持たない
   - React のドキュメントと [uhyo「Async React時代の宣言的UI 3」]は、楽観的な値に `sending: true` や `pending: true` の目印を足す。この設計で目印を足すには、データの型にそのプロパティが要る。`confirmed` と比べれば、目印は要らない
 - 追加した todo には仮の id `-1` を入れる。まだサーバーにない todo を、切り替えられないようにするため (API の例の `ToggleTodoButton`)。fate の `insert` の例も仮の id を使う
@@ -1362,9 +1346,6 @@ todoQueries                       ← 根 (名前空間)
 ### アプリが渡した関数の例外
 
 - クエリの `fn`、ミューテーションの `fn`、`toError` が throw したときは、クエリのエラーの節とミューテーションのエラーの節のとおりに扱う
-- `select` が throw したときは、描画中のほかの例外と同じく Error Boundary に届く。`select` を当てないデータはコンポーネントが受け取る値と型が違うので、戻せる既定の動きがない
-  - 再描画するかを決めるときにも、新しいデータで `select` を呼ぶ。そこで throw したら再描画し、描画の中で `select` を呼び直して throw させる。この判断はデータの変更を届ける非同期の処理の中でも行い、Error Boundary はその中の例外を受け取らないため
-  - TanStack Query は `select` の例外を結果の `error` に入れる。この設計では入れない。`error` に入るものはクエリのエラーの節に書く
 - ほかにアプリが渡した関数が throw した場合は、アプリのバグとして扱う。既定の動きに戻し、エラーは `reportError` で報告する。React もError Boundary に届けられないエラーをこの方法で報告する。アプリにバグがあっても、キャッシュと `MutationResult` がサーバーの結果を表すようにするため
   | throw した関数 | 戻る既定の動き |
   | --- | --- |
@@ -1401,7 +1382,7 @@ todoQueries                       ← 根 (名前空間)
     - 再取得だけで終えると、「もっと読む」を押したのにページが増えない。再取得の途中に `fetchNextPage()` を呼んだ場合 (上の規則) と同じ結果にする
     - 再取得が失敗したら、次のページは取らずに終わる。`fetchNextPage()` の promise はその時点で解決する。失敗した再取得を繰り返さないため
   - `getNextPageParam` が `undefined` か `null` を返すと、次のページはないとみなす。TanStack と同じく、`hasNextPage` は false になり、`fetchNextPage()` は何も取得しない
-  - 次のページの取得に失敗しても、すでにページがあるので Error Boundary には送らない。今のページを返し、`error` を付ける
+  - 次のページの取得に失敗しても、すでにページがあるので Error Boundary には送らない。今のページを返し、`queries.onError` に知らせる
     - `fetchNextPage()` の promise も reject しない。`startTransition` に渡した関数が reject した promise を返すと、React が Error Boundary の fallback を表示するため。`client.invalidate()` が reject しないのも同じ理由 (取得の節)
 - 前のページを読む `fetchPreviousPage` は持たない。そのため、途中のページから読み始めて、前後の両方へ読み進める一覧は書けない。TanStack の双方向の一覧に当たる
 - 読むページ数に上限を付ける `maxPages` は持たない。TanStack のドキュメントは、上限が要る場面として、多くのページを読んだときのメモリと、何十ページもある一覧を順に再取得する時間を挙げている。今はミューテーションの `invalidates` で再取得の範囲を狭めるか、`awaits` で待つ範囲から外す (ミューテーションの節)
@@ -1488,7 +1469,7 @@ todoQueries                       ← 根 (名前空間)
   | SSR | サーバーのデータを HTML に差し込む、届いたデータをキャッシュに入れる | `injectQueryData` と `receiveQueryData` |
   - `client.mutate` と `useMutation` は定義の処理を呼ぶだけにする。`clear()` の前に始まったミューテーションがキャッシュを変えない規則 (キャッシュを消す操作の節) は、定義の処理が守る。クライアントは `clear()` を呼んだ回数を数え、定義の処理は始めたときの回数と比べる
   - 楽観的な値を受け取る処理はミューテーションを使わない画面にも入る。ミューテーションを後から読み込んでも、前から表示している `useQuery` に updater を配るため。`useQuery` は updater を `useOptimistic` で受け取り、クライアントは updater をエントリごとに持つ (楽観的更新の節)
-  - 後から足す機能のうち、専用の import を伴うもの (定義の種類、定義、フック) も同じ形にする。オプションで足す機能の処理は`select` と同じくクライアントか `useQuery` が持つ
+  - 後から足す機能のうち、専用の import を伴うもの (定義の種類、定義、フック) も同じ形にする。オプションで足す機能の処理はクライアントか `useQuery` が持つ
   - TanStack は、`Query` がページを順に取る処理 (`infiniteQueryBehavior`) を直接 import する。`new QueryClient()` はミューテーションのキャッシュも作る。そのため、無限スクロールもミューテーションも使わない画面にも、これらの処理が入る
 - `defineQueries`、`infinite`、`defineMutation` は定義の値を返すだけにし、キャッシュにもクライアントにも触れない。関数の宣言には `#__NO_SIDE_EFFECTS__` の注釈を付ける
   - アプリのモジュールにはその画面で使わない定義も残る。例: `todoQueries` だけを使う画面が`addTodo` も定義したモジュールを import する。注釈を読むバンドラは戻り値を使わない `defineMutation(...)` などの呼び出しを消す。注釈がなければ、関数の中身に副作用がないと確かめられたときだけ消す。引数のプロパティを読む (スプレッドを含む) だけでも確かめられない。読んだプロパティが getter なら、何をするか分からないため。呼び出しが残ると、ミューテーションの処理も残る
@@ -1501,7 +1482,7 @@ todoQueries                       ← 根 (名前空間)
   - 残る操作はたいていのアプリで使うか、処理が小さい。`query` と `mutate` は自分では処理を持たない。`query` は `useQuery` が使う取得の処理を、`mutate` は定義の処理を呼ぶ。`set` は `fn` の中の push で、`invalidate` は Error Boundary からのリトライで、`remove` は削除で、`clear` はログアウトで使う。`get` はキャッシュのデータを返すだけ
   - 関数にすると名前がぶつかる。`updates` は引数で `set` と `remove` を、`optimistic` は `set` を受け取り、`useMutation` は `mutate` を返す。避けるには `setQueryData` のような長い名前が要る
   - `injectQueryData` と `receiveQueryData` は上の表の SSR の機能を import するものなので、メソッドにせず関数にする。SSR を使わないアプリのバンドルに入れないため
-- オプションは値をそのまま書き、import した関数では包まない。一部のオプションだけを包むと、どれを包むかを覚えることになる。そのため、`select` の処理は `useQuery` が持ち、`select` を使わないアプリのバンドルにも入る
+- オプションは値をそのまま書き、import した関数では包まない。一部のオプションだけを包むと、どれを包むかを覚えることになる
   - [TanStack PR #12722] は `select`、`placeholderData`、`refetchInterval` を import した関数で包み、`staleTime` などはそのまま書く
   - `infinite` が包むのはオプションではなく定義で、クエリの種類を決める。無限スクロールのクエリは包む、という1つの規則で済む
 
@@ -1530,12 +1511,12 @@ todoQueries                       ← 根 (名前空間)
 [TkDodo #25]: https://tkdodo.eu/blog/automatic-query-invalidation-after-mutations "Automatic Query Invalidation after Mutations"
 [TkDodo #26]: https://tkdodo.eu/blog/how-infinite-queries-work "How Infinite Queries work"
 [TkDodo #29]: https://tkdodo.eu/blog/concurrent-optimistic-updates-in-react-query "Concurrent Optimistic Updates in React Query"
-[TkDodo #30]: https://tkdodo.eu/blog/react-query-selectors-supercharged "React Query Selectors, Supercharged"
 [TkDodo #31]: https://tkdodo.eu/blog/creating-query-abstractions "Creating Query Abstractions"
 [uhyo「Async React時代の宣言的UI」]: https://zenn.dev/uhyo/articles/async-react-debounce
 [uhyo「Async React時代の宣言的UI 2」]: https://zenn.dev/uhyo/articles/async-react-debounce-2
 [uhyo「Async React時代の宣言的UI 3」]: https://zenn.dev/uhyo/articles/async-react-action-queue
 [React Labs (2025-04)]: https://react.dev/blog/2025/04/23/react-labs-view-transitions-activity-and-more
+[React PR #38728]: https://github.com/facebook/react/pull/38728 "[React] Add experimental createStore and use(store)"
 [renderToReadableStream]: https://react.dev/reference/react-dom/server/renderToReadableStream
 [hydrateRoot]: https://react.dev/reference/react-dom/client/hydrateRoot
 [hooks.init]: https://github.com/sindresorhus/ky#hooksinit
@@ -1548,5 +1529,4 @@ todoQueries                       ← 根 (名前空間)
 [incompatible-library]: https://react.dev/reference/eslint-plugin-react-hooks/lints/incompatible-library
 [Compiling Libraries]: https://react.dev/reference/react-compiler/compiling-libraries
 [React Compiler WG #10]: https://github.com/reactwg/react-compiler/discussions/10 "Library Compatibility"
-[React #35762]: https://github.com/react/react/issues/35762 "[Compiler Bug]: Closure dependency cache keys eagerly evaluate property accesses, causing TypeError on nullable objects"
 [TanStack #9977]: https://github.com/TanStack/query/issues/9977 "Page/Component not re rendering with react compiler and query function"

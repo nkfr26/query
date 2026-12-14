@@ -3,9 +3,7 @@ import {
   use,
   useEffect,
   useEffectEvent,
-  useLayoutEffect,
   useOptimistic,
-  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -18,26 +16,17 @@ import type { Fetch, Settled, Snapshot } from "../core/query.ts";
 import { reportGlobalError } from "../core/report-global-error.ts";
 import { ENTRY, INTERNAL } from "../core/types.ts";
 import type { QueryBehavior, QueryEntry } from "../core/types.ts";
-import { replaceEqualDeep } from "../core/utils.ts";
 import { useQueryClient } from "./query-provider.tsx";
 
-export interface QueryResult<D, C = D> {
-  readonly data: D;
-  readonly confirmed: C;
-  readonly error: unknown;
-  readonly isFetching: boolean;
+export interface QueryResult<T> {
+  readonly data: T;
+  readonly confirmed: T;
 }
 
-export interface InfiniteQueryResult<D, C = D> extends QueryResult<D, C> {
+export interface InfiniteQueryResult<T> extends QueryResult<T> {
   readonly fetchNextPage: () => Promise<void>;
   readonly hasNextPage: boolean;
 }
-
-type QueryObserverResult = QueryResult<unknown> & { readonly hasNextPage?: boolean };
-
-type Property = keyof QueryObserverResult;
-
-export type Select = (data: unknown) => unknown;
 
 type DataSnapshot = Snapshot<unknown> & {
   readonly settled: Extract<Settled<unknown>, { readonly kind: "data" }>;
@@ -48,31 +37,10 @@ interface Delivered {
   readonly snapshot: Snapshot<unknown>;
 }
 
-interface Selection {
-  readonly data: unknown;
-  readonly select: Select;
-  readonly result: unknown;
-}
-
-interface Slot {
-  readonly tracked: Set<Property>;
-  selection: Selection | undefined;
-  select: Select | undefined;
-  delivered: Snapshot<unknown>;
-}
-
 interface Rendered {
   readonly entry: QueryEntry;
   readonly key: string;
   readonly snapshot: DataSnapshot;
-}
-
-interface Change {
-  readonly entry: QueryEntry;
-  readonly key: string;
-  readonly snapshot: Snapshot<unknown>;
-  readonly urgent: boolean;
-  readonly moved: boolean;
 }
 
 interface Layer extends Prediction {
@@ -92,7 +60,7 @@ function noop(): void {
   // useSyncExternalStore checks snapshots before committing a transition without subscribing.
 }
 
-function noSubscription(): () => void {
+export function noSubscription(): () => void {
   return noop;
 }
 
@@ -157,19 +125,6 @@ const fulfilled: Promise<void> =
   /* @__PURE__ */
   Object.assign(Promise.resolve(), { status: "fulfilled", value: undefined });
 
-function slotOf(slots: Map<string, Slot>, key: string, delivered: Snapshot<unknown>): Slot {
-  const slot = slots.get(key) ?? {
-    tracked: new Set(),
-    selection: undefined,
-    select: undefined,
-    delivered,
-  };
-
-  slots.set(key, slot);
-
-  return slot;
-}
-
 function keyOf(entry: QueryEntry): string {
   return entry[ENTRY].key;
 }
@@ -178,7 +133,12 @@ function behaviorOf(entry: QueryEntry): QueryBehavior | undefined {
   return entry[ENTRY].definition.behavior;
 }
 
-type NextPages = ReadonlyMap<string, () => Promise<void>>;
+interface NextPage {
+  readonly behavior: QueryBehavior;
+  readonly fetchNextPage: () => Promise<void>;
+}
+
+type NextPages = ReadonlyMap<string, NextPage>;
 
 const noNextPages: NextPages =
   /* @__PURE__ */
@@ -198,19 +158,26 @@ function nextPagesOf(
         return [];
       }
 
-      const fetchNextPage =
-        previous.get(key) ??
-        (async () => {
+      const nextPage = previous.get(key) ?? {
+        behavior,
+        fetchNextPage: async () => {
           await behavior.fetchNextPage(client, entry);
-        });
+        },
+      };
 
-      return [[key, fetchNextPage] as const];
+      return [[key, nextPage] as const];
     })
   );
 }
 
 function hasData(snapshot: Snapshot<unknown>): snapshot is DataSnapshot {
   return snapshot.settled.kind === "data";
+}
+
+function sameData(a: Snapshot<unknown>, b: Snapshot<unknown>): boolean {
+  return hasData(a) && hasData(b)
+    ? Object.is(a.settled.data, b.settled.data)
+    : a.settled === b.settled;
 }
 
 function fetchOptimistic(
@@ -231,181 +198,51 @@ function fetchOptimistic(
   return fetch(entry);
 }
 
-function selectedFrom(previous: Selection | undefined, data: unknown, select: Select): Selection {
-  return previous !== undefined && previous.data === data && previous.select === select
-    ? previous
-    : { data, select, result: replaceEqualDeep(previous?.result, select(data)) };
-}
-
 function createResult(
-  { settled, fetch }: DataSnapshot,
-  data: unknown,
-  behavior: QueryBehavior | undefined
-): QueryObserverResult {
-  const view = { data, confirmed: settled.data, error: settled.error, isFetching: fetch !== null };
-
-  return behavior === undefined
-    ? view
-    : { ...view, hasNextPage: behavior.hasNextPage(settled.data) };
-}
-
-function resultIn(
-  slot: Slot,
   snapshot: DataSnapshot,
-  select: Select | undefined,
-  behavior: QueryBehavior | undefined
-): QueryObserverResult {
-  if (select === undefined) {
-    return createResult(snapshot, snapshot.settled.data, behavior);
-  }
+  data: unknown,
+  nextPage: NextPage | undefined
+): QueryResult<unknown> | InfiniteQueryResult<unknown> {
+  const confirmed = snapshot.settled.data;
 
-  slot.selection = selectedFrom(slot.selection, snapshot.settled.data, select);
-
-  return createResult(snapshot, slot.selection.result, behavior);
+  return nextPage === undefined
+    ? { data, confirmed }
+    : {
+        data,
+        confirmed,
+        fetchNextPage: nextPage.fetchNextPage,
+        hasNextPage: nextPage.behavior.hasNextPage(confirmed),
+      };
 }
 
-function shouldNotifyListeners(
-  slot: Slot,
-  properties: Iterable<Property>,
-  previous: Snapshot<unknown>,
-  next: Snapshot<unknown>,
-  select: Select | undefined,
-  behavior: QueryBehavior | undefined
-): boolean {
-  if (!hasData(previous) || !hasData(next)) {
-    return previous !== next;
-  }
-
-  try {
-    const before = resultIn(slot, previous, select, behavior);
-    const after = resultIn(slot, next, select, behavior);
-
-    return [...properties].some((property) => {
-      return !Object.is(before[property], after[property]);
-    });
-  } catch {
-    return true;
-  }
-}
-
-function withFetchOf(snapshot: Snapshot<unknown>) {
-  return (previous: Snapshot<unknown>): Snapshot<unknown> => {
-    return hasData(snapshot) ? { ...previous, fetch: snapshot.fetch } : snapshot;
-  };
-}
-
-function changeOf(
-  slot: Slot,
-  entry: QueryEntry,
-  properties: Iterable<Property>,
-  shown: Snapshot<unknown>,
-  latest: Snapshot<unknown>,
-  select: Select | undefined
-): Change {
-  const behavior = behaviorOf(entry);
-  const fetched = withFetchOf(latest)(shown);
-
-  const urgent =
-    (latest.fetch !== null || !hasData(latest)) &&
-    shouldNotifyListeners(slot, properties, shown, fetched, select, behavior);
-
-  slot.delivered = latest;
-
-  return {
-    entry,
-    key: keyOf(entry),
-    snapshot: latest,
-    urgent,
-    moved: shouldNotifyListeners(
-      slot,
-      properties,
-      urgent && hasData(latest) ? fetched : shown,
-      latest,
-      select,
-      behavior
-    ),
-  };
-}
-
-function setUrgent(
+function deliverSnapshot(
   setState: Dispatch<SetStateAction<readonly Delivered[]>>,
-  changes: readonly Change[]
+  key: string,
+  snapshot: Snapshot<unknown>,
+  urgent: boolean
 ): void {
-  const started = new Map(
-    changes.flatMap(({ key, snapshot, urgent }) => {
-      return urgent ? [[key, snapshot] as const] : [];
-    })
-  );
+  const update = (items: readonly Delivered[]): readonly Delivered[] => {
+    let changed = false;
 
-  if (started.size > 0) {
-    setState((previous) => {
-      return previous.map((item) => {
-        const current = started.get(item.key);
+    const updated = items.map((item) => {
+      if (item.key !== key || sameData(item.snapshot, snapshot)) {
+        return item;
+      }
 
-        return current === undefined
-          ? item
-          : { key: item.key, snapshot: withFetchOf(current)(item.snapshot) };
-      });
+      changed = true;
+
+      return { key, snapshot };
     });
-  }
-}
 
-function setMoved(
-  setState: Dispatch<SetStateAction<readonly Delivered[]>>,
-  changes: readonly Change[]
-): void {
-  const moved = new Map(
-    changes.flatMap(({ key, snapshot, moved: changed }) => {
-      return changed ? [[key, snapshot] as const] : [];
-    })
-  );
+    return changed ? updated : items;
+  };
 
-  if (moved.size > 0) {
+  if (urgent && !hasData(snapshot)) {
+    setState(update);
+  } else {
     startTransition(() => {
-      setState((previous) => {
-        return previous.map((item) => {
-          const current = moved.get(item.key);
-
-          return current === undefined ? item : { key: item.key, snapshot: current };
-        });
-      });
+      setState(update);
     });
-  }
-}
-
-function publishTracked(
-  slots: Map<string, Slot>,
-  items: readonly (Rendered & { readonly read: ReadonlySet<Property> })[],
-  select: Select | undefined
-): Change[] {
-  return items.flatMap(({ entry, key, snapshot, read }) => {
-    const slot = slotOf(slots, key, snapshot);
-    const selectChanged = slot.select !== select;
-    slot.select = select;
-
-    const fresh = [...read].filter((property) => {
-      return !slot.tracked.has(property);
-    });
-
-    for (const property of read) {
-      slot.tracked.add(property);
-    }
-
-    return fresh.length > 0 || selectChanged
-      ? [changeOf(slot, entry, slot.tracked, snapshot, slot.delivered, select)]
-      : [];
-  });
-}
-
-function pruneSlots(slots: Map<string, Slot>, rendered: readonly Rendered[]): void {
-  for (const key of slots.keys()) {
-    if (
-      !rendered.some((item) => {
-        return item.key === key;
-      })
-    ) {
-      slots.delete(key);
-    }
   }
 }
 
@@ -416,69 +253,6 @@ function reportFailures(failures: readonly Failure[]): void {
       reportGlobalError(error);
     }
   }
-}
-
-function selectedIn(
-  selectCache: (Selection | undefined)[],
-  index: number,
-  data: unknown,
-  select: Select | undefined
-): unknown {
-  if (select === undefined) {
-    return data;
-  }
-
-  const selection = selectedFrom(selectCache[index], data, select);
-  selectCache[index] = selection;
-
-  return selection.result;
-}
-
-function trackResult(
-  read: Set<Property>,
-  result: QueryObserverResult,
-  fetchNextPage: (() => Promise<void>) | undefined
-): QueryResult<unknown> {
-  const track = (property: Property) => {
-    read.add(property);
-  };
-
-  const tracking = {
-    get data() {
-      track("data");
-
-      return result.data;
-    },
-    get confirmed() {
-      track("confirmed");
-
-      return result.confirmed;
-    },
-    get error() {
-      track("error");
-
-      return result.error;
-    },
-    get isFetching() {
-      track("isFetching");
-
-      return result.isFetching;
-    },
-  };
-
-  return fetchNextPage === undefined
-    ? tracking
-    : Object.defineProperties(tracking, {
-        fetchNextPage: { value: fetchNextPage, enumerable: true },
-        hasNextPage: {
-          get: () => {
-            track("hasNextPage");
-
-            return result.hasNextPage;
-          },
-          enumerable: true,
-        },
-      });
 }
 
 function useRendered(
@@ -554,10 +328,7 @@ function useNextPages(
   return nextPages.fetches;
 }
 
-export function useBaseQuery(
-  entries: readonly QueryEntry[],
-  select: Select | undefined
-): QueryResult<unknown>[] {
+export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknown>[] {
   const client = useQueryClient();
   const { read, fetch, held, clears } = client[INTERNAL];
   const [optimisticState, setOptimistic] = useOptimistic(noLayers, reducer);
@@ -566,13 +337,6 @@ export function useBaseQuery(
     return entries.map((entry) => {
       return { key: keyOf(entry), snapshot: read(entry) };
     });
-  });
-
-  const slots = useRef(new Map<string, Slot>());
-
-  // oxlint-disable-next-line react/hook-use-state -- the array is one mutable object per component that is never replaced
-  const [selectCache] = useState((): (Selection | undefined)[] => {
-    return [];
   });
 
   const rendered = useRendered(entries, state, client[INTERNAL]);
@@ -586,88 +350,15 @@ export function useBaseQuery(
 
   const nextPages = useNextPages(client, entries, keyList);
 
-  const updateResult = useEffectEvent(
-    (
-      slot: Slot,
-      entry: QueryEntry,
-      apply: (previous: Snapshot<unknown>) => Snapshot<unknown>,
-      urgent: boolean
-    ) => {
-      const previous = slot.delivered;
-      const next = apply(previous);
-      slot.delivered = next;
-
-      if (!shouldNotifyListeners(slot, slot.tracked, previous, next, select, behaviorOf(entry))) {
-        return;
-      }
-
-      const key = keyOf(entry);
-
-      // An Action holds transition updates, so the state an urgent update renders can already show
-      // what slot.delivered did not.
-      const update = (items: readonly Delivered[]) => {
-        const updated = items.map((item) => {
-          if (item.key !== key) {
-            return item;
-          }
-
-          const snapshot = apply(item.snapshot);
-
-          return shouldNotifyListeners(
-            slot,
-            slot.tracked,
-            item.snapshot,
-            snapshot,
-            select,
-            behaviorOf(entry)
-          )
-            ? { key, snapshot }
-            : item;
-        });
-
-        return updated.some((item, index) => {
-          return item !== items[index];
-        })
-          ? updated
-          : items;
-      };
-
-      if (urgent) {
-        setState(update);
-      } else {
-        startTransition(() => {
-          setState(update);
-        });
-      }
-    }
-  );
-
   const staleTimeAt = useEffectEvent((index: number) => {
     return entries[index]?.staleTime ?? client[INTERNAL].staleTime;
   });
 
   const subscribe = useEffectEvent(({ observe }: QueryClientInternals, keys: string) => {
-    const observed = rendered.map((item) => {
-      return { ...item, slot: slotOf(slots.current, item.key, item.snapshot) };
-    });
-
-    pruneSlots(slots.current, rendered);
-
-    const unobserves = observed.map(({ entry, key, slot }, index) => {
+    const unobserves = rendered.map(({ entry, key }, index) => {
       return observe(entry, {
         deliver: (snapshot, urgent) => {
-          if (urgent) {
-            updateResult(slot, entry, withFetchOf(snapshot), true);
-          }
-
-          updateResult(
-            slot,
-            entry,
-            () => {
-              return snapshot;
-            },
-            false
-          );
+          deliverSnapshot(setState, key, snapshot, urgent);
         },
         receive: (prediction) => {
           startTransition(async () => {
@@ -681,11 +372,25 @@ export function useBaseQuery(
       });
     });
 
-    const changes = observed.map(({ entry, slot, snapshot }) => {
-      return changeOf(slot, entry, slot.tracked, snapshot, read(entry), select);
+    const latest = rendered.map(({ entry, key, snapshot }) => {
+      return { entry, key, rendered: snapshot, snapshot: read(entry) };
     });
 
-    setUrgent(setState, changes);
+    const cleared = new Map(
+      latest.flatMap(({ key, snapshot }) => {
+        return hasData(snapshot) ? [] : [[key, snapshot] as const];
+      })
+    );
+
+    if (cleared.size > 0) {
+      setState((previous) => {
+        return previous.map((item) => {
+          const empty = cleared.get(item.key);
+
+          return empty === undefined ? item : { key: item.key, snapshot: empty };
+        });
+      });
+    }
 
     const reordered =
       keys !==
@@ -695,24 +400,23 @@ export function useBaseQuery(
         })
         .join("\n");
 
-    if (
-      reordered ||
-      changes.some(({ moved }) => {
-        return moved;
-      })
-    ) {
+    const changed = latest.some(({ rendered: shown, snapshot }) => {
+      return !sameData(shown, snapshot);
+    });
+
+    if (reordered || changed) {
       startTransition(() => {
         setState(
-          changes.map(({ key, snapshot }) => {
+          latest.map(({ key, snapshot }) => {
             return { key, snapshot };
           })
         );
       });
     }
 
-    for (const [index, change] of changes.entries()) {
-      if (isStaleByTime(change.snapshot, staleTimeAt(index))) {
-        fetch(change.entry);
+    for (const [index, item] of latest.entries()) {
+      if (isStaleByTime(item.snapshot, staleTimeAt(index))) {
+        fetch(item.entry);
       }
     }
 
@@ -728,38 +432,20 @@ export function useBaseQuery(
     return subscribe(client[INTERNAL], keyList);
   }, [client, keyList]);
 
-  const publish = useEffectEvent(
-    (items: readonly (Rendered & { readonly read: ReadonlySet<Property> })[]) => {
-      const changes = publishTracked(slots.current, items, select);
-      setUrgent(setState, changes);
-      setMoved(setState, changes);
-    }
-  );
-
   const generation = clears();
 
   const views = rendered.map((item) => {
     const prediction = predicted(item, optimisticState, held(item.entry), generation);
 
-    return { ...item, read: new Set<Property>(), prediction };
+    return { ...item, prediction };
   });
 
   const failures = views.flatMap(({ prediction }) => {
     return prediction.failures;
   });
 
-  const results = views.map((item, index) => {
-    const shown = selectedIn(selectCache, index, item.prediction.value, select);
-
-    return trackResult(
-      item.read,
-      createResult(item.snapshot, shown, behaviorOf(item.entry)),
-      nextPages.get(item.key)
-    );
-  });
-
-  useLayoutEffect(() => {
-    publish(views);
+  const results = views.map((item) => {
+    return createResult(item.snapshot, item.prediction.value, nextPages.get(item.key));
   });
 
   useEffect(() => {

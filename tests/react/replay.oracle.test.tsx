@@ -958,7 +958,7 @@ oracleProperty({
     statement:
       "For every component or sibling group that mounts in a transition, the Suspense fallback never commits, every commit shows data for each entry that the entry held since React last saw it without data before commit, never a result without data or deleted pre-wait data, whatever the cache did while React waited to render it again; and its last commit shows what the cache holds.",
     authority:
-      'SPEC.md, "データを読む": "useQuery は Suspense 前提で、データがない間は suspend する。描画された時点で data は必ずある"; "キャッシュの変更の届け方": "移行の待機中にデータが消えたエントリがある場合は、消えたデータをコミットせず描画し直して再取得を待つ", "値の変更ではなくデータの有無だけを見る"; "再描画を減らす仕組み": "それまで読んでいなかったプロパティを読み始めた描画は、state にある古い値を表示する。その描画をコミットした直後に、そのプロパティの最新の値を、ほかの変更と同じ届け方で届け直す".',
+      'SPEC.md, "データを読む": "useQuery は Suspense 前提で、データがない間は suspend する。描画された時点で data は必ずある"; "キャッシュの変更の届け方": "移行の待機中にデータが消えたエントリがある場合は、消えたデータをコミットせず描画し直して再取得を待つ", "値の変更ではなくデータの有無だけを見る".',
     limits:
       "When an entry kept data throughout the wait (or lost and regained data before React checked again), which of those values an intermediate commit shows is not checked: a commit may show the component's state before catching up. fn always answers with data; after the wait only the answers change the cache; one wait, of up to four changes; one definition with two entries.",
   },
