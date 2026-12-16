@@ -146,7 +146,12 @@ export function createQueryClient(
 
   const queries = new Map<string, Query<unknown, unknown>>();
   const received = new Map<string, Received>();
-  const fetchingObservers = new Set<FetchingObserver>();
+
+  const fetchingObservers = new Map<
+    FetchingObserver,
+    { readonly value: boolean; readonly urgent: boolean }
+  >();
+
   const optimisticLayers = new Set<OptimisticLayer>();
   let lifetime = new AbortController();
   let generation = 0;
@@ -178,13 +183,22 @@ export function createQueryClient(
   });
 
   const notifyFetching = createNotifier((observer: FetchingObserver, urgent) => {
-    if (fetchingObservers.has(observer)) {
-      observer.deliver(isFetching(observer.scope), urgent);
+    const state = fetchingObservers.get(observer);
+
+    if (state === undefined) {
+      return;
+    }
+
+    const next = isFetching(observer.scope);
+
+    if (next !== state.value || (urgent && !state.urgent)) {
+      fetchingObservers.set(observer, { value: next, urgent });
+      observer.deliver(next, urgent);
     }
   });
 
   function notifyFetchingFor(entry: QueryEntry, urgent: boolean) {
-    for (const observer of fetchingObservers) {
+    for (const observer of fetchingObservers.keys()) {
       if (observer.scope === undefined || matchQuery(observer.scope, entry)) {
         notifyFetching(observer, urgent);
       }
@@ -596,7 +610,7 @@ export function createQueryClient(
         };
       },
       observeFetching: (observer) => {
-        fetchingObservers.add(observer);
+        fetchingObservers.set(observer, { value: isFetching(observer.scope), urgent: true });
 
         return () => {
           fetchingObservers.delete(observer);

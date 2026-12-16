@@ -1125,4 +1125,45 @@ describe("fetching notification channel", () => {
     await Promise.resolve();
     expect(deliver).not.toHaveBeenCalled();
   });
+
+  it("skips duplicate notifications when scope fetching stays true, and delivers an urgent false after a non-urgent false", async () => {
+    const { fn, calls } = controlledFetches<Todo>();
+    const todoQueries = defineQueries("todos", { detail: fn });
+    const client = createTestClient();
+    const first = todoQueries.detail(1);
+    const second = todoQueries.detail(2);
+    const deliver = vi.fn<(fetching: boolean, urgent: boolean) => void>();
+
+    const firstFetch = client.query(first);
+    client[INTERNAL].observeFetching({ scope: todoQueries.detail, deliver });
+
+    const secondFetch = client.query(second);
+    await Promise.resolve();
+    expect(deliver).not.toHaveBeenCalled();
+
+    calls[0]?.resolve(todo(1));
+    await firstFetch;
+    await Promise.resolve();
+    expect(deliver).not.toHaveBeenCalled();
+
+    calls[1]?.resolve(todo(2));
+    await secondFetch;
+    await Promise.resolve();
+    expect(deliver).toHaveBeenCalledExactlyOnceWith(false, false);
+
+    const thirdFetch = client.query(first);
+    client.set(first, todo(1, "Cancelled"));
+    await thirdFetch;
+    await Promise.resolve();
+    expect(deliver.mock.calls).toStrictEqual([
+      [false, false],
+      [false, true],
+    ]);
+
+    const fourthFetch = client.query(first);
+    client.set(first, todo(1, "Cancelled again"));
+    await fourthFetch;
+    await Promise.resolve();
+    expect(deliver).toHaveBeenCalledTimes(2);
+  });
 });

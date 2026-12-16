@@ -1551,7 +1551,6 @@ function evaluate(history: History): Expected {
     if (inAction) {
       fSlot.base = currentFetching(next);
       fSlot.urgent = undefined;
-      fSlot.heldChange = false;
     } else {
       catchUp.push(fSlot.slotId);
     }
@@ -1941,6 +1940,19 @@ function evaluate(history: History): Expected {
 
     if (rerenders) {
       renderRoot();
+    }
+
+    if (inAction) {
+      for (const fSlot of fetchingSlots) {
+        if (
+          fSlot.mounted &&
+          fSlot.base !== undefined &&
+          shownFetchingOf(fSlot) !== currentFetching(fSlot.scope)
+        ) {
+          reach.add("an Action holds a change");
+          fSlot.heldChange = true;
+        }
+      }
     }
 
     settle();
