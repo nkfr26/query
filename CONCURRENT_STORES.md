@@ -1,6 +1,6 @@
 # Concurrent Stores 対応設計
 
-React の外部ストア向け並行 API (Concurrent Stores) が安定版に入ったとき、公開 API を変えずに `@nkfr26/query` の React 配送層だけを置き換えるための設計メモ。2026年12月時点で React 側の仕様は確定していないため、現行の構造との対応と置き換え時に確認する条件を記録する。
+React が外部のストアを並行機能に対応させる API を出したときに、公開 API を変えずに `@nkfr26/query` の React 配送層だけを置き換えるための設計メモ。2026年12月時点では、どの API に置き換えるかも React 側の仕様も決まっていないため、現行の構造との対応、置き換えるときに確認する条件、見直すきっかけを記録する。
 
 ## 現在の構造と 2 経路モデル
 
@@ -12,50 +12,58 @@ React の外部ストア向け並行 API (Concurrent Stores) が安定版に入�
 
 データ経路 (`notifyData`) はエントリのデータが変わったとき、データのない状態で取得に失敗したとき、または `clear()` でデータが消えたときだけデータ観測者 (`query.observers`) へ通知する (`INVARIANTS.md` N2)。`setData` と既存記録への `hydrate` は前のデータがないか、構造共有 (`replaceEqualDeep`) の結果が `!Object.is(previous, next)` のときだけ `urgent: false` で通知し、`run` はデータを持たない記録 (`current.kind !== "data"`) の取得が失敗したときだけ `urgent: false` で通知する。`clear()` は記録のデータを空にして `urgent: true` で通知する。`startFetch`、データ保持中の再取得失敗 (`run`)、`remove` はデータ参照が変わらないため通知しない。
 
-取得状態経路 (`notifyFetching`) は `useIsFetching(scope?)` が登録する受動的な観測者 (`fetchingObservers`) へ通知する。`startFetch` で記録の取得状態が `false -> true` になったときと `clear()` で取得を中断したときは対象スコープに一致する観測者へ `urgent: true` で通知し、取得の終了 (`run`) や書き込み (`setData`)・削除 (`remove`) による中断で `true -> false` になったときは `urgent: false` で通知する。配送時に最新の `isFetching(scope)` を計算して渡すため、同じ microtask 内の往復 (`false -> true -> false`) は最新値 1 回にまとまる。
+取得状態経路 (`notifyFetching`) は `useIsFetching(scope?)` が登録する受動的な観測者 (`fetchingObservers`) へ通知する。`startFetch` で記録の取得状態が `false -> true` になったときと `clear()` で取得を中断したときは対象スコープに一致する観測者へ `urgent: true` で通知し、取得の終了 (`run`) や書き込み (`setData`)・削除 (`remove`) による中断で `true -> false` になったときは `urgent: false` で通知する。配送時に最新の `isFetching(scope)` を計算して渡すため、同じ microtask 内の往復 (`false -> true -> false`) は最新値 1 回にまとまる。観測者ごとに最後に届けた値と `urgent` を覚えておき、値が変わらない通知は届けない。ただし、前に `urgent: false` で届けた値は transition の中で待っていることがあるため、今回の通知が `urgent: true` なら同じ値でも届ける。
 
 ### React 配送層 (`src/react/`)
 
 React 配送層は安定版 React 19 上で動き、2 つの経路をそれぞれのフックで受け取る。
 
-データ経路 (`src/react/use-base-query.ts`) は `useQuery` と `useQueries` が使う。エントリのスナップショットを `useState` に持ち、`urgent: false` は `startTransition` の中で、`urgent: true` (`clear()`) は `startTransition` の外で書き込む。返り値は `{ data, confirmed }` (無限スクロールでは `fetchNextPage` と `hasNextPage` を含む) の不変なプレーンオブジェクトであり、getter によるプロパティ追跡や `select` は持たない。Action の待機中に `client.remove` や `client.clear` でデータ記録が消えたことをコミット前に検出するため、`usePresent` だけ購読なしの `useSyncExternalStore` を使う。楽観的更新は `useOptimistic` と `QueryClient` の `hold` / `release` / `held` で構成する。
+データ経路 (`src/react/use-base-query.ts`) は `useQuery` と `useQueries` が使う。エントリのスナップショットを `useState` に持ち、`urgent: false` は `startTransition` の中で、`urgent: true` (`clear()`) は `startTransition` の外で書き込む。返り値は `{ data, confirmed }` (無限スクロールでは `fetchNextPage` と `hasNextPage` を含む) の不変なプレーンオブジェクトであり、getter によるプロパティ追跡や `select` は持たない。transition の待機中に `client.remove` や `client.clear` でデータ記録が消えたことをコミット前に検出するため、`usePresent` だけ購読なしの `useSyncExternalStore` を使う。React が Suspense の中身の表示を遅らせたコミットでは、この検出は働かない (`SPEC.md`「キャッシュの変更の届け方」)。楽観的更新は `useOptimistic` と `QueryClient` の `hold` / `release` / `held` で構成する。
 
 取得状態経路 (`src/react/use-is-fetching.ts`) は `useIsFetching(scope?)` が使う。`boolean` を `useState` に持ち、`urgent: true` (`true` への変化と `clear()`) は `startTransition` の外で、通常の `false` への変化は `startTransition` の中で書き込む。これにより、取得開始のインジケータは即座に表示され、取得完了による消去は新しいデータのコミットと揃う。受動的な購読であり、suspend、取得の開始、GC の抑止は行わない。
 
 ## React 側の進捗 (2026年12月時点)
 
-2026年12月時点で Concurrent Stores は安定版に収録されておらず、RFC も確定していない。React リポジトリの実験 PR ([facebook/react#38728](https://github.com/facebook/react/pull/38728)、`[React] Add experimental createStore and use(store)`、head `487b0a9`、`#38698`・`#38706`・`#38725`・`#38730` の上に積まれた変更) では、`enableStore` フラグ裏で次の設計が試されている。
+2026年12月時点で、外部のストアを並行機能に対応させる API は安定版に収録されておらず、RFC も確定していない。React リポジトリの実験 PR ([react/react#38728](https://github.com/react/react/pull/38728)、`[React] Add experimental createStore and use(store)`) では、`enableStore` フラグの裏で `createStore` が試されている。この PR は `#38698`・`#38706`・`#38725`・`#38730` の上に積まれた変更で、2026年12月14日時点の head は `7e52f52` である。この日にレビュー対応の commit が 11 件入り、別の root が前のストアの transition を持つときの tearing を防ぐ修正も含まれている。
 
-ストアは `unstable_createStore(initialValue, reducer?)` で作り、`use(store)` で値を読んで購読する。`use(store)` は条件分岐の中でも呼べ、読まれなかったストアは購読しない。更新は `store.update(nextValue)` を使い、既定で transition として扱われる。同期的に画面へ出す必要があるときだけ `flushSync(() => store.update(...))` で包む。reducer を渡した場合は `update` の中で同期的に次の値を計算する。
+ストアは `unstable_createStore(initialValue, reducer?)` で作り、`use(store)` で値を読んで購読する。`use(store)` は条件分岐の中でも呼べ、読まれなかったストアは購読しない。更新は `store.update(nextValue)` を使い、既定で transition として扱われる。同期的に画面へ出す必要があるときだけ `flushSync(() => store.update(...))` で包む。reducer を渡した場合は `update` の中で同期的に次の値を計算する。描画中にストアを更新すると、開発時に警告を出す。
 
-セレクタ API は提供されず、`Object.is` による同値判定とストア分割、React Compiler によるメモ化を前提とする。また `flushSync` は同じストアへの保留中の transition の書き込みとその関連更新 (companion updates) もまとめてフラッシュする (PR `#38728` コミット `59fd5cd`)。
+セレクタ API は提供されず、`Object.is` による同値判定とストア分割、React Compiler によるメモ化を前提とする。PR の作者 (rickhanlonii) によると、条件付きの購読と React Compiler のメモ化だけの `use(store)` が、セレクタを持つ全体のストアより速かった。セレクタが勝つ場面は、データを小さなストアに分ける、ストアを入れ子にする、weak memo cache を書く、のどれかで補う考えである。また `flushSync` は同じストアへの保留中の transition の書き込みとその関連更新 (companion updates) もまとめてフラッシュする (PR `#38728` コミット `59fd5cd`)。
 
 現時点の実装では 1 つのストアを同時に使えるのは 1 つの React root (`store._owner`) に限られる。SSR (Fizz) では初期値 (`_initial`) を描画してハイドレーションにも使い、ハイドレーションが suspend した場合は整合性を保つためストアの transition が待機できる。Server Components での読み取りと Flight 経由の受け渡しは拒否される。
 
-## Concurrent Stores との 1 対 1 対応
+PR のコメントで、作者は `createStore` を、コンポーネントの外に置く React の state (Jotai のような atom) と説明している。flux 風のストアの置き換えや、外部のストアがつなぐための API ではない。外部のストアをつなぐ用途には `use(observer)` が考えられている。`useSyncExternalStore` の代わりに、並行機能に対応した形で購読する API である。既定で transition にする点は、公開の直前に決めた。作者は、理由があれば変わりうるとしている。同期で出す更新には `createOptimisticStore` を作っている。
 
-`@nkfr26/query` の公開 API と 2 経路モデルは PR `#38728` の前提とそのまま対応するように設計してある。
+関連する変更として、Suspense の fallback の throttle を変える実験的なオプションが入った ([react/react#38692](https://github.com/react/react/pull/38692))。Suspense の `unstable_throttle` が root とサーバーのオプション `unstable_suspenseThrottle` を 1 つの境界で上書きする。既定は 300 ms のままで、React は中身を描画しておき、コミットを遅らせる。
 
-| 要素 | 現在の実装 (安定版 React 19) | Concurrent Stores 導入後 |
+ほかのライブラリでは、Octane が `createStore` と `use(store)` を取り込んだ ([octanejs/octane#3537](https://github.com/octanejs/octane/pull/3537))。React と違い、1 つのストアを複数の root で読め、描画中の `store.update` は例外 (`SignalWriteError`) になる。RTK Query は、suspend するコンポーネントが描画の中で取得を始める `useSuspenseQuery` ([reduxjs/redux-toolkit#5693](https://github.com/reduxjs/redux-toolkit/pull/5693)) を draft に戻した。代わりに、親が取得を始めて Suspense の下で読む `useStartQuery` と `useReadQuery` を試している ([reduxjs/redux-toolkit#5703](https://github.com/reduxjs/redux-toolkit/pull/5703))。
+
+## 置き換え先との対応
+
+置き換え先の API は決まっていない。次の表は PR `#38728` の `createStore` に置き換える場合の対応である。外部のストア向けの `use(observer)` が公開されたら、この表を見直す。
+
+| 要素 | 現在の実装 (安定版 React 19) | `createStore` に置き換える場合 |
 | --- | --- | --- |
 | データ購読 (`useQuery` / `useQueries`) | エントリごとのデータ経路 (`notifyData`) + `useState` + `startTransition` | エントリごとのデータ用ストア + `use(dataStore)`。`setData` / `hydrate` は `dataStore.update(...)`、`clear()` は `flushSync(() => dataStore.update(empty))` |
 | 取得状態の購読 (`useIsFetching`) | スコープ単位の取得状態経路 (`notifyFetching`) + `useState` + `startTransition` | スコープごとの取得状態用ストア + `use(fetchingStore)`。`false -> true` と `clear()` は `flushSync`、通常の `true -> false` は `fetchingStore.update(false)` |
 | 取得開始と保留中データの分離 | 経路分離により `startFetch` はデータ経路へ通知しない | データ用ストアと取得状態用ストアが別インスタンスのため、`fetchingStore` への `flushSync` が `dataStore` の保留中 transition を一緒にフラッシュしない |
 | 再描画の抑制 | 構造共有 + `!Object.is` 通知抑制 + フック分離 + React Compiler | 構造共有 + ストアの `Object.is` 判定 + ストア分割 + React Compiler |
 
-置き換えで削除・簡素化できるのは React 配送層の内部だけである。コンポーネントごとの `useState` 複製、`useEffect` での購読と描画からマウントまでの差分補正、`usePresent` の購読なし `useSyncExternalStore` (ストア自身が transition 中の一貫性を保てる場合)、および Action の実行中に transition の外でマウントした `useQuery` と既存コンポーネントの間で表示が食い違う問題 (`SPEC.md`「キャッシュの変更の届け方」の tearing) が対象になる。
+表の `flushSync` は PR `#38728` の時点で同期の更新に使う方法である。`createOptimisticStore` が公開されれば、同期の更新はそちらに替わりうる。
+
+置き換えで削除や簡素化を見込めるのは、React 配送層の内部だけである。コンポーネントごとの `useState` 複製、`useEffect` での購読と描画からマウントまでの差分補正、`usePresent` の購読なし `useSyncExternalStore` (ストア自身が transition 中の一貫性を保てる場合)、および Action の実行中に transition の外でマウントした `useQuery` と既存コンポーネントの間で表示が食い違う問題 (`SPEC.md`「キャッシュの変更の届け方」の tearing) が対象になる。
 
 一方、`useOptimistic` による楽観的更新、Suspense と `use` による初回取得、1 秒の規則 (`MIN_SUSPENSE_TIME_MS`)、構造共有 (`replaceEqualDeep`)、受動的な `useIsFetching`、`queries.onError` と Error Boundary によるエラー処理はクエリの仕様としてそのまま残る。
 
 ## 置き換え時に確認する条件
 
-安定版 API が確定した段階で、仕様 (`SPEC.md`) を崩さずに React 配送層を置き換えられるかを次の 3 点で確認する。
+安定版 API が確定した段階で、仕様 (`SPEC.md`) を崩さずに React 配送層を置き換えられるかを次の 4 点で確認する。
 
-### 1. `flushSync` を呼べる位置と緊急更新の扱い
+### 1. 同期の更新の方法と呼べる位置
 
 現在の緊急更新 (`urgent: true`) は `startTransition` の外での通常の `setState` であり、microtask (`createNotifier`) や `useEffect` の中から呼べる。描画からマウントまでの間に `useLayoutEffect` で `clear()` や取得開始が起きるケースも `tests/react/delivery.test.tsx` と `tests/react/delivery.oracle.test.tsx` で検証している。
 
-一方、`flushSync` はレンダリング中やライフサイクル内からは呼べない。コアからの通知は microtask 経由のため同期呼び出しの多くは避けられるが、安定版 API に `flushSync` 以外の非 transition 更新が用意されるか、`flushSync` を呼べる位置にどの制約が残るかを確認する。
+一方、`flushSync` はレンダリング中やライフサイクル内からは呼べない。コアからの通知は microtask 経由のため同期呼び出しの多くは避けられるが、安定版で同期の更新に `flushSync` と `createOptimisticStore` のどちらを使うか、それを呼べる位置にどの制約が残るかを確認する。
 
 ### 2. 複数 root での `QueryClient` 共有
 
@@ -64,6 +72,17 @@ PR `#38728` の時点では 1 つのストアを同時に使えるのは 1 つ�
 ### 3. SSR ハイドレーションとストア初期値
 
 PR `#38728` の SSR (Fizz) ではストアの初期値 (`_initial`) がサーバー描画とハイドレーションの基準になる。`@nkfr26/query` のストリーミング SSR では `receiveQueryData(client)` が HTML ストリームに差し込まれた `<script>` からキャッシュへ逐次データを入れるため、ハイドレーション開始前に入ったデータを各エントリのストア初期値として使えるか、ハイドレーション中に後から届くデータの更新がハイドレーション不整合を起こさないかを確認する。
+
+### 4. 描画の中で始める取得
+
+`useQuery` は、suspend するコンポーネントの描画の中で取得を始める (`useRendered` の `fetchOptimistic`)。PR `#38728` のストアは描画中の更新に警告を出し、Octane は例外を投げる。RTK Query も同じ形の `useSuspenseQuery` を draft に戻し、親が取得を始めて Suspense の下で読む形を試している。理由は 3 つある。最初の描画で suspend したコンポーネントはマウントしないので購読を持てないこと、streaming SSR では描画の中で取得を始める副作用を追いにくいこと、promise を suspend するコンポーネントの上で持つという React チームの指針である。置き換えるときは、取得の開始をストアの外に残すか、取得を始める場所を描画の外へ移すかを決める。
+
+## 見直すきっかけ
+
+- `use(observer)` が公開されたら、「置き換え先との対応」の表を見直し、描画の中で取得を始める形を続けるかを決める (条件 4)
+- `createOptimisticStore` が公開されたら、同期で届ける更新 (取得の開始と `clear()`) をそちらに移すかを決める。`useOptimistic` による楽観的更新を移すかも比べる
+- 既定で transition にする点が変わったら、表の 3 列目と条件 1 を見直す
+- 1 つのストアを複数の root で読めるようになったら、条件 2 のアダプタ層をなくす
 
 ## 関連ファイル
 
