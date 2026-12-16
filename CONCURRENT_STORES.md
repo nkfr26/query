@@ -36,7 +36,7 @@ PR のコメントで、作者は `createStore` を、コンポーネントの�
 
 関連する変更として、Suspense の fallback の throttle を変える実験的なオプションが入った ([react/react#38692](https://github.com/react/react/pull/38692))。Suspense の `unstable_throttle` が root とサーバーのオプション `unstable_suspenseThrottle` を 1 つの境界で上書きする。既定は 300 ms のままで、React は中身を描画しておき、コミットを遅らせる。
 
-ほかのライブラリでは、Octane が `createStore` と `use(store)` を取り込んだ ([octanejs/octane#3537](https://github.com/octanejs/octane/pull/3537))。React と違い、1 つのストアを複数の root で読め、描画中の `store.update` は例外 (`SignalWriteError`) になる。RTK Query は、suspend するコンポーネントが描画の中で取得を始める `useSuspenseQuery` ([reduxjs/redux-toolkit#5693](https://github.com/reduxjs/redux-toolkit/pull/5693)) を draft に戻した。代わりに、親が取得を始めて Suspense の下で読む `useStartQuery` と `useReadQuery` を試している ([reduxjs/redux-toolkit#5703](https://github.com/reduxjs/redux-toolkit/pull/5703))。
+ほかのデータ取得ライブラリでは、RTK Query が、suspend するコンポーネントが描画の中で取得を始める `useSuspenseQuery` ([reduxjs/redux-toolkit#5693](https://github.com/reduxjs/redux-toolkit/pull/5693)) を draft に戻した。代わりに、親が取得を始めて Suspense の下で読む `useStartQuery` と `useReadQuery` を試している ([reduxjs/redux-toolkit#5703](https://github.com/reduxjs/redux-toolkit/pull/5703))。Apollo の `useBackgroundQuery` と `useReadQuery` と同じ形である。
 
 ## 置き換え先との対応
 
@@ -57,7 +57,7 @@ PR のコメントで、作者は `createStore` を、コンポーネントの�
 
 ## 置き換え時に確認する条件
 
-安定版 API が確定した段階で、仕様 (`SPEC.md`) を崩さずに React 配送層を置き換えられるかを次の 4 点で確認する。
+安定版 API が確定した段階で、仕様 (`SPEC.md`) を崩さずに React 配送層を置き換えられるかを次の 5 点で確認する。
 
 ### 1. 同期の更新の方法と呼べる位置
 
@@ -75,11 +75,25 @@ PR `#38728` の SSR (Fizz) ではストアの初期値 (`_initial`) がサーバ
 
 ### 4. 描画の中で始める取得
 
-`useQuery` は、suspend するコンポーネントの描画の中で取得を始める (`useRendered` の `fetchOptimistic`)。PR `#38728` のストアは描画中の更新に警告を出し、Octane は例外を投げる。RTK Query も同じ形の `useSuspenseQuery` を draft に戻し、親が取得を始めて Suspense の下で読む形を試している。理由は 3 つある。最初の描画で suspend したコンポーネントはマウントしないので購読を持てないこと、streaming SSR では描画の中で取得を始める副作用を追いにくいこと、promise を suspend するコンポーネントの上で持つという React チームの指針である。置き換えるときは、取得の開始をストアの外に残すか、取得を始める場所を描画の外へ移すかを決める。
+`useQuery` は、suspend するコンポーネントの描画の中で取得を始める (`useRendered` の `fetchOptimistic`)。PR `#38728` のストアは描画中の更新に警告を出す。RTK Query も同じ形の `useSuspenseQuery` を draft に戻し、親が取得を始めて Suspense の下で読む形を試している。理由は 3 つある。最初の描画で suspend したコンポーネントはマウントしないので購読を持てないこと、streaming SSR では描画の中で取得を始める副作用を追いにくいこと、promise を suspend するコンポーネントの上で持つという React チームの指針である。置き換えるときは、取得の開始をストアの外に残すか、取得を始める場所を描画の外へ移すかを決める。
+
+### 5. 描画が読む値
+
+PR `#38728` のストアでは、描画が読む値はその描画の lane で決まる。保留中の書き込みの lane を含む描画は最新の値 (`_transition`) を読み、含まない描画はコミット済みの値 (`_committed`) を読む (`readStore`)。Action が待っている間の transition の書き込みは Action の lane に入るので、Action の外の急ぎの描画はコミット済みの値を読む。PR のテスト「a reader that mounts during a transition shows the committed value, then updates with the transition」でも、transition が待っている間に急ぎの更新でマウントした読み手は、前からある読み手と同じコミット済みの値を出す。
+
+現在の実装では、Action の途中に `clear()` でデータが消えたコンポーネントは、描画のたびにキャッシュの最新の値を読む。Action の途中に transition の外でマウントした `useQuery` は、マウントした時点のキャッシュの値を出す。どちらも前から表示しているコンポーネントと表示が違うことがある。置き換えると、どちらもコミット済みの値を出すので、表示の違いはなくなる。一方、`clear()` の後に Action の途中で再取得が終わっても、Action が終わるまで fallback のままになる。
+
+置き換えるときは次の仕様とテストを書き直す。
+
+- `SPEC.md`「キャッシュを消す操作」の節の例外。`clear()` でデータが消えたコンポーネントは、Action の途中に transition の外で描画し直されると、Action の途中でもキャッシュのデータを表示する
+- `SPEC.md`「キャッシュの変更の届け方」の節の、Action の実行中に transition の外でマウントした `useQuery` の表示の違いの表と、この表を参照する「楽観的更新」の節の `confirmed` の説明
+- `tests/react/delivery.oracle.test.tsx` の法則 `delivery/held`。Action の途中に初めてコミットしたコンポーネントが、そのときの値を出すことを前提にしている
+- `tests/react/delivery.test.tsx` の「reads the latest cache after clear() until the Action ends, also once a fetch starts」と「reads the refetched data during an Action after clear() runs between render and mount」
+- `tests/react/delivery.property.test.tsx` の「a component whose data clear() removed during an Action, for any later changes」。正解が「その描画の時点のキャッシュ」から「React が決める値」に変わるので、描画の中でキャッシュを読む `useCacheInRender` と、その `"use no memo"` も要らなくなる
 
 ## 見直すきっかけ
 
-- `use(observer)` が公開されたら、「置き換え先との対応」の表を見直し、描画の中で取得を始める形を続けるかを決める (条件 4)
+- `use(observer)` が公開されたら、「置き換え先との対応」の表を見直し、描画の中で取得を始める形を続けるかを決める (条件 4)。描画が読む値が `createStore` と同じかを確かめ、条件 5 の仕様とテストを書き直す
 - `createOptimisticStore` が公開されたら、同期で届ける更新 (取得の開始と `clear()`) をそちらに移すかを決める。`useOptimistic` による楽観的更新を移すかも比べる
 - 既定で transition にする点が変わったら、表の 3 列目と条件 1 を見直す
 - 1 つのストアを複数の root で読めるようになったら、条件 2 のアダプタ層をなくす

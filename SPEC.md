@@ -973,7 +973,7 @@ todoQueries                       ← 根 (名前空間)
 - クライアントから React 層への通知はデータの変更 (`useQuery` と `useQueries`) と取得中かどうかの変化 (`useIsFetching`) の2つの経路に分ける。どちらの経路のフックも購読した値を React の state に持ち、通常の変更は `startTransition` の中で書き込む。キャッシュの変更の購読には `useSyncExternalStore` を使わない
   - `useSyncExternalStore` の更新は transition に参加できず、常に同期で描画される。[React Labs (2025-04)] の記事は、`useSyncExternalStore` を使うと transition などの並行機能から外れ、表示中の内容が Suspense の fallback に置き換わると書いている
   - state に書けば、キャッシュの変更は React の state の更新と同じに扱われる。Action の中で起きた変更は、その Action が終わるのと同時に画面に出る。楽観的更新に使う `useOptimistic` は、この形を前提にしている (楽観的更新の節)
-  - 外部のストアを transition に参加させる React の API (Concurrent Stores) はまだ安定版に入っていないため、今は現行の React で動く形にする。データと取得状態の経路とフックを分けておけば、将来 Concurrent Stores が入ったときに公開 API を変えずに内部だけ置き換えられる (`CONCURRENT_STORES.md`)
+  - 外部のストアを transition に参加させる React の API はまだ安定版にないため、今は現行の React で動く形にする。データと取得状態の経路とフックを分けておけば、その API が出たときに、フックの形を変えずに内部だけを置き換えられる見込みがある (`CONCURRENT_STORES.md`)
 - 実行中の Action があると、transition の中で届けた変更は、実行中の Action がすべて終わるまで画面に出ない。React が実行中の transition をまとめて扱うため (react.dev の `useTransition` の注意書き)
   - 例: 長いアップロードを Action で送っている間は、ほかのクエリの再取得の結果も画面に出ない
   - ミューテーションを同時に行っても、表示が古い値に戻らないのは、この性質のため (楽観的更新の節)
@@ -986,8 +986,7 @@ todoQueries                       ← 根 (名前空間)
   - `useIsFetching` は受動的な購読であり、suspend せず、取得を始めない。エントリを表示中とはみなさないため、GC を止めず、invalidate やフォーカス・再接続による再取得の対象にもしない
   - サーバーでの描画ではハイドレーションの食い違いを防ぐため常に `false` を返す
 - `useQuery`、`useQueries`、`useIsFetching` はいずれも描画時点のキャッシュの最新の値から表示を始める。最初の描画からマウントまでの間にキャッシュが変わった場合も、マウントしたときに同じ規則で届けて取りこぼさない
-  - `useQuery` と `useQueries` では、`clear()` が起きていれば transition の外、それ以外のデータ変更は transition の中で届ける
-  - `useIsFetching` では、`true` への変化と `clear()` を伴う変化は transition の外、通常の `false` への変化は transition の中で届ける
+  - `useQuery` と `useQueries` では、データが消えていれば (`clear()` か、表示していないエントリの `remove`) transition の外、それ以外のデータ変更は transition の中で届ける
   - 例: Action の実行中に、古いエントリを表示する `useQuery` と同じエントリを見る `useIsFetching` を同時にマウントする。`useQuery` がマウントしたときに再取得を始めると、`useIsFetching` は描画の後に始まったこの取得をマウントしたときに受け取り、Action の終わりを待たずに `true` になる
 - transition の待機中にデータが消えたエントリがある場合は、消えたデータをコミットせず描画し直して再取得を待つ
   - 兄弟コンポーネントや `useQueries` のうち、1つ目がキャッシュのデータで描画された後、別のエントリの取得を transition で待っている間に1つ目のデータが消えることがある (`client.remove` や `client.clear`)。そのままコミットすると消えたデータが画面に出た直後に Suspense の fallback に置き換わるため、コミット前にデータの有無を確かめ、消えていれば transition のまま描画し直して再取得を待つ
@@ -1120,9 +1119,9 @@ todoQueries                       ← 根 (名前空間)
   - 使い回せるのは普通のオブジェクトと配列だけ。`Date` などは毎回新しいオブジェクトになる。再描画が増えるだけで、表示は正しい
   - 入れ子が 500 段より深い部分は比べずに、新しいデータをそのまま使う (TanStack と同じ)。比べる処理は入れ子を1段ずつたどるので、上限がないと深いデータでスタックがあふれる
   - 構造共有を切る `structuralSharing: false` は持たない。そのため、レスポンスが大きく、比べる処理で遅くなる場合も切れない。TanStack のドキュメントも切る場面としてこの場合を挙げている
-- 購読する状態ごとにフックと通知経路を分ける。`useQuery` は `{ data, confirmed }` (無限スクロールでは `fetchNextPage` と `hasNextPage` も) を普通のオブジェクトとして返し、getter によるプロパティ追跡は持たない
+- 購読する状態ごとにフックと通知経路を分ける。`useQuery` は `{ data, confirmed }` (無限スクロールでは `fetchNextPage` と `hasNextPage` も) を普通のオブジェクトとして返し、getter によるプロパティ追跡は持たない。`confirmed` は楽観的更新の節に書く
   - 取得中かどうかは `useIsFetching(scope?)` に分けている。取得のたびに変わる状態とデータ本体でフックと経路を分ければ、データだけを読むコンポーネントは取得の開始や終了、再取得の失敗では再描画されず、getter による追跡も要らない
-  - React の Concurrent Stores ([React PR #38728]) もセレクタを持たず、ストアを分けて購読する前提である。同期で出す更新は別の API (`createOptimisticStore`) で扱う予定とされている。データと取得状態を別のフックと経路に分けておけば、React が外部のストア向けの API を出したときに、フックの形を変えずに内部だけを置き換えられる見込みがある (`CONCURRENT_STORES.md`)
+  - React の Concurrent Stores ([React PR #38728]) もセレクタを持たず、ストアを分けて購読する前提である。同期で出す更新は別の API (`createOptimisticStore`) で扱う予定とされている。置き換えの見込みはキャッシュの変更の届け方の節に書く (`CONCURRENT_STORES.md`)
   - 次の3つのコンポーネントは、`data` が変わらないまま、もう1回描画することがある。表示は正しい
     - エントリを切り替えたコンポーネント。state が新しいエントリに追いつくときに描画する
     - Action の実行中に `clear()` の後で表示し直したコンポーネント。Action が止めた state が追いつくときに描画する
@@ -1141,7 +1140,7 @@ todoQueries                       ← 根 (名前空間)
   - Compiler はフックの戻り値と引数を、書き換わらないものとみなす ([Return values and arguments to Hooks are immutable])。同じオブジェクトのまま中身が変わる値を描画の中で読むと、Compiler は値が変わっていないとみなし、前の結果を使い続ける。React のドキュメントはこの性質を interior mutability と呼ぶ ([incompatible-library])
 - `useQuery` と `useQueries` は getter がなく中身も変わらない普通のオブジェクトを返す。結果のプロパティはその描画の時点の値で、後から読んでも変わらない。そのため、Compiler がオブジェクトで比べても、プロパティで比べても、前の結果を使い続けることはない
   - 結果を丸ごと子のコンポーネントに渡しても、子は新しい値で描画される
-  - `data` から直接プロパティを取り出す書き方は Compiler と相性がよい。構造共有で変わっていない部分オブジェクトの参照が保たれるため、子コンポーネントや派生計算で前の結果を再利用できる
+  - `data` から直接プロパティを取り出す書き方は Compiler と相性がよい (再描画を減らす仕組みの節)
   - 結果のオブジェクトを `useEffect` の依存配列に入れると、描画のたびに effect が動く。依存配列には分割代入した値を入れる。TanStack Query も結果を描画のたびに作り、ESLint のルール `no-unstable-deps` で、結果を依存配列に入れないよう求める
 - `fetchNextPage` と、`useMutation` の `mutate` と `action` は、同じ関数を返し続ける。`fetchNextPage` はエントリとクライアントが変わるまで、`mutate` と `action` はミューテーションの定義とクライアントが変わるまで同じになる。どれも描画に使う値を返さないので、Compiler が関数を使い回しても、古い値は表示されない
 - クライアント (`useQueryClient()` の戻り値) は、同じオブジェクトのまま中のキャッシュが変わる。クライアントとエントリが同じ間、Compiler は描画の中で呼んだ `client.get` の戻り値を使い回す。そのため、キャッシュが変わっても、最初に読んだ値を表示し続ける。キャッシュの変更に合わせて表示を変える値は `useQuery` で読む
@@ -1153,7 +1152,7 @@ todoQueries                       ← 根 (名前空間)
   - コンパイルしても省ける処理がない。`useQuery` の結果は描画のたびに作るので、Compiler は結果を使い回せない。ライブラリのフックは JSX を返さず、JSX を返すのはアプリの根元に置く `QueryProvider` だけ。アプリのコンポーネントは、アプリの Compiler が memo 化する
   - `useQuery` や `useIsFetching` は描画の中でクライアントからキャッシュの最新の値を読む。Compiler は同じクライアントから読む値を書き換わらないものとみなすため、ライブラリの内部実装をコンパイルする前提に合わない
   - Compiler が値を比べて前の結果を使い回す処理を足す分だけ、バンドルが大きくなる
-  - 事前にコンパイルしないことで書けなくなる場面はない。コンパイルしても `useQuery` の結果は使い回せず、Compiler を使わないアプリで省ける描画もないため
+  - 事前にコンパイルしないことで書けなくなる場面はない
   - React Compiler の作業部会は、アプリは自分のコードだけをコンパイルし、ライブラリのコードはコンパイルしないことを勧める ([React Compiler WG #10])。そのため、ライブラリのコードはコンパイルされない前提で書く
   - TanStack Query も事前にコンパイルしない
 
@@ -1166,7 +1165,7 @@ todoQueries                       ← 根 (名前空間)
   - この条件はライブラリが決め、変更できない。アプリはエラーをどこで扱うかを Error Boundary の置き場所で決める
   - データがある状態で再取得に失敗した場合は、古いデータを返し続け、`queries.onError` に通知する
   - Action の実行中に transition の外で suspend したコンポーネントは、その取得が失敗すると、Action の実行中でも Error Boundary を表示する。ただし、そのコンポーネントの transition の更新が Action の中で止められているときは、Action が終わるまで表示しない (React の動き)
-- `useQuery` は `{ data, confirmed }` (無限スクロールのエントリでは `fetchNextPage` と `hasNextPage` も) を返し、`error` は含めない。`confirmed` は楽観的更新の節に書く
+- `useQuery` の結果に `error` は含めない。結果の形は再描画を減らす仕組みの節に書く
   - Suspense 前提では、データがない初回の失敗は Error Boundary に届く。データがある状態での再取得の失敗は、[TkDodo #11] が示すとおり表示中の画面を失わずにトーストなどで知らせる用途が中心であり、`queries.onError` (`hasData: true`) で1か所にまとめられる
   - `useQuery` の結果に `error` を含めると、`data` が変わっていない再取得失敗でもすべての `useQuery` が再描画される。getter によるプロパティ追跡を持たない設計では、エラーを読まないコンポーネントまで再描画される
   - `useQuery` に `error` がなくて書けない場面: すでにデータを表示している特定のコンポーネントの中にだけ、直近の再取得エラーのインライン表示を出したい場合。今は `queries.onError` からトーストやアプリ側のストアへ渡して表示する。必要になった場合も、受動的な別フック (例: `useQueryError(entry)`) として今の書き方を壊さずに後から足せる
@@ -1212,7 +1211,7 @@ todoQueries                       ← 根 (名前空間)
 - 成功した後は既定ですべてのエントリを invalidate する ([TkDodo #25] の勧め)。再取得するのは表示中か取得中のエントリだけで、ほかは stale にする (取得の節)
   - 範囲を細かく決めると、書き忘れたときに古いデータが残り、気づきにくい。機能が増えると、「別のデータも再取得が要った」と後から分かり、すべてのミューテーションを見直すことになる。すべてを既定にすれば、書き忘れても余分に取得するだけで表示は正しい
   - React Router は action の後にすべての loader を呼び直し、Solid Router は action の後に表示中の query をすべて再取得する。どちらも既定ですべてを対象にする
-  - `invalidates` は、範囲を狭めるために使う。`input` の値でエントリは選べない (スコープの節)。`optimistic` の `set` が指すエントリは、範囲の外でも invalidate する (楽観的更新の節)
+  - `invalidates` は、範囲を狭めるために使う。`input` の値でエントリは選べない (スコープの節)
   - 表示中の無限スクロールのクエリは、invalidate されると全ページを順に再取得する。関係のないミューテーションの後でも、読んだページの数だけ再取得する。ページを多く読む一覧ではミューテーションの `invalidates` で範囲を狭めるか、`awaits` で待つ範囲から外す
   - 表示しているデータをサーバーで消すミューテーションでは、`updates` の `remove` でそのエントリを消す (API の例の `removeTodo`、キャッシュを消す操作の節)。消さないと、既定の invalidate でそのエントリを再取得して失敗する。`awaits` で待たないようにしても、再取得と失敗は起きる
 - 定義に `staleTime: Infinity` を書いたクエリのエントリは、既定の invalidate (すべて) から外れる。ただし、受け取ったまま一度も読まれないエントリは外れない (SSR の節)。`invalidates` で名指ししたとき、`optimistic` の `set` が指したとき、アプリが `client.invalidate()` を呼んだときは再取得する
@@ -1242,7 +1241,7 @@ todoQueries                       ← 根 (名前空間)
   - その代わり、`isPending` は再取得の分だけ長く続く。`useActionState` の順番待ちの列では、各 Action が `fn` と再取得の時間を占める。`updates` で書いたエントリと消したエントリは再取得しないので、その分は待たない
   - ミューテーションの実行中に始めた画面の移動も、ミューテーションが終わるまで画面に出ない。React が実行中の transition をまとめて扱うため (キャッシュの変更の届け方の節)
 - `awaits` を書くと、その範囲と `optimistic` の `set` が指すエントリの再取得だけを待つ。範囲の外の再取得は続き、結果はミューテーションが終わった後に画面に出る。`awaits: []` なら、待つのは `optimistic` の `set` が指すエントリだけになる
-  - ほかのキャッシュの変更と画面の移動は、ミューテーションが終わるまで画面に出ない (キャッシュの変更の届け方の節)。そのため、遅い再取得を1つ待つだけで、画面全体の更新が遅れる。例: 無限スクロールの一覧を表示している画面では、関係のないミューテーションでも、読んだページの数だけ再取得を待つ。すべてを invalidate し、大事な再取得だけを待つ例は [TkDodo #25] にもある
+  - 遅い再取得を1つ待つだけで、画面全体の更新が遅れる (キャッシュの変更の届け方の節)。例: 無限スクロールの一覧を表示している画面では、関係のないミューテーションでも、読んだページの数だけ再取得を待つ。すべてを invalidate し、大事な再取得だけを待つ例は [TkDodo #25] にもある
   - 詳細の画面から一覧へ移る場合 ([TkDodo #25]) は、既定では表示中の詳細の再取得を待ってから移る。`awaits: [todoQueries.list]` と書けば、表示していない一覧は stale にするだけなので、`fn` が終わった時点で移る
   - `awaits` は定義にだけ書き、呼び出しごとには書かない。待つのは表示中か取得中のエントリだけなので、同じ `awaits` でも、呼ぶ画面によって待つものが変わるため。例: 上の `awaits: [todoQueries.list]` は一覧の画面で呼ぶと一覧の再取得を待つ
   - `isPending` が false になった時点で新しいのは、待った範囲のデータだけになる
@@ -1517,7 +1516,7 @@ todoQueries                       ← 根 (名前空間)
 [uhyo「Async React時代の宣言的UI 2」]: https://zenn.dev/uhyo/articles/async-react-debounce-2
 [uhyo「Async React時代の宣言的UI 3」]: https://zenn.dev/uhyo/articles/async-react-action-queue
 [React Labs (2025-04)]: https://react.dev/blog/2025/04/23/react-labs-view-transitions-activity-and-more
-[React PR #38728]: https://github.com/facebook/react/pull/38728 "[React] Add experimental createStore and use(store)"
+[React PR #38728]: https://github.com/react/react/pull/38728 "[React] Add experimental createStore and use(store)"
 [renderToReadableStream]: https://react.dev/reference/react-dom/server/renderToReadableStream
 [hydrateRoot]: https://react.dev/reference/react-dom/client/hydrateRoot
 [hooks.init]: https://github.com/sindresorhus/ky#hooksinit
