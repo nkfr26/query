@@ -11,6 +11,7 @@ import {
   useIsFetching,
   useQueries,
   useQuery,
+  useQueryClient,
 } from "../../src/index.ts";
 import type { QueryClient, QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
@@ -53,6 +54,15 @@ interface Commit {
   readonly read: string | undefined;
 }
 
+// React can commit a render later than it ran, as when it throttles revealing a Suspense boundary,
+// so Status reads the cache in its render. React Compiler would reuse a client.get from an earlier
+// render, even inside a hook.
+function useCacheInRender(entry: Parameters<typeof useQuery<string>>[0]): string | undefined {
+  "use no memo";
+
+  return useQueryClient().get(entry);
+}
+
 // renders is a prop, so that a parent render reaches Status also when React Compiler memoizes it
 function Status({
   entry,
@@ -61,13 +71,14 @@ function Status({
 }: {
   readonly entry: Parameters<typeof useQuery<string>>[0];
   readonly renders: number;
-  readonly onCommit: () => void;
+  readonly onCommit: (read: string | undefined) => void;
 }) {
   const { data } = useQuery(entry);
   const isFetching = useIsFetching(entry);
+  const read = useCacheInRender(entry);
 
   useLayoutEffect(() => {
-    onCommit();
+    onCommit(read);
   });
 
   return (
@@ -84,7 +95,7 @@ function Screen({
 }: {
   readonly entry: Parameters<typeof useQuery<string>>[0];
   readonly action: Promise<undefined>;
-  readonly onStatusRender: () => void;
+  readonly onStatusRender: (read: string | undefined) => void;
 }) {
   const [, startUpload] = useTransition();
   const [renders, setRenders] = useState(0);
@@ -141,14 +152,12 @@ function render(client: QueryClient, entry: Parameters<typeof useQuery<string>>[
           <Screen
             entry={entry}
             action={action.promise}
-            onStatusRender={() => {
+            onStatusRender={(read) => {
               const element = shown();
 
-              // the cache is read when Status commits, since React Compiler reuses a client.get
-              // from its render; a commit that bails out of Status keeps what it showed
               commits.push({
                 shown: element?.textContent ?? "",
-                read: element?.hasAttribute("title") === true ? client.get(entry) : undefined,
+                read: element?.hasAttribute("title") === true ? read : undefined,
               });
             }}
           />
