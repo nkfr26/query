@@ -19,12 +19,15 @@ afterEach(() => {
   unmountAll();
 });
 
-export function mount(ui: ReactNode): HTMLElement {
+export function mount(
+  ui: ReactNode,
+  { strict = true }: { readonly strict?: boolean } = {}
+): HTMLElement {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   roots.add(root);
-  root.render(<StrictMode>{ui}</StrictMode>);
+  root.render(strict ? <StrictMode>{ui}</StrictMode> : ui);
 
   return container;
 }

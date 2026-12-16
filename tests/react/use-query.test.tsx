@@ -781,6 +781,54 @@ describe("a removed entry", () => {
       expect(client.get(todoQueries.detail(1))).toBeUndefined();
     });
   });
+
+  it("never shows an earlier useQueries entry that a later entry's fn removes before its first await", async () => {
+    const fresh = Promise.withResolvers<Todo>();
+
+    const queries = defineQueries("todos", {
+      first: async () => {
+        return await fresh.promise;
+      },
+      second: async (_: undefined, { client: queryClient }) => {
+        queryClient.remove(queries.first());
+        queryClient.set(queries.second(), todo("Second"));
+
+        return await Promise.resolve(todo("Second"));
+      },
+    });
+
+    const client = createTestClient();
+    client.set(queries.first(), todo("Stale"));
+    const commits: string[] = [];
+
+    function Pair() {
+      const [a, b] = useQueries([queries.first(), queries.second()]);
+      const text = `${a.data.title} / ${b.data.title}`;
+
+      useLayoutEffect(() => {
+        commits.push(text);
+      });
+
+      return <p>{text}</p>;
+    }
+
+    // StrictMode renders twice, and the second render reads the cache after the removal.
+    const container = mount(
+      <QueryProvider client={client}>
+        <Suspense fallback={<p>loading</p>}>
+          <Pair />
+        </Suspense>
+      </QueryProvider>,
+      { strict: false }
+    );
+
+    fresh.resolve(todo("Fresh"));
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toBe("Fresh / Second");
+    });
+    expect(commits).toStrictEqual(["Fresh / Second"]);
+  });
 });
 
 describe("useQuery types", () => {

@@ -6,6 +6,7 @@ import { renderToString } from "react-dom/server";
 import { ErrorBoundary } from "react-error-boundary";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { INTERNAL } from "../../src/core/types.ts";
 import {
   defineQueries,
   QueryProvider,
@@ -1018,5 +1019,301 @@ describe("delivering cache changes", () => {
     await vi.waitFor(() => {
       expect(container.querySelector("p")?.textContent).toBe("idle");
     });
+  });
+
+  it("stops delivering fetching changes to useIsFetching after it unmounts", async () => {
+    const { calls, letters } = controlledQueries();
+    const client = createTestClient();
+    const entry = letters.letter(1);
+    const deliveries: boolean[] = [];
+    const { observeFetching } = client[INTERNAL];
+
+    vi.spyOn(client[INTERNAL], "observeFetching").mockImplementation((observer) => {
+      return observeFetching({
+        scope: observer.scope,
+        deliver: (fetching, urgent) => {
+          deliveries.push(fetching);
+          observer.deliver(fetching, urgent);
+        },
+      });
+    });
+
+    function Indicator() {
+      const fetching = useIsFetching(entry);
+
+      return <p>{fetching ? "fetching" : "idle"}</p>;
+    }
+
+    function App() {
+      const [shown, setShown] = useState(true);
+
+      return (
+        <QueryProvider client={client}>
+          {shown ? <Indicator /> : null}
+          <button
+            type="button"
+            onClick={() => {
+              setShown(false);
+            }}
+          >
+            hide
+          </button>
+        </QueryProvider>
+      );
+    }
+
+    const container = mount(<App />);
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("idle");
+    });
+
+    container.querySelector("button")?.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")).toBeNull();
+    });
+
+    const fetch = client.query(entry);
+    await sleep(20);
+    expect(deliveries).toStrictEqual([]);
+
+    calls[0]?.resolve("A");
+    await fetch;
+  });
+
+  it.each([{ strict: true }, { strict: false }])(
+    "reads the new client fetching state when QueryProvider switches clients (strict: $strict)",
+    async ({ strict }) => {
+      const { calls, letters } = controlledQueries();
+      const clientA = createTestClient();
+      const clientB = createTestClient();
+      const entry = letters.letter(1);
+      const commits: boolean[] = [];
+
+      const fetchA = clientA.query(entry);
+
+      function Indicator() {
+        const fetching = useIsFetching(entry);
+
+        useLayoutEffect(() => {
+          commits.push(fetching);
+        });
+
+        return <p>{fetching ? "fetching" : "idle"}</p>;
+      }
+
+      function App() {
+        const [which, setWhich] = useState<"A" | "B">("A");
+
+        return (
+          <QueryProvider client={which === "A" ? clientA : clientB}>
+            <Indicator />
+            <button
+              type="button"
+              onClick={() => {
+                setWhich(which === "A" ? "B" : "A");
+              }}
+            >
+              toggle
+            </button>
+          </QueryProvider>
+        );
+      }
+
+      const container = mount(<App />, { strict });
+
+      await vi.waitFor(() => {
+        expect(container.querySelector("p")?.textContent).toBe("fetching");
+      });
+
+      commits.length = 0;
+      container.querySelector("button")?.click();
+      await vi.waitFor(() => {
+        expect(container.querySelector("p")?.textContent).toBe("idle");
+      });
+      expect(commits).toStrictEqual([false]);
+
+      calls[0]?.resolve("A");
+      await fetchA;
+
+      const fetchB = clientB.query(entry);
+      await vi.waitFor(() => {
+        expect(container.querySelector("p")?.textContent).toBe("fetching");
+      });
+
+      commits.length = 0;
+      container.querySelector("button")?.click();
+      await vi.waitFor(() => {
+        expect(container.querySelector("p")?.textContent).toBe("idle");
+      });
+      expect(commits).toStrictEqual([false]);
+
+      calls[1]?.resolve("B");
+      await fetchB;
+    }
+  );
+
+  it("reads the refetched data during an Action after clear() runs between render and mount", async () => {
+    const { calls, letters } = controlledQueries();
+    const client = createTestClient();
+    const first = letters.letter(1);
+    const second = letters.letter(2);
+    client.set(first, "A");
+    client.set(second, "B");
+    const action = Promise.withResolvers<undefined>();
+    actions.add(action.resolve);
+    let refetch: Promise<string> | undefined;
+    let startAction: (() => void) | undefined;
+    let showPair: (() => void) | undefined;
+    let rerender: (() => void) | undefined;
+
+    function Pair({ tick }: { readonly tick: number }) {
+      const [a, b] = useQueries([first, second]);
+
+      useLayoutEffect(() => {
+        if (refetch === undefined) {
+          client.clear();
+          refetch = client.query(first);
+          client.set(second, "B2");
+        }
+      });
+
+      return <p data-tick={tick}>{`${a.data} ${b.data}`}</p>;
+    }
+
+    function App() {
+      const [shown, setShown] = useState(false);
+      const [tick, setTick] = useState(0);
+      const [, startUpload] = useTransition();
+
+      useLayoutEffect(() => {
+        startAction = () => {
+          startUpload(async () => {
+            await action.promise;
+          });
+        };
+
+        showPair = () => {
+          setShown(true);
+        };
+
+        rerender = () => {
+          setTick((count) => {
+            return count + 1;
+          });
+        };
+      });
+
+      return (
+        <QueryProvider client={client}>
+          <Suspense fallback={<p>loading</p>}>{shown ? <Pair tick={tick} /> : null}</Suspense>
+        </QueryProvider>
+      );
+    }
+
+    const container = mount(<App />);
+
+    const visible = () => {
+      return [...container.querySelectorAll("p")].flatMap((element) => {
+        return element.style.display === "none" ? [] : [element.textContent];
+      });
+    };
+
+    await sleep(20);
+    startAction?.();
+    await sleep(20);
+    showPair?.();
+
+    await vi.waitFor(() => {
+      expect(refetch).toBeDefined();
+      expect(visible()).toStrictEqual(["loading"]);
+    });
+
+    calls[0]?.resolve("A2");
+    await expect(refetch).resolves.toBe("A2");
+    rerender?.();
+
+    await vi.waitFor(() => {
+      expect(visible()).toStrictEqual(["A2 B"]);
+    });
+
+    action.resolve(undefined);
+
+    await vi.waitFor(() => {
+      expect(visible()).toStrictEqual(["A2 B2"]);
+    });
+  });
+
+  it("keeps showing a fetch that ends during an Action when the previous scope starts fetching before it unsubscribes", async () => {
+    const { calls, letters } = controlledQueries();
+    const client = createTestClient();
+    const first = letters.letter(1);
+    const second = letters.letter(2);
+
+    const secondFetch = Promise.allSettled([client.query(second)]);
+
+    const action = Promise.withResolvers<undefined>();
+    actions.add(action.resolve);
+    let firstFetch: Promise<string> | undefined;
+    let showSecond: (() => void) | undefined;
+
+    function Indicator({ id }: { readonly id: number }) {
+      const fetching = useIsFetching(id === 1 ? first : second);
+
+      useLayoutEffect(() => {
+        if (id === 2 && firstFetch === undefined) {
+          client.remove(second);
+          firstFetch = client.query(first);
+        }
+      });
+
+      return <p>{fetching ? "fetching" : "idle"}</p>;
+    }
+
+    function App() {
+      const [id, setId] = useState(1);
+
+      useLayoutEffect(() => {
+        showSecond = () => {
+          setId(2);
+        };
+      });
+
+      return (
+        <QueryProvider client={client}>
+          <Indicator id={id} />
+        </QueryProvider>
+      );
+    }
+
+    const container = mount(<App />);
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("idle");
+    });
+
+    startTransition(async () => {
+      await action.promise;
+    });
+    // Outside an event, React runs the effects after the client's notification microtask, so the
+    // previous scope's observer is still subscribed when the fetch of the first entry starts.
+    showSecond?.();
+    await sleep(30);
+
+    expect(firstFetch).toBeDefined();
+    expect(container.querySelector("p")?.textContent).toBe("fetching");
+
+    action.resolve(undefined);
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("p")?.textContent).toBe("idle");
+    });
+
+    calls[1]?.resolve("A");
+    await expect(firstFetch).resolves.toBe("A");
+    await expect(secondFetch).resolves.toMatchObject([
+      { status: "rejected", reason: { name: "AbortError" } },
+    ]);
   });
 });

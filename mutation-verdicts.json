@@ -22,19 +22,19 @@
       "note": "src/core/html-position.ts:347 negate-condition. readUntil: the skip to the next `<` is only a speed-up: with it off, readUntil hands every byte to the same handlers, which ignore bytes other than `<` in these states"
     },
     {
-      "review_key": "33a8523544aa8533",
+      "review_key": "dc63d9fba6e618e0",
       "verdict": "equivalent",
-      "note": "src/core/query-client.ts:374 relational-operator. fetchQuery: after the awaited fetch, settled is a new empty value only after clear(), and signal.throwIfAborted() has already thrown for clear(). An empty settled that remove leaves is the cached one or belongs to an entry that remove deleted. The empty check narrows the type"
+      "note": "src/core/query-client.ts:449 relational-operator. fetchQuery: after the awaited fetch, settled is a new empty value only after clear(), and signal.throwIfAborted() has already thrown for clear(). An empty settled that remove leaves is the cached one or belongs to an entry that remove deleted. The empty check narrows the type"
     },
     {
-      "review_key": "c7fb0cb2343762f5",
+      "review_key": "99313ef9e7b40e2b",
       "verdict": "equivalent",
-      "note": "src/core/query-client.ts:374 string-literal. fetchQuery: after the awaited fetch, settled is a new empty value only after clear(), and signal.throwIfAborted() has already thrown for clear(). An empty settled that remove leaves is the cached one or belongs to an entry that remove deleted. The empty check narrows the type"
+      "note": "src/core/query-client.ts:449 string-literal. fetchQuery: after the awaited fetch, settled is a new empty value only after clear(), and signal.throwIfAborted() has already thrown for clear(). An empty settled that remove leaves is the cached one or belongs to an entry that remove deleted. The empty check narrows the type"
     },
     {
-      "review_key": "1452a735ba408a73",
+      "review_key": "42a4e4a151486f59",
       "verdict": "equivalent",
-      "note": "src/core/query-client.ts:299 relational-operator. run: a settled value without data has no data property, so the argument is undefined either way; the condition narrows the type"
+      "note": "src/core/query-client.ts:365 relational-operator. run: a settled value without data has no data property, so the argument is undefined either way; the condition narrows the type"
     },
     {
       "review_key": "8364704fa009f934",
@@ -77,9 +77,9 @@
       "note": "src/core/html-position.ts:332 relational-operator. ignoresBytesUntilLessThanSign: the skip to the next `<` is only a speed-up: with it off, readUntil hands every byte to the same handlers, which ignore bytes other than `<` in these states"
     },
     {
-      "review_key": "dc40372ee6b68f34",
+      "review_key": "41f3f1076fff092b",
       "verdict": "equivalent",
-      "note": "src/core/query-client.ts:442 arithmetic-operator. clear: generation is only compared for a change, so counting down is as good as counting up"
+      "note": "src/core/query-client.ts:557 arithmetic-operator. clear: generation is only compared for a change, so counting down is as good as counting up"
     },
     {
       "review_key": "b064cce70da3bef2",
@@ -92,19 +92,14 @@
       "note": "src/core/transfer.ts:61 relational-operator. enqueueAround: a length is never negative, so `> 0` and `!= 0` agree"
     },
     {
-      "review_key": "91c208a21e7e8c30",
+      "review_key": "7aa9371d75f4c7d7",
       "verdict": "equivalent",
-      "note": "src/core/query-client.ts:237 relational-operator. setData: a settled value without data has no data property, so `previous` is undefined either way; the condition narrows the type"
+      "note": "src/core/query-client.ts:298 relational-operator. setData: a settled value without data has no data property, so `previous` is undefined either way; the condition narrows the type"
     },
     {
       "review_key": "0c45d77c0f27476c",
       "verdict": "equivalent",
       "note": "src/core/query-client.ts:268 negate-condition. set: a definition takes only an updater in the public type, so the plain-value branch is unreachable"
-    },
-    {
-      "review_key": "0dc7979033f35751",
-      "verdict": "equivalent",
-      "note": "src/core/transfer.ts:138 string-literal. the phase kind is only compared with \"shell\" and \"inFlush\", so any other tag acts as betweenFlushes"
     },
     {
       "review_key": "70c9f9dea3ecef48",
@@ -135,16 +130,6 @@
       "review_key": "098d7037e9465c44",
       "verdict": "equivalent",
       "note": "src/core/html-position.ts:110 boolean-literal. trackHtml `prologue`: settle reads it only after decide() has set it; the initial value is overwritten before it is read"
-    },
-    {
-      "review_key": "e03d55a021d9948c",
-      "verdict": "equivalent",
-      "note": "src/core/infinite.ts:137 string-literal. fn: with no data, fetchPages fetches from the first page whatever the target, since it reads the target only together with data"
-    },
-    {
-      "review_key": "4dd4ad9ff4315518",
-      "verdict": "equivalent",
-      "note": "src/core/transfer.ts:160 string-literal. the phase kind is only compared with \"shell\" and \"inFlush\", so any other tag acts as betweenFlushes"
     },
     {
       "review_key": "20e661aec30778ed",
@@ -200,6 +185,71 @@
       "review_key": "c0913aef146c2b38",
       "verdict": "equivalent",
       "note": "src/core/query-client.ts:426 relational-operator. invalidateQueries: an awaited entry that is not refetched would join the map as undefined; awaiting undefined ends in the next microtask, so its key leaves the awaited keys before any component renders, and Promise.all treats it as done"
+    },
+    {
+      "review_key": "79b3bfb6495167da",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:166 negate-condition. isFetching: the direct Map lookup for an entry scope is only an O(1) speed-up; falling through to matchesScope over queries returns the same boolean"
+    },
+    {
+      "review_key": "5b29ec59f9644ee3",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:308 negate-condition. setData: skipping notifyFetchingFor when wasFetching is false is only a speed-up; notifyFetching deduplicates unchanged values unless an urgent false overrides a non-urgent one, which cannot happen when wasFetching is false"
+    },
+    {
+      "review_key": "5bbe29f7c34098ad",
+      "verdict": "equivalent",
+      "note": "src/core/query-client.ts:542 negate-condition. remove: skipping notifyFetchingFor when wasFetching is false is only a speed-up; notifyFetching deduplicates unchanged values and remove uses non-urgent delivery"
+    },
+    {
+      "review_key": "3c84a2951dec1df9",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:64 return-value. noSubscription: React ignores an undefined unsubscribe return from useSyncExternalStore; returning noop only satisfies @types/react"
+    },
+    {
+      "review_key": "65c4cbb0991c74cc",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:178 negate-condition. sameData: settled data is never undefined and a settled value without data has no data property, so Object.is(a.settled.data, b.settled.data) agrees with the two-branch check"
+    },
+    {
+      "review_key": "71854fb12784e1ad",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:178 logical-operator. sameData: settled data is never undefined and a settled value without data has no data property, so when only one snapshot has data Object.is(data, undefined) is false and agrees with a.settled === b.settled"
+    },
+    {
+      "review_key": "2962671d22c5d367",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:180 relational-operator. sameData: subscribe is only mounted with data snapshots, and clear() creates a fresh empty settled object each time, so non-data snapshots compared by sameData never share the same settled reference"
+    },
+    {
+      "review_key": "54eb234582151d26",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:289 negate-condition. useRendered: when snapshot has no data, skipping the first use() immediately enters the while (!hasData(snapshot)) loop, which calls use(fetchOptimistic(...).promise) and suspends identically"
+    },
+    {
+      "review_key": "e8085de7df8d2be9",
+      "verdict": "equivalent",
+      "note": "src/react/use-base-query.ts:293 negate-condition. useRendered: inside while (!hasData(snapshot)), snapshot has already been read without data and nothing between the read and use() writes to the cache, so hasData(snapshot) is always false here"
+    },
+    {
+      "review_key": "eb0817b8a8c8c356",
+      "verdict": "equivalent",
+      "note": "src/react/use-is-fetching.ts:23 arithmetic-operator. clientIdOf: client IDs are only compared for equality, so counting down produces equally unique IDs"
+    },
+    {
+      "review_key": "8b12b8bf3da17adc",
+      "verdict": "equivalent",
+      "note": "src/react/use-is-fetching.ts:39 string-literal. scopeKeyOf: the all-scope key only needs to be disjoint from \"entry:...\" and \"s:...\", so \"\" works identically to \"all\""
+    },
+    {
+      "review_key": "ba1b85d63fba9f7f",
+      "verdict": "equivalent",
+      "note": "src/react/use-is-fetching.ts:39 return-value. scopeKeyOf: undefined stringifies as \"undefined\" in the template literal, which stays disjoint from \"entry:...\" and \"s:...\""
+    },
+    {
+      "review_key": "5c62c9057b8b768a",
+      "verdict": "equivalent",
+      "note": "src/react/use-is-fetching.ts:61 return-value. useIsFetching: computing the initial state in useState is only a speed-up; returning undefined makes matching false on the first render, which immediately calls setState with the current fetching state before commit"
     }
   ]
 }
