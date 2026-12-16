@@ -34,6 +34,7 @@
     "fix": "ultracite fix",
     "fallow": "fallow",
     "mutation": "git diff main...HEAD -- src | fallow mutation --diff-stdin --verdicts mutation-verdicts.json",
+    "mutation:uncommitted": "git diff HEAD -- src | fallow mutation --diff-stdin --allow-dirty --verdicts mutation-verdicts.json",
     "mutation:all": "fallow mutation src --verdicts mutation-verdicts.json",
     "coverage": "vp test --project node --project dom --coverage --coverage.reporter=json --coverage.reportsDirectory=.fallow/coverage",
     "audit": "vp run coverage && fallow audit --base main --coverage .fallow/coverage/coverage-final.json",
