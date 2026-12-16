@@ -10,7 +10,7 @@ React の外部ストア向け並行 API (Concurrent Stores) が安定版に入�
 
 キャッシュ本体 (`src/core/query-client.ts`) は `createNotifier` (`src/core/notify.ts`) を通して次の microtask で各購読先へ通知を届ける。同じ microtask 内の複数回の通知は通知先ごとに 1 回にまとまり、1 回でも `urgent: true` が含まれれば `urgent: true` で届く (`INVARIANTS.md` N1)。
 
-データ経路 (`notifyData`) はエントリのデータが変わったとき、データのない状態で取得に失敗したとき、または `clear()` でデータが消えたときだけデータ観測者 (`query.observers`) へ通知する (`INVARIANTS.md` N2)。`setData` と既存記録への `hydrate` は構造共有 (`replaceEqualDeep`) の結果として前のデータがないか `!Object.is(previous, next)` のときだけ `urgent: false` で通知し、`run` はデータを持たない記録 (`current.kind !== "data"`) の取得が失敗したときだけ `urgent: false` で通知する。`clear()` は記録のデータを空にして `urgent: true` で通知する。`startFetch`、データ保持中の再取得失敗 (`run`)、`remove` はデータ参照が変わらないため通知しない。
+データ経路 (`notifyData`) はエントリのデータが変わったとき、データのない状態で取得に失敗したとき、または `clear()` でデータが消えたときだけデータ観測者 (`query.observers`) へ通知する (`INVARIANTS.md` N2)。`setData` と既存記録への `hydrate` は前のデータがないか、構造共有 (`replaceEqualDeep`) の結果が `!Object.is(previous, next)` のときだけ `urgent: false` で通知し、`run` はデータを持たない記録 (`current.kind !== "data"`) の取得が失敗したときだけ `urgent: false` で通知する。`clear()` は記録のデータを空にして `urgent: true` で通知する。`startFetch`、データ保持中の再取得失敗 (`run`)、`remove` はデータ参照が変わらないため通知しない。
 
 取得状態経路 (`notifyFetching`) は `useIsFetching(scope?)` が登録する受動的な観測者 (`fetchingObservers`) へ通知する。`startFetch` で記録の取得状態が `false -> true` になったときと `clear()` で取得を中断したときは対象スコープに一致する観測者へ `urgent: true` で通知し、取得の終了 (`run`) や書き込み (`setData`)・削除 (`remove`) による中断で `true -> false` になったときは `urgent: false` で通知する。配送時に最新の `isFetching(scope)` を計算して渡すため、同じ microtask 内の往復 (`false -> true -> false`) は最新値 1 回にまとまる。
 
@@ -20,15 +20,15 @@ React 配送層は安定版 React 19 上で動き、2 つの経路をそれぞ�
 
 データ経路 (`src/react/use-base-query.ts`) は `useQuery` と `useQueries` が使う。エントリのスナップショットを `useState` に持ち、`urgent: false` は `startTransition` の中で、`urgent: true` (`clear()`) は `startTransition` の外で書き込む。返り値は `{ data, confirmed }` (無限スクロールでは `fetchNextPage` と `hasNextPage` を含む) の不変なプレーンオブジェクトであり、getter によるプロパティ追跡や `select` は持たない。Action の待機中に `client.remove` や `client.clear` でデータ記録が消えたことをコミット前に検出するため、`usePresent` だけ購読なしの `useSyncExternalStore` を使う。楽観的更新は `useOptimistic` と `QueryClient` の `hold` / `release` / `held` で構成する。
 
-取得状態経路 (`src/react/use-is-fetching.ts`) は `useIsFetching(scope?)` が使う。`boolean` を `useState` に持ち、`urgent: true` (`true` への変化と `clear()`) は `startTransition` の外で、通常の `false` への変化は `startTransition` の中で書き込む。これにより、取得開始のインジケータは即座に表示され、取得完了によるインジケータの消去は新しいデータのコミットと揃う。受動的な購読であり、suspend、取得の開始、GC の抑止は行わない。
+取得状態経路 (`src/react/use-is-fetching.ts`) は `useIsFetching(scope?)` が使う。`boolean` を `useState` に持ち、`urgent: true` (`true` への変化と `clear()`) は `startTransition` の外で、通常の `false` への変化は `startTransition` の中で書き込む。これにより、取得開始のインジケータは即座に表示され、取得完了による消去は新しいデータのコミットと揃う。受動的な購読であり、suspend、取得の開始、GC の抑止は行わない。
 
 ## React 側の進捗 (2026年12月時点)
 
 2026年12月時点で Concurrent Stores は安定版に収録されておらず、RFC も確定していない。React リポジトリの実験 PR ([facebook/react#38728](https://github.com/facebook/react/pull/38728)、`[React] Add experimental createStore and use(store)`、head `487b0a9`、`#38698`・`#38706`・`#38725`・`#38730` の上に積まれた変更) では、`enableStore` フラグ裏で次の設計が試されている。
 
-ストアは `unstable_createStore(initialValue, reducer?)` で作り、`use(store)` で値を読んで購読する。`use(store)` は条件分岐の中でも呼べ、読まれなかったストアには購読されない。更新は `store.update(nextValue)` を使い、既定で transition として扱われる。同期的に画面へ出す必要があるときだけ `flushSync(() => store.update(...))` で包む。reducer を渡した場合は `update` の中で同期的に次の値を計算する。
+ストアは `unstable_createStore(initialValue, reducer?)` で作り、`use(store)` で値を読んで購読する。`use(store)` は条件分岐の中でも呼べ、読まれなかったストアは購読しない。更新は `store.update(nextValue)` を使い、既定で transition として扱われる。同期的に画面へ出す必要があるときだけ `flushSync(() => store.update(...))` で包む。reducer を渡した場合は `update` の中で同期的に次の値を計算する。
 
-セレクタ API は提供されず、`Object.is` による同値判定とストア分割、React Compiler によるメモ化を前提とする。また `flushSync` は同じストアへの保留中の transition 書き込みとその関連更新 (companion updates) もまとめてフラッシュする (PR `#38728` コミット `59fd5cd`)。
+セレクタ API は提供されず、`Object.is` による同値判定とストア分割、React Compiler によるメモ化を前提とする。また `flushSync` は同じストアへの保留中の transition の書き込みとその関連更新 (companion updates) もまとめてフラッシュする (PR `#38728` コミット `59fd5cd`)。
 
 現時点の実装では 1 つのストアを同時に使えるのは 1 つの React root (`store._owner`) に限られる。SSR (Fizz) では初期値 (`_initial`) を描画してハイドレーションにも使い、ハイドレーションが suspend した場合は整合性を保つためストアの transition が待機できる。Server Components での読み取りと Flight 経由の受け渡しは拒否される。
 
@@ -59,11 +59,11 @@ React 配送層は安定版 React 19 上で動き、2 つの経路をそれぞ�
 
 ### 2. 複数 root での `QueryClient` 共有
 
-PR `#38728` の時点では 1 つのストアを同時に使えるのは 1 つの React root (`store._owner`) に限られる。1 つの `QueryClient` を複数 root で共有するケース (`tests/react/delivery.test.tsx`) を維持するには、安定版で複数 root 共有が対応されるかを確認する。未対応のまま置き換える場合は、`QueryProvider` (root) ごとにストアの複製を持つアダプタ層を置く。
+PR `#38728` の時点では 1 つのストアを同時に使えるのは 1 つの React root (`store._owner`) に限られる。1 つの `QueryClient` を複数 root で共有するケース (`tests/react/delivery.test.tsx`) を維持するには、安定版が複数 root での共有に対応するかを確認する。未対応のまま置き換える場合は、`QueryProvider` (root) ごとにストアの複製を持つアダプタ層を置く。
 
 ### 3. SSR ハイドレーションとストア初期値
 
-PR `#38728` の SSR (Fizz) ではストアの初期値 (`_initial`) がサーバー描画とハイドレーションの基準になる。`@nkfr26/query` のストリーミング SSR では `receiveQueryData(client)` が HTML ストリームに差し込まれた `<script>` からキャッシュへ逐次データを入れるため、ハイドレーション開始前に入ったデータを各エントリのストア初期値として作れるか、ハイドレーション中に後から届くデータの更新がハイドレーション不整合を起こさないかを確認する。
+PR `#38728` の SSR (Fizz) ではストアの初期値 (`_initial`) がサーバー描画とハイドレーションの基準になる。`@nkfr26/query` のストリーミング SSR では `receiveQueryData(client)` が HTML ストリームに差し込まれた `<script>` からキャッシュへ逐次データを入れるため、ハイドレーション開始前に入ったデータを各エントリのストア初期値として使えるか、ハイドレーション中に後から届くデータの更新がハイドレーション不整合を起こさないかを確認する。
 
 ## 関連ファイル
 

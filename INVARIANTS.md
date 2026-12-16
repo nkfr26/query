@@ -29,7 +29,7 @@
 | C13 | `remove` したエントリは、消えるか書かれるまで取得を始めない | 証明 | `tests/core/query-client-model.property.test.ts`、`tests/core/infinite.test.ts` |
 | C14 | `client.query()` が解決した時点で、エントリはキャッシュの記録にあり、データを持つ | 証明 | `tests/core/query-client-model.property.test.ts`、`tests/core/query-client.test.ts` |
 | N1 | 通知は次の microtask で、通知先ごとに1回、最初に通知した順に届き、どれかが急ぎなら急ぎになる | 証明 | `tests/core/notify.property.test.ts` |
-| N2 | データ経路は、データが参照として変わったとき、データのない状態での取得失敗、または `clear()` のときだけ通知し、取得の開始・終了やデータ保持中の再取得失敗では通知しない | 証明 | `tests/react/delivery.oracle.test.tsx`、`tests/core/query-client.test.ts` |
+| N2 | データ経路は、データが参照として変わったとき、データのない状態で取得に失敗したとき、または `clear()` のときだけ通知し、取得の開始・終了やデータ保持中の再取得失敗では通知しない | 証明 | `tests/react/delivery.oracle.test.tsx`、`tests/core/query-client.test.ts` |
 | R1 | エントリは時間がたつと古くなり、新しく戻らない。結果の時刻から1秒の間は、invalidate されていなければ古くない。`remove` したデータは古くならない | 証明 | `tests/core/query.property.test.ts` |
 | K1 | キーから名前空間、定義の名前、`input` を復元できる。違うエントリは違うキーになる | JSON にできる `input` について証明 | `tests/core/utils.property.test.ts` |
 | K2 | キーはオブジェクトのプロパティの順序によらない | 証明 | 同上 |
@@ -58,7 +58,7 @@
 
 ### C2 GC と表示中のエントリ
 
-記録を消すタイマーは `scheduleGc` だけが仕掛け、仕掛けるのはデータ観測者 (`query.observers`) がいなくて取得中でもないときだけ。データ観測を始める `observe` と取得を始める `startFetch` は、どちらもタイマーを止める。`useIsFetching` の受動的な購読 (`observeFetching`) は記録のデータ観測者に入らず、タイマーも止めない。`scheduleGc` は仕掛ける前に古いタイマーを止めるので、1つの記録にタイマーは高々1つ。`remove` がタイマーを使わずに記録を消すのも、データ観測者がいないときだけ。記録を消して作り直すのは GC (タイマーはすでに動いた)、`remove` と `clear()` (どちらも消す記録のタイマーを止める) の後だけなので、古いタイマーが新しい記録を消すこともない。
+記録を消すタイマーは `scheduleGc` だけが仕掛け、仕掛けるのはデータ観測者 (`query.observers`) がいなくて取得中でもないときだけ。データ観測を始める `observe` と取得を始める `startFetch` はどちらもタイマーを止める。`useIsFetching` の受動的な購読 (`observeFetching`) は記録のデータ観測者に入らず、タイマーも止めない。`scheduleGc` は仕掛ける前に古いタイマーを止めるので、1つの記録にタイマーは高々1つ。`remove` がタイマーを使わずに記録を消すのも、データ観測者がいないときだけ。記録を消して作り直すのは GC (タイマーはすでに動いた)、`remove` と `clear()` (どちらも消す記録のタイマーを止める) の後だけなので、古いタイマーが新しい記録を消すこともない。
 
 ### C3 表示中のデータ
 
@@ -125,7 +125,7 @@ invalidate (`invalidateQueries`) と、定義を渡した `set` は、`invalidat
 
 ### N2 データ経路の通知条件
 
-データ経路 (`notifyData`) を呼ぶのは `setData`、`hydrate` (既存の記録を更新するとき)、`run` (データのない記録の取得が失敗したとき)、`clear()` の4か所だけ。`setData` と `hydrate` は前のデータがないか `!Object.is(previous, next)` のときにだけ `notifyData(query, false)` を呼び、`run` は失敗時に `current.kind !== "data"` のときにだけ `notifyData(query, false)` を呼ぶ。`clear()` はデータを空にして `notifyData(query, true)` を呼ぶ。`startFetch`、`run` の失敗 (データをすでに持つ記録)、`remove` は `notifyData` を呼ばず、取得中状態の変化があるときだけ取得状態経路 (`notifyFetching`) を呼ぶ。
+データ経路 (`notifyData`) を呼ぶのは `setData`、`hydrate` (既存の記録を更新するとき)、`run` (データのない記録の取得が失敗したとき)、`clear()` の4か所だけ。`setData` と `hydrate` は前のデータがないか `!Object.is(previous, next)` のときだけ `notifyData(query, false)` を呼び、`run` は失敗時に `current.kind !== "data"` のときだけ `notifyData(query, false)` を呼ぶ。`clear()` はデータを空にして `notifyData(query, true)` を呼ぶ。`startFetch`、`run` の失敗 (データをすでに持つ記録)、`remove` は `notifyData` を呼ばず、取得状態の変化があるときだけ取得状態経路 (`notifyFetching`) を呼ぶ。
 
 ### R1 古さ
 
