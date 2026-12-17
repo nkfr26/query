@@ -11,9 +11,9 @@
     ],
     "ask": ["Edit(/package.json)", "Edit(/pnpm-workspace.yaml)"]
   },
-  "enabledPlugins": { "yomiyasu@yomiyasu": true, "pstack@pstack-claude": true },
+  "enabledPlugins": { "pstack@pstack-claude": true, "yomiyasu@yomiyasu": true },
   "extraKnownMarketplaces": {
-    "yomiyasu": { "source": { "source": "github", "repo": "nanaism/yomiyasu" } },
-    "pstack-claude": { "source": { "source": "github", "repo": "michael-denyer/pstack-claude" } }
+    "pstack-claude": { "source": { "source": "github", "repo": "michael-denyer/pstack-claude" } },
+    "yomiyasu": { "source": { "source": "github", "repo": "nanaism/yomiyasu" } }
   }
 }
