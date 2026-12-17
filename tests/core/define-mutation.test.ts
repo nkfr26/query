@@ -7,6 +7,7 @@ import type { AppError } from "../../examples/todos/errors.ts";
 import { INTERNAL } from "../../src/core/types.ts";
 import { createQueryClient, defineMutation, defineQueries } from "../../src/index.ts";
 import type {
+  MutationDefinition,
   MutationError,
   MutationResult,
   QueryClient,
@@ -793,6 +794,19 @@ function createRegisteredClients() {
   createQueryClient({ mutations: { toError: toAppError } });
 }
 
+function typeErrorsWithoutToError() {
+  // @ts-expect-error without toError, the error type is MutationError
+  defineMutation<number, number, string>(() => {
+    return 1;
+  });
+  // @ts-expect-error without toError, the error type is MutationError
+  defineMutation<number, number, string>({
+    fn: () => {
+      return 1;
+    },
+  });
+}
+
 describe("mutation types", () => {
   it("lets a call leave out the call object only when fn takes no input", () => {
     const addTodo = defineMutation((newTodo: { title: string }) => {
@@ -813,6 +827,25 @@ describe("mutation types", () => {
     };
 
     expectTypeOf(misuse).toBeFunction();
+  });
+
+  it("takes the error type from the definition's toError, and MutationError without one", () => {
+    const deleteTodo = defineMutation<number, number, "deleted">({
+      fn: (id) => {
+        return id;
+      },
+      toError: () => {
+        return "deleted";
+      },
+    });
+
+    const toggleTodo = defineMutation((id: number) => {
+      return id;
+    });
+
+    expectTypeOf(typeErrorsWithoutToError).toBeFunction();
+    expectTypeOf(deleteTodo).toEqualTypeOf<MutationDefinition<number, number, "deleted">>();
+    expectTypeOf(toggleTodo).toEqualTypeOf<MutationDefinition<number, number, MutationError>>();
   });
 
   it("requires mutations.toError once mutationError is registered", () => {

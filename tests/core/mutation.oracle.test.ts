@@ -72,6 +72,7 @@ import { vi } from "vite-plus/test";
 
 import { createQueryClient, defineMutation, defineQueries } from "../../src/index.ts";
 import type {
+  MutationDefinition,
   MutationResult,
   QueryClient,
   QueryClientOptions,
@@ -756,6 +757,13 @@ interface MutationSetup {
   toError?: (error: unknown) => Converted;
 }
 
+function defineFrom({
+  toError,
+  ...setup
+}: MutationSetup): MutationDefinition<string | undefined, string, unknown> {
+  return toError === undefined ? defineMutation(setup) : defineMutation({ ...setup, toError });
+}
+
 function isText(value: unknown): value is string {
   return typeof value === "string";
 }
@@ -1093,9 +1101,9 @@ async function drive(
       return await promise;
     };
 
-    const mutation = isBare(history)
+    const mutation: MutationDefinition<string | undefined, string, unknown> = isBare(history)
       ? defineMutation(send)
-      : defineMutation<string | undefined, Promise<string>, unknown>(setupOf(send));
+      : defineFrom(setupOf(send));
 
     const run = async () => {
       try {

@@ -177,8 +177,14 @@ async function execute<I, R, E>(
   }
 }
 
+export function defineMutation<I = void, R = unknown>(
+  options: MutationFn<I, R> | (MutationOptions<I, R, never> & { readonly toError?: undefined })
+): MutationDefinition<I, Awaited<R>, MutationError>;
+export function defineMutation<I, R, E>(
+  options: MutationOptions<I, R, E> & { readonly toError: ToError<E> }
+): MutationDefinition<I, Awaited<R>, E>;
 /* #__NO_SIDE_EFFECTS__ */
-export function defineMutation<I = void, R = unknown, E = MutationError>(
+export function defineMutation<I, R, E>(
   options: MutationFn<I, R> | MutationOptions<I, R, E>
 ): MutationDefinition<I, Awaited<R>, E> {
   const definition = "fn" in options ? options : { fn: options };
