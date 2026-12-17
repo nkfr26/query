@@ -70,8 +70,7 @@ export interface QueryClientInternals {
     scopes: readonly (QueryScope | undefined)[],
     classify: (entry: QueryEntry) => "skip" | "invalidate" | "await"
   ) => ReadonlyMap<string, Promise<undefined>>;
-  readonly hold: (call: OptimisticLayer) => void;
-  readonly release: (call: OptimisticLayer) => void;
+  readonly hold: (call: OptimisticLayer) => () => void;
   readonly held: (entry: QueryEntry) => Prediction[];
   readonly clears: () => number;
   readonly queries: ReadonlyMap<string, Query<unknown, unknown>>;
@@ -647,22 +646,24 @@ export function createQueryClient(
       hold: (call) => {
         optimisticLayers.add(call);
 
-        const reached = call.sets.flatMap(({ scope }) => {
-          return findAll(scope);
-        });
+        const reached = new Map<Query<unknown, unknown>, Prediction>();
 
-        for (const query of new Set(reached)) {
-          const prediction = predictionFor(call, query.entry);
-
-          if (prediction !== undefined) {
-            for (const observer of query.observers) {
-              observer.receive(prediction);
-            }
+        for (const { scope, updater } of call.sets) {
+          for (const query of findAll(scope)) {
+            const updaters = reached.get(query)?.updaters ?? [];
+            reached.set(query, { call, updaters: [...updaters, updater] });
           }
         }
-      },
-      release: (call) => {
-        optimisticLayers.delete(call);
+
+        for (const [{ observers }, prediction] of reached) {
+          for (const observer of observers) {
+            observer.receive(prediction);
+          }
+        }
+
+        return () => {
+          optimisticLayers.delete(call);
+        };
       },
       held,
       clears: () => {

@@ -192,10 +192,7 @@ export function defineMutation<I = void, R = unknown, E = MutationError>(
       const input = call?.input as I;
       const { promise: done, resolve: end } = Promise.withResolvers<undefined>();
       const prediction = predict(call?.optimistic, clears, done);
-
-      if (prediction !== undefined) {
-        internals.hold(prediction);
-      }
+      const release = prediction === undefined ? undefined : internals.hold(prediction);
 
       try {
         const result = await execute(definition, internals, input);
@@ -206,10 +203,7 @@ export function defineMutation<I = void, R = unknown, E = MutationError>(
 
         return result;
       } finally {
-        if (prediction !== undefined) {
-          internals.release(prediction);
-        }
-
+        release?.();
         end(undefined);
       }
     },
