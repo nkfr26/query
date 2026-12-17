@@ -1083,8 +1083,19 @@ describe("fetching notification channel", () => {
     const deliver1 = vi.fn<(fetching: boolean, urgent: boolean) => void>();
     const deliver2 = vi.fn<(fetching: boolean, urgent: boolean) => void>();
 
-    const unobserve1 = client[INTERNAL].observeFetching({ scope: entry, deliver: deliver1 });
-    const unobserve2 = client[INTERNAL].observeFetching({ scope: entry, deliver: deliver2 });
+    const unobserve1 = client[INTERNAL].observeFetching({
+      scope: entry,
+      value: false,
+      clears: client[INTERNAL].clears(),
+      deliver: deliver1,
+    });
+
+    const unobserve2 = client[INTERNAL].observeFetching({
+      scope: entry,
+      value: false,
+      clears: client[INTERNAL].clears(),
+      deliver: deliver2,
+    });
 
     const first = client.query(entry);
     unobserve1();
@@ -1115,7 +1126,12 @@ describe("fetching notification channel", () => {
     const entry = todoQueries.detail(1);
     const deliver = vi.fn<(fetching: boolean, urgent: boolean) => void>();
 
-    client[INTERNAL].observeFetching({ scope: entry, deliver });
+    client[INTERNAL].observeFetching({
+      scope: entry,
+      value: false,
+      clears: client[INTERNAL].clears(),
+      deliver,
+    });
 
     client.set(entry, todo(1, "Idle"));
     await Promise.resolve();
@@ -1135,7 +1151,12 @@ describe("fetching notification channel", () => {
     const deliver = vi.fn<(fetching: boolean, urgent: boolean) => void>();
 
     const firstFetch = client.query(first);
-    client[INTERNAL].observeFetching({ scope: todoQueries.detail, deliver });
+    client[INTERNAL].observeFetching({
+      scope: todoQueries.detail,
+      value: true,
+      clears: client[INTERNAL].clears(),
+      deliver,
+    });
 
     const secondFetch = client.query(second);
     await Promise.resolve();

@@ -50,6 +50,8 @@ export interface Observer<T> {
 
 export interface FetchingObserver {
   readonly scope: QueryScope | undefined;
+  readonly value: boolean;
+  readonly clears: number;
   readonly deliver: (fetching: boolean, urgent: boolean) => void;
 }
 

@@ -609,7 +609,13 @@ export function createQueryClient(
         };
       },
       observeFetching: (observer) => {
-        fetchingObservers.set(observer, { value: isFetching(observer.scope), urgent: true });
+        const value = isFetching(observer.scope);
+        const urgent = value === observer.value || value || observer.clears !== generation;
+        fetchingObservers.set(observer, { value, urgent });
+
+        if (value !== observer.value) {
+          observer.deliver(value, urgent);
+        }
 
         return () => {
           fetchingObservers.delete(observer);

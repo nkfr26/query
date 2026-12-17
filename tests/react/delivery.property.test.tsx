@@ -1,10 +1,19 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import * as fc from "fast-check";
-import { Profiler, StrictMode, Suspense, useLayoutEffect, useState, useTransition } from "react";
+import {
+  memo,
+  Profiler,
+  StrictMode,
+  Suspense,
+  useLayoutEffect,
+  useState,
+  useTransition,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { INTERNAL } from "../../src/core/types.ts";
 import {
   defineQueries,
   QueryProvider,
@@ -255,6 +264,300 @@ describe("a component whose data clear() removed during an Action, for any later
           ],
         ],
       }
+    );
+  }, 180_000);
+});
+
+type FetchingStep =
+  | { readonly kind: "invalidate" }
+  | { readonly kind: "resolve" }
+  | { readonly kind: "clear" }
+  | { readonly kind: "set" };
+
+const fetchingSteps: fc.Arbitrary<FetchingStep[]> = fc.array(
+  fc.constantFrom<FetchingStep>(
+    { kind: "invalidate" },
+    { kind: "resolve" },
+    { kind: "clear" },
+    { kind: "set" }
+  ),
+  { minLength: 1, maxLength: 8 }
+);
+
+function Letter({ entry }: { readonly entry: QueryEntry<string, number> }) {
+  const { data } = useQuery(entry);
+
+  return <span>{data}</span>;
+}
+
+function FetchingStatusView({
+  scope,
+  onCommit,
+}: {
+  readonly scope: QueryEntry<string, number>;
+  readonly onCommit: (fetching: boolean) => void;
+}) {
+  const fetching = useIsFetching(scope);
+
+  useLayoutEffect(() => {
+    onCommit(fetching);
+  });
+
+  return <p>{fetching ? "fetching" : "idle"}</p>;
+}
+
+const FetchingStatus = memo(FetchingStatusView);
+
+function FetchingScreen({
+  first,
+  second,
+  action,
+  onCommit,
+}: {
+  readonly first: QueryEntry<string, number>;
+  readonly second: QueryEntry<string, number>;
+  readonly action: Promise<undefined>;
+  readonly onCommit: (fetching: boolean) => void;
+}) {
+  const [, startUpload] = useTransition();
+  const [switched, setSwitched] = useState(false);
+
+  return (
+    <>
+      <Suspense fallback={<span>loading</span>}>
+        <Letter entry={second} />
+      </Suspense>
+      <FetchingStatus scope={switched ? second : first} onCommit={onCommit} />
+      <button
+        type="button"
+        onClick={() => {
+          startUpload(async () => {
+            await action;
+          });
+        }}
+      >
+        upload
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setSwitched(true);
+        }}
+      >
+        switch
+      </button>
+    </>
+  );
+}
+
+describe("useIsFetching switched to another scope while an Action holds a change of the first, for any later fetches", () => {
+  it("commits only when the boolean it shows changes, and shows the newest state after the Action", async () => {
+    await fc.assert(
+      fc.asyncProperty(fetchingSteps, async (sequence) => {
+        const { calls, letters } = controlledQueries();
+        const client = createTestClient();
+        const first = letters.letter(1);
+        const second = letters.letter(2);
+        client.set(second, "S");
+        const commits: boolean[] = [];
+        const action = Promise.withResolvers<undefined>();
+
+        const container = mount(
+          <QueryProvider client={client}>
+            <FetchingScreen
+              first={first}
+              second={second}
+              action={action.promise}
+              onCommit={(fetching) => {
+                commits.push(fetching);
+              }}
+            />
+          </QueryProvider>
+        );
+
+        const click = (index: number) => {
+          container.querySelectorAll("button")[index]?.click();
+        };
+
+        try {
+          await vi.waitFor(() => {
+            expect(container.querySelector("p")?.textContent).toBe("idle");
+          });
+          click(0);
+          await sleep(20);
+          void Promise.allSettled([client.query(first)]);
+          await sleep(20);
+          calls.at(-1)?.resolve("A");
+          await sleep(20);
+          const switched = commits.length;
+          click(1);
+          await sleep(20);
+          let fetching = false;
+
+          await inOrder(sequence.values(), async (step) => {
+            if (step.kind === "invalidate") {
+              void client.invalidate(second);
+              fetching = true;
+            } else if (step.kind === "resolve") {
+              calls.at(-1)?.resolve("B");
+              fetching = false;
+            } else if (step.kind === "clear") {
+              client.clear();
+              fetching = true;
+            } else {
+              client.set(second, "C");
+              fetching = false;
+            }
+
+            await sleep(20);
+          });
+
+          expect(
+            commits.slice(switched).filter((shown, index, all) => {
+              return index > 0 && shown === all[index - 1];
+            })
+          ).toStrictEqual([]);
+
+          action.resolve(undefined);
+
+          await vi.waitFor(() => {
+            expect(container.querySelector("p")?.textContent).toBe(fetching ? "fetching" : "idle");
+          });
+        } finally {
+          action.resolve(undefined);
+          unmountAll();
+
+          for (const call of calls) {
+            call.resolve("Z");
+          }
+        }
+      }),
+      { numRuns: 8, examples: [[[{ kind: "invalidate" }, { kind: "clear" }]]] }
+    );
+  }, 180_000);
+});
+
+type TurnStep = "query" | "set" | "clear";
+
+const turnSteps = fc.array(fc.constantFrom<TurnStep>("query", "set", "clear"), { maxLength: 4 });
+
+function FetchingText({ entry }: { readonly entry: QueryEntry<string, number> }) {
+  const fetching = useIsFetching(entry);
+
+  return <p>{fetching ? "fetching" : "idle"}</p>;
+}
+
+function SetOnMount({ entry }: { readonly entry: QueryEntry<string, number> }) {
+  const client = useQueryClient();
+
+  useLayoutEffect(() => {
+    client.set(entry, "W");
+  }, [client, entry]);
+
+  return null;
+}
+
+function MountDuringAction({
+  entry,
+  action,
+}: {
+  readonly entry: QueryEntry<string, number>;
+  readonly action: Promise<undefined>;
+}) {
+  const [, startUpload] = useTransition();
+  const [mounted, setMounted] = useState(false);
+
+  return (
+    <>
+      {mounted ? (
+        <>
+          <FetchingText entry={entry} />
+          <SetOnMount entry={entry} />
+        </>
+      ) : null}
+      <button
+        type="button"
+        onClick={() => {
+          startUpload(async () => {
+            await action;
+          });
+        }}
+      >
+        upload
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setMounted(true);
+        }}
+      >
+        mount
+      </button>
+    </>
+  );
+}
+
+describe("useIsFetching that mounts during an Action and sees its fetch end before it subscribes, for any later turn that starts a fetch", () => {
+  it("shows the client's fetching state as soon as the turn is delivered", async () => {
+    await fc.assert(
+      fc.asyncProperty(turnSteps, async (rest) => {
+        const { calls, letters } = controlledQueries();
+        const client = createTestClient();
+        const entry = letters.letter(1);
+        const action = Promise.withResolvers<undefined>();
+
+        const container = mount(
+          <QueryProvider client={client}>
+            <MountDuringAction entry={entry} action={action.promise} />
+          </QueryProvider>
+        );
+
+        const click = (index: number) => {
+          container.querySelectorAll("button")[index]?.click();
+        };
+
+        const shown = () => {
+          return container.querySelector("p")?.textContent;
+        };
+
+        try {
+          await vi.waitFor(() => {
+            expect(container.querySelectorAll("button")).toHaveLength(2);
+          });
+          click(0);
+          await sleep(20);
+          void Promise.allSettled([client.query(entry)]);
+          await sleep(20);
+          click(1);
+          await sleep(20);
+          expect(shown()).toBe("fetching");
+          expect(client[INTERNAL].isFetching(entry)).toBeFalsy();
+
+          client.clear();
+          void Promise.allSettled([client.query(entry)]);
+
+          for (const step of rest) {
+            if (step === "query") {
+              void Promise.allSettled([client.query(entry)]);
+            } else if (step === "set") {
+              client.set(entry, "S");
+            } else {
+              client.clear();
+            }
+          }
+
+          await sleep(20);
+          expect(shown()).toBe(client[INTERNAL].isFetching(entry) ? "fetching" : "idle");
+        } finally {
+          action.resolve(undefined);
+          unmountAll();
+
+          for (const call of calls) {
+            call.resolve("Z");
+          }
+        }
+      }),
+      { numRuns: 20, examples: [[["set"]]] }
     );
   }, 180_000);
 });

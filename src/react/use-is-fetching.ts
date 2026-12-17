@@ -7,38 +7,27 @@ import type { QueryScope } from "../core/types.ts";
 import { useQueryClient } from "./query-provider.tsx";
 import { noSubscription } from "./use-base-query.ts";
 
-const clientIds =
-  /* @__PURE__ */
-  new WeakMap<QueryClient, number>();
-
-let nextClientId = 0;
-
-function clientIdOf(client: QueryClient): number {
-  const existing = clientIds.get(client);
-
-  if (existing !== undefined) {
-    return existing;
-  }
-
-  nextClientId += 1;
-  clientIds.set(client, nextClientId);
-
-  return nextClientId;
-}
-
 function onClient(): boolean {
-  return false;
-}
-
-function onServer(): boolean {
   return true;
 }
 
-function scopeKeyOf(scope: QueryScope | undefined): string {
-  if (scope === undefined) {
-    return "all";
-  }
+function onServer(): boolean {
+  return false;
+}
 
+interface Scoped {
+  readonly client: QueryClient;
+  readonly scopeKey: string | undefined;
+  readonly fetching: boolean;
+  readonly idle: symbol;
+  readonly active: symbol;
+}
+
+function scopedOf(client: QueryClient, scopeKey: string | undefined, fetching: boolean): Scoped {
+  return { client, scopeKey, fetching, idle: Symbol("idle"), active: Symbol("active") };
+}
+
+function scopeKeyOf(scope: QueryScope): string {
   if (ENTRY in scope) {
     return `entry:${scope[ENTRY].key}`;
   }
@@ -51,70 +40,55 @@ function scopeKeyOf(scope: QueryScope | undefined): string {
 export function useIsFetching(scope?: QueryScope): boolean {
   const client = useQueryClient();
   const { isFetching, clears } = client[INTERNAL];
-  const scopeKey = scopeKeyOf(scope);
-  const key = `${clientIdOf(client)}:${scopeKey}`;
-  const idle = `${key}\n0`;
-  const active = `${key}\n1`;
-  const isServer = useSyncExternalStore(noSubscription, onClient, onServer);
+  const scopeKey = scope && scopeKeyOf(scope);
+  const isClient = useSyncExternalStore(noSubscription, onClient, onServer);
 
-  const [state, setState] = useState<string>(() => {
-    return isFetching(scope) ? active : idle;
+  // React keeps a state set during a render only when no held update waits in the same hook, so the
+  // scope change has a state of its own.
+  const [prev, setPrev] = useState(() => {
+    return scopedOf(client, scopeKey, isFetching(scope));
   });
 
-  const matching = state === active || state === idle;
-  const current = matching ? state === active : isFetching(scope);
+  const scoped =
+    prev.client === client && prev.scopeKey === scopeKey
+      ? prev
+      : scopedOf(client, scopeKey, isFetching(scope));
 
-  if (!matching) {
-    setState(current ? active : idle);
+  if (scoped !== prev) {
+    setPrev(scoped);
   }
 
-  const rendered = !isServer && current;
+  const { idle, active } = scoped;
+
+  const [delivered, setDelivered] = useState(scoped.fetching ? active : idle);
+
+  const current = delivered === active || (delivered !== idle && scoped.fetching);
+  const rendered = isClient && current;
 
   const renderedClears = clears();
 
   const subscribe = useEffectEvent(
-    (activeClient: QueryClient, activeIdle: string, activeTrue: string) => {
-      const internals = activeClient[INTERNAL];
-
-      const unobserve = internals.observeFetching({
+    (activeClient: QueryClient, activeIdle: symbol, activeTrue: symbol) => {
+      return activeClient[INTERNAL].observeFetching({
         scope,
+        value: rendered,
+        clears: renderedClears,
         deliver: (fetching, urgent) => {
           const next = fetching ? activeTrue : activeIdle;
 
-          const update = (previous: string): string => {
-            return previous === activeTrue || previous === activeIdle ? next : previous;
-          };
-
           if (urgent) {
-            setState(update);
+            setDelivered(next);
           } else {
             startTransition(() => {
-              setState(update);
+              setDelivered(next);
             });
           }
         },
       });
-
-      const latest = internals.isFetching(scope);
-
-      if (latest !== rendered) {
-        const next = latest ? activeTrue : activeIdle;
-
-        if (latest || internals.clears() !== renderedClears) {
-          setState(next);
-        } else {
-          startTransition(() => {
-            setState(next);
-          });
-        }
-      }
-
-      return unobserve;
     }
   );
 
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- subscribe() reconciles fetching changes made between render and mount, as useSyncExternalStore checks for changes when it subscribes
     return subscribe(client, idle, active);
   }, [client, idle, active]);
 
