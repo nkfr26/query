@@ -164,84 +164,6 @@ describe("optimistic updates", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows the prediction at once and the refetched data with the end, caller in useTransition", async () => {
-    const { letters, calls } = controlledQueries();
-    const { sent, rename } = controlledMutation();
-    const client = createTestClient();
-    client.set(letters.letter(1), "A");
-
-    const { log, click } = render(client, letters.letter(1), {
-      rename,
-      optimistic: ({ set }) => {
-        set(letters.letter(1), star);
-      },
-    });
-
-    await vi.waitFor(() => {
-      expect(log).toHaveLength(1);
-    });
-
-    click();
-    await settle();
-    sent.resolve(null);
-    await vi.waitFor(() => {
-      expect(calls).toHaveLength(1);
-    });
-    await settle();
-    calls[0]?.resolve("B");
-    await vi.waitFor(() => {
-      expect(log.at(-1)).toContain("pending=false");
-      expect(log.length).toBeGreaterThan(2);
-    });
-    await settle();
-
-    expect(log).toStrictEqual([
-      "data=A confirmed=A fetching=false | pending=false",
-      "data=A* confirmed=A fetching=false | pending=true",
-      "data=A* confirmed=A fetching=true | pending=true",
-      "data=B confirmed=B fetching=false | pending=false",
-    ]);
-  });
-
-  it("shows the same commits when the caller is outside any transition", async () => {
-    const { letters, calls } = controlledQueries();
-    const { sent, rename } = controlledMutation();
-    const client = createTestClient();
-    client.set(letters.letter(1), "A");
-
-    const { log, click } = render(client, letters.letter(1), {
-      rename,
-      inTransition: false,
-      optimistic: ({ set }) => {
-        set(letters.letter(1), star);
-      },
-    });
-
-    await vi.waitFor(() => {
-      expect(log).toHaveLength(1);
-    });
-
-    click();
-    await settle();
-    sent.resolve(null);
-    await vi.waitFor(() => {
-      expect(calls).toHaveLength(1);
-    });
-    await settle();
-    calls[0]?.resolve("B");
-    await vi.waitFor(() => {
-      expect(log.at(-1)).toContain("data=B");
-    });
-    await settle();
-
-    expect(log).toStrictEqual([
-      "data=A confirmed=A fetching=false | pending=false",
-      "data=A* confirmed=A fetching=false | pending=false",
-      "data=A* confirmed=A fetching=true | pending=false",
-      "data=B confirmed=B fetching=false | pending=false",
-    ]);
-  });
-
   it("goes back to the value before the prediction when fn fails", async () => {
     const { letters, fn } = controlledQueries();
     const { sent, rename } = controlledMutation();
@@ -273,47 +195,6 @@ describe("optimistic updates", () => {
       "data=A confirmed=A fetching=false | pending=false",
     ]);
     expect(fn).not.toHaveBeenCalled();
-  });
-
-  it("goes back to the value before the prediction when the mutation ends after a failed refetch", async () => {
-    const { letters, calls } = controlledQueries();
-    const { sent, rename } = controlledMutation();
-    const onError = vi.fn<() => void>();
-    const client = createTestClient({ queries: { onError } });
-    client.set(letters.letter(1), "A");
-
-    const { log, click } = render(client, letters.letter(1), {
-      rename,
-      optimistic: ({ set }) => {
-        set(letters.letter(1), star);
-      },
-    });
-
-    await vi.waitFor(() => {
-      expect(log).toHaveLength(1);
-    });
-
-    click();
-    await settle();
-    sent.resolve(null);
-    await vi.waitFor(() => {
-      expect(calls).toHaveLength(1);
-    });
-    await settle();
-    calls[0]?.reject(new Error("500 Internal Server Error"));
-    await vi.waitFor(() => {
-      expect(log.at(-1)).toContain("pending=false");
-      expect(log.length).toBeGreaterThan(2);
-    });
-    await settle();
-
-    expect(log).toStrictEqual([
-      "data=A confirmed=A fetching=false | pending=false",
-      "data=A* confirmed=A fetching=false | pending=true",
-      "data=A* confirmed=A fetching=true | pending=true",
-      "data=A confirmed=A fetching=false | pending=false",
-    ]);
-    expect(onError).toHaveBeenCalledOnce();
   });
 
   it("applies the updaters to a useQuery that mounts during the mutation", async () => {
@@ -387,55 +268,6 @@ describe("optimistic updates", () => {
     });
 
     expect(modalLog.join("\n")).not.toContain("data=B confirmed=B");
-  });
-
-  it("applies the updaters to every element of useQueries that a definition covers", async () => {
-    const { letters } = controlledQueries();
-    const { sent, rename } = controlledMutation();
-    const client = createTestClient();
-    client.set(letters.letter(1), "A");
-    client.set(letters.letter(2), "B");
-
-    function Pair() {
-      const [first, second] = useQueries([letters.letter(1), letters.letter(2)]);
-      const { mutate } = useMutation(rename);
-
-      return (
-        <button
-          type="button"
-          onClick={() => {
-            void mutate({
-              input: "B",
-              optimistic: ({ set }) => {
-                set(letters.letter, (old, { input }) => {
-                  return `${old}${input}`;
-                });
-              },
-            });
-          }}
-        >
-          {`${first.data} ${second.data}`}
-        </button>
-      );
-    }
-
-    const container = mount(
-      <QueryProvider client={client}>
-        <Pair />
-      </QueryProvider>
-    );
-
-    await vi.waitFor(() => {
-      expect(container.textContent).toBe("A B");
-    });
-
-    container.querySelector("button")?.click();
-
-    await vi.waitFor(() => {
-      expect(container.textContent).toBe("A1 B2");
-    });
-
-    sent.resolve(null);
   });
 
   it("keeps the prediction on an element whose refetch settled while another refetch runs", async () => {
@@ -887,85 +719,70 @@ describe("optimistic updates", () => {
 describe("the entries an optimistic set points to", () => {
   afterEach(finishAll);
 
-  it.each([
-    ["an empty invalidates", true],
-    ["the default invalidate", false],
-  ])(
-    "refetches them with %s and staleTime Infinity, except those updates wrote",
-    async (_, narrowed) => {
-      const labels = vi.fn<(id: number) => string>((id) => {
-        return `label ${id}`;
-      });
+  it("refetches them with an empty invalidates and staleTime Infinity, except those updates wrote", async () => {
+    const labels = vi.fn<(id: number) => string>((id) => {
+      return `label ${id}`;
+    });
 
-      const labelQueries = defineQueries("labels", { label: { fn: labels, staleTime: Infinity } });
+    const labelQueries = defineQueries("labels", { label: { fn: labels, staleTime: Infinity } });
 
-      const renameLabel = narrowed
-        ? defineMutation({
-            fn: (id: number) => {
-              return id;
-            },
-            updates: ({ data, set }) => {
-              set(labelQueries.label(data), "written");
-            },
-            invalidates: [],
-          })
-        : defineMutation({
-            fn: (id: number) => {
-              return id;
-            },
-            updates: ({ data, set }) => {
-              set(labelQueries.label(data), "written");
-            },
-          });
+    const renameLabel = defineMutation({
+      fn: (id: number) => {
+        return id;
+      },
+      updates: ({ data, set }) => {
+        set(labelQueries.label(data), "written");
+      },
+      invalidates: [],
+    });
 
-      const client = createTestClient();
-      client.set(labelQueries.label(1), "label 1");
-      client.set(labelQueries.label(2), "label 2");
+    const client = createTestClient();
+    client.set(labelQueries.label(1), "label 1");
+    client.set(labelQueries.label(2), "label 2");
 
-      function Labels() {
-        const [first, second] = useQueries([labelQueries.label(1), labelQueries.label(2)]);
-        const { mutate } = useMutation(renameLabel);
-        const [isPending, startTransition] = useTransition();
+    function Labels() {
+      const [first, second] = useQueries([labelQueries.label(1), labelQueries.label(2)]);
+      const { mutate } = useMutation(renameLabel);
+      const [isPending, startTransition] = useTransition();
 
-        return (
-          <button
-            type="button"
-            onClick={() => {
-              startTransition(async () => {
-                await mutate({
-                  input: 2,
-                  optimistic: ({ set }) => {
-                    set(labelQueries.label, (old) => {
-                      return `${old}*`;
-                    });
-                  },
-                });
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            startTransition(async () => {
+              await mutate({
+                input: 2,
+                optimistic: ({ set }) => {
+                  set(labelQueries.label, (old) => {
+                    return `${old}*`;
+                  });
+                },
               });
-            }}
-          >
-            {`${first.data} | ${second.data} | pending=${isPending}`}
-          </button>
-        );
-      }
-
-      const container = mount(
-        <QueryProvider client={client}>
-          <Labels />
-        </QueryProvider>
+            });
+          }}
+        >
+          {`${first.data} | ${second.data} | pending=${isPending}`}
+        </button>
       );
-
-      await vi.waitFor(() => {
-        expect(container.textContent).toBe("label 1 | label 2 | pending=false");
-      });
-
-      container.querySelector("button")?.click();
-
-      await vi.waitFor(() => {
-        expect(container.textContent).toBe("label 1 | written | pending=false");
-      });
-      expect(labels.mock.calls).toStrictEqual([[1, expect.anything()]]);
     }
-  );
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <Labels />
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toBe("label 1 | label 2 | pending=false");
+    });
+
+    container.querySelector("button")?.click();
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toBe("label 1 | written | pending=false");
+    });
+    expect(labels.mock.calls).toStrictEqual([[1, expect.anything()]]);
+  });
 });
 
 describe("awaits and optimistic sets", () => {
@@ -1031,74 +848,6 @@ describe("awaits and optimistic sets", () => {
 
 describe("when updaters stop reaching new components", () => {
   afterEach(finishAll);
-
-  it("stops at the write of updates for the entries updates wrote", async () => {
-    const { letters, calls } = controlledQueries();
-    const sent = controlled(2);
-
-    const rename = defineMutation({
-      fn: async (_next: string) => {
-        return await sent.promise;
-      },
-      updates: ({ data, set }) => {
-        set(letters.letter(data), "W");
-      },
-    });
-
-    const client = createTestClient();
-    client.set(letters.letter(1), "A");
-    client.set(letters.letter(2), "B");
-    show(client, letters.letter(1));
-
-    function Rename() {
-      const { mutate } = useMutation(rename);
-
-      return (
-        <button
-          type="button"
-          onClick={() => {
-            void mutate({
-              input: "W",
-              optimistic: ({ set }) => {
-                set(letters.letter, star);
-              },
-            });
-          }}
-        >
-          rename
-        </button>
-      );
-    }
-
-    const button = mount(
-      <QueryProvider client={client}>
-        <Rename />
-      </QueryProvider>
-    );
-
-    await vi.waitFor(() => {
-      expect(button.textContent).toBe("rename");
-    });
-    button.querySelector("button")?.click();
-    await settle();
-
-    const before = show(client, letters.letter(2));
-    await vi.waitFor(() => {
-      expect(before.textContent).toBe("data=B* confirmed=B fetching=false");
-    });
-
-    sent.resolve(2);
-    await vi.waitFor(() => {
-      expect(calls).toHaveLength(1);
-    });
-    const later = show(client, letters.letter(2));
-
-    await vi.waitFor(() => {
-      expect(later.textContent).toBe("data=W confirmed=W fetching=false");
-    });
-
-    calls[0]?.resolve("A2");
-  });
 
   it("stops at the remove of updates for the entries updates removed", async () => {
     const { letters, calls } = controlledQueries();

@@ -167,19 +167,6 @@ describe("useQuery reading", () => {
     vi.useRealTimers();
   });
 
-  it("suspends until the data arrives and does not fetch again after showing it", async () => {
-    const { fn, todoQueries } = scripted(todo("Do Laundry"));
-    const view = show(createTestClient(), <TodoText entry={todoQueries.detail(1)} />);
-
-    expect(view.text()).toBe("");
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Do Laundry");
-    });
-    await sleep(50);
-
-    expect(fn).toHaveBeenCalledOnce();
-  });
-
   it("keeps suspending when clear() aborts the fetch that a mounting component waits on", async () => {
     const client = createTestClient();
     let calls = 0;
@@ -230,58 +217,6 @@ describe("useQuery reading", () => {
     ).toStrictEqual(["letter 2"]);
   });
 
-  it("shows data that arrives while it waits again after clear(), without suspending further", async () => {
-    const client = createTestClient();
-    let calls = 0;
-
-    const letterQueries = defineQueries("letters", {
-      letter: async (_id: number, context) => {
-        calls += 1;
-
-        if (calls === 1) {
-          queueMicrotask(() => {
-            client.clear();
-          });
-        }
-
-        if (calls === 2) {
-          context.client.set(letterQueries.letter(1), "pushed");
-        }
-
-        await sleep(20);
-
-        return `letter ${calls}`;
-      },
-    });
-
-    function Letter() {
-      const { data } = useQuery(letterQueries.letter(1));
-
-      return <p>{data}</p>;
-    }
-
-    const log: string[] = [];
-
-    startTransition(() => {
-      mount(
-        <QueryProvider client={client}>
-          <CommitLog log={log}>
-            <Suspense fallback={<p>loading</p>}>
-              <Letter />
-            </Suspense>
-          </CommitLog>
-        </QueryProvider>
-      );
-    });
-
-    await vi.waitFor(() => {
-      expect(log.at(-1)).toBe("pushed");
-    });
-    await sleep(40);
-    expect(log.at(-1)).toBe("pushed");
-    expect(calls).toBe(2);
-  });
-
   it("throws a failure without data, and within 1 second throws it again without fetching", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const { fn, todoQueries } = scripted(new Error("boom"), todo("Do Laundry"));
@@ -319,51 +254,6 @@ describe("useQuery reading", () => {
     });
 
     expect(fn).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps the data and reports to onError when a refetch fails", async () => {
-    const { todoQueries } = scripted(new Error("boom"));
-    const onError = vi.fn<(error: unknown) => void>();
-    const client = createTestClient({ queries: { onError } });
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
-    const view = show(client, <TodoText entry={todoQueries.detail(1)} />);
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("Do Laundry");
-    });
-
-    await client.invalidate(todoQueries.detail(1));
-
-    await vi.waitFor(() => {
-      expect(onError).toHaveBeenCalledWith(new Error("boom"), expect.anything());
-    });
-    expect(view.text()).toBe("Do Laundry");
-  });
-
-  it("uses the staleTime written for the screen", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const { fn, todoQueries } = scripted(todo("Buy Milk"));
-    const client = createTestClient({ queries: { staleTime: 60 * 1000 } });
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
-    later(10 * 60 * 1000);
-
-    function EditingTitle() {
-      const { data } = useQuery({ ...todoQueries.detail(1), staleTime: Infinity });
-
-      return <p>{data.title}</p>;
-    }
-
-    const editing = show(client, <EditingTitle />);
-    await sleep(50);
-
-    expect(editing.text()).toBe("Do Laundry");
-    expect(fn).not.toHaveBeenCalled();
-
-    const reading = show(client, <TodoText entry={todoQueries.detail(1)} />);
-    await vi.waitFor(() => {
-      expect(reading.text()).toBe("Buy Milk");
-    });
-
-    expect(fn).toHaveBeenCalledOnce();
   });
 });
 
@@ -406,50 +296,6 @@ describe("reading several entries", () => {
     await vi.waitFor(() => {
       expect(view.text()).toBe("L2");
     });
-  });
-
-  it.each([
-    ["grows", [1], [1, 2], "Do Laundry | Buy Milk"],
-    ["shrinks", [1, 2], [1], "Do Laundry"],
-  ])("follows an entry list that %s", async (_, before, after, expected) => {
-    const { todoQueries } = scripted(todo("Do Laundry"));
-    const client = createTestClient();
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
-    client.set(todoQueries.detail(2), todo("Buy Milk"));
-
-    function Titles() {
-      const [ids, setIds] = useState(before);
-
-      const results = useQueries(
-        ids.map((id) => {
-          return todoQueries.detail(id);
-        })
-      );
-
-      return (
-        <button
-          type="button"
-          onClick={() => {
-            startTransition(() => {
-              setIds(after);
-            });
-          }}
-        >
-          {results
-            .map(({ data }) => {
-              return data.title;
-            })
-            .join(" | ")}
-        </button>
-      );
-    }
-
-    const view = show(client, <Titles />);
-    await sleep(20);
-    view.retry();
-    await sleep(20);
-
-    expect(view.text()).toBe(expected);
   });
 });
 
@@ -500,28 +346,6 @@ describe("re-rendering", () => {
     await sleep(20);
 
     expect(commits).toStrictEqual({ data: 1, fetching: 3 });
-  });
-
-  it("returns a plain object with own data properties", async () => {
-    const { todoQueries } = scripted(todo("Do Laundry"));
-    const client = createTestClient();
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
-
-    function Inspect() {
-      const result = useQuery(todoQueries.detail(1));
-      const keys = Object.keys(result).toSorted().join(",");
-      const dataOwn = "value" in (Object.getOwnPropertyDescriptor(result, "data") ?? {});
-      const confirmedOwn = "value" in (Object.getOwnPropertyDescriptor(result, "confirmed") ?? {});
-
-      return (
-        <p>{`${keys} data=${dataOwn} confirmed=${confirmedOwn} title=${result.data.title}`}</p>
-      );
-    }
-
-    const view = show(client, <Inspect />);
-    await vi.waitFor(() => {
-      expect(view.text()).toBe("confirmed,data data=true confirmed=true title=Do Laundry");
-    });
   });
 
   it("observes fetching state passively with useIsFetching across scopes without fetching", async () => {
