@@ -3,11 +3,13 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useOptimistic,
   useState,
   useSyncExternalStore,
+  useTransition,
 } from "react";
-import type { Dispatch, SetStateAction } from "react";
+import type { Dispatch, SetStateAction, TransitionStartFunction } from "react";
 
 import type { Prediction } from "../core/optimistic.ts";
 import type { QueryClient, QueryClientInternals } from "../core/query-client.ts";
@@ -246,6 +248,22 @@ function deliverSnapshot(
   }
 }
 
+// React renders each transition lane on its own and reverts an optimistic update in the render of
+// its lane, so two Actions that end together would show one of their updaters for a commit. The
+// startTransition of useTransition queues an update on its own hook in each transition, and React
+// renders together the lanes of the updates queued on one hook.
+function receivePrediction(
+  startPrediction: TransitionStartFunction,
+  setOptimistic: (layer: Layer) => void,
+  key: string,
+  prediction: Prediction
+): void {
+  startPrediction(async () => {
+    setOptimistic({ ...prediction, key });
+    await prediction.call.done;
+  });
+}
+
 function reportFailures(failures: readonly Failure[]): void {
   for (const { updater, error } of failures) {
     if (!reportedUpdaters.has(updater)) {
@@ -330,6 +348,7 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
   const client = useQueryClient();
   const { read, fetch, held, clears } = client[INTERNAL];
   const [optimisticState, setOptimistic] = useOptimistic(noLayers, reducer);
+  const [, startPrediction] = useTransition();
 
   const [state, setState] = useState<readonly Delivered[]>(() => {
     return entries.map((entry) => {
@@ -359,10 +378,15 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
           deliverSnapshot(setState, key, snapshot, urgent);
         },
         receive: (prediction) => {
-          startTransition(async () => {
-            setOptimistic({ ...prediction, key });
-            await prediction.call.done;
+          // React keeps an optimistic update made while the component suspends, and commits it
+          // when the component shows again, before the revert, even after the Action ended.
+          const waiting = rendered.some((item) => {
+            return !hasData(read(item.entry));
           });
+
+          if (!waiting) {
+            receivePrediction(startPrediction, setOptimistic, key, prediction);
+          }
         },
         staleTime: () => {
           return staleTimeAt(index);
@@ -429,6 +453,21 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     // oxlint-disable-next-line react/set-state-in-effect -- subscribe() writes the cache changes made since the render to state, as useSyncExternalStore checks for changes when it subscribes
     return subscribe(client[INTERNAL], keyList);
   }, [client, keyList]);
+
+  const receiveHeld = useEffectEvent(() => {
+    for (const { entry, key } of rendered) {
+      for (const prediction of held(entry)) {
+        receivePrediction(startPrediction, setOptimistic, key, prediction);
+      }
+    }
+  });
+
+  // React runs layout effects again, but not passive ones, when a Suspense boundary shows its
+  // content again, so a component that waited in the fallback takes the updaters the client still
+  // holds.
+  useLayoutEffect(() => {
+    receiveHeld();
+  }, []);
 
   const generation = clears();
 

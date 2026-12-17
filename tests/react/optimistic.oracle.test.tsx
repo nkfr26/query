@@ -25,10 +25,12 @@ then the server's data, without any updater.
 Three parts decide each result. The mutations: each holds its updaters from its start until its
 `fn` fails, or until the refetches of the entries its `set` points to end; until then a component
 that starts to show one of those entries receives them. The components: a component keeps the
-updaters it received, and the data it showed when the Action started, until every Action ends. The
-cache: the server's values arrive through refetches and `updates`, never through an updater.
+updaters it received, and the data it showed when the Action started, until every Action ends; a
+component that waits in its fallback for data when a mutation starts receives its updaters when it
+shows again. The cache: the server's values arrive through refetches and `updates`, never through
+an updater.
 
-The laws, from SPEC.md, "楽観的更新" and "ミューテーション":
+The laws, from SPEC.md, "楽観的更新", "ミューテーション", and "再描画を減らす仕組み":
 
 - Predicted. For every history, while an Action runs, a component shows as `data` the data it
   showed when the Action started, or when it first committed during it, with the updaters it
@@ -50,12 +52,20 @@ The laws, from SPEC.md, "楽観的更新" and "ミューテーション":
 - Reports. For every history, an updater that throws is reported once, when a component first
   renders it, and an `optimistic` that throws is reported once, when the mutation is called ("同じ
   updater の報告は1回にする").
+- Renders. For every history, a component commits a new render only when `data` or `confirmed`
+  changes by `Object.is`, when it shows again after its fallback, when it receives an updater that
+  leaves its data as it was, when every Action ends after such an updater or a change of its data,
+  or when it renders for a reason of its own ("構造共有の結果が前の data と同じオブジェクト
+  (Object.is) であれば…通知しない"; "Action の実行中に、data が変わってから元に戻ったコンポーネン
+  ト…Action が終わるときに state が変わり、描画する").
 
 How the oracle knows: the model steps the cache, the mutations, the components, and the Action
 through each action, and predicts what each component shows, how many times `fn` was asked for each
-entry, how each mutation's promise settled, and how many errors were reported. The driver renders
-two components and a caller under one `QueryProvider`, calls the real `useMutation`'s `mutate` with
-`optimistic`, and answers each `fn` of the queries and mutations as the history decides.
+entry, how each mutation's promise settled, how many errors were reported, and which components may
+commit once with the objects they showed. The driver renders two components and a caller under one
+`QueryProvider`, calls the real `useMutation`'s `mutate` with `optimistic`, answers each `fn` of the
+queries and mutations as the history decides, records every commit, and gives a code to each
+object a component commits.
 
 Limits: time does not pass; components read `data` and `confirmed`; one definition of queries with
 two entries; four definitions of mutations that differ in `invalidates` and `awaits`, called with
@@ -99,12 +109,9 @@ import {
   useQueries,
   useQuery,
 } from "../../src/index.ts";
-import type { MutationResult, QueryClient, QueryEntry } from "../../src/index.ts";
+import type { MutationResult, QueryClient, QueryEntry, QueryResult } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
-
-// ---------------------------------------------------------------------------------------------
-// Histories
 
 type Input = 1 | 2;
 
@@ -246,9 +253,6 @@ const generated: fc.Arbitrary<History> = fc.record({
   actions: fc.array(action, { maxLength: 20 }),
 });
 
-// ---------------------------------------------------------------------------------------------
-// The model
-
 interface Item {
   readonly id: Input;
   readonly value: number;
@@ -280,13 +284,13 @@ interface Step {
   // undefined when reports are not owed (after a clear()).
   readonly reports: readonly string[] | undefined;
   readonly action: boolean;
+  readonly catchUp: readonly number[];
 }
 
 interface Expected {
   readonly steps: readonly Step[];
   readonly reach: readonly string[];
-  // A render threw to an Error Boundary (see the limits).
-  readonly blocked: boolean;
+  readonly leftOut: boolean;
 }
 
 type CacheSettled =
@@ -314,7 +318,6 @@ interface CacheEntry {
 interface MutationModel {
   readonly index: number;
   readonly step: MutateStep;
-  // The clear() calls before the call ran.
   clears: number;
   phase: "queued" | "fn" | "awaiting" | "done";
   outcome: Outcome;
@@ -334,11 +337,14 @@ interface SlotModel {
   mounted: boolean;
   phase: "pending" | "hidden" | "shown";
   observing: boolean;
-  waitingFor: ModelCall | undefined;
+  // The fetches it suspended on since it last committed; React renders it again when any of them
+  // ends, also one that an earlier render suspended on.
+  waitingFor: readonly ModelCall[];
   base: readonly Item[] | undefined;
   // The mutations whose updaters it received, per entry, in the order they arrived.
   received: Map<Input, number[]>;
   unknown: boolean;
+  catchUpAtActionEnd: boolean;
 }
 
 function inputsOf(config: SlotConfig): readonly Input[] {
@@ -349,7 +355,6 @@ function scopeOf(step: MutateStep): readonly Input[] {
   return step.optimistic === "definition" ? [1, 2] : [step.target];
 }
 
-// The updater the call gives for an entry, or "throws".
 function apply(step: MutateStep, index: number, id: Input, old: Item): Item | "throws" {
   if (step.optimistic === "throwing updater") {
     return "throws";
@@ -364,7 +369,7 @@ function apply(step: MutateStep, index: number, id: Input, old: Item): Item | "t
 
 function model(history: History): Expected {
   let generation = 0;
-  let blocked = false;
+  let leftOut = false;
   const reports: string[] = [];
   let cleared = false;
   // A mutation escalated while an Action ran: what renders until the Action ends is React's to
@@ -393,12 +398,15 @@ function model(history: History): Expected {
       mounted: false,
       phase: "pending",
       observing: false,
-      waitingFor: undefined,
+      waitingFor: [],
       base: undefined,
       received: new Map(),
       unknown: false,
+      catchUpAtActionEnd: false,
     };
   });
+
+  let catchUp: number[] = [];
 
   const itemOf = (id: Input): Item => {
     return { id, value: server.get(id) ?? 0 };
@@ -452,13 +460,32 @@ function model(history: History): Expected {
     }
   };
 
+  // React applies what the Action held, and drops the updaters, in one render of each component
+  // they reached.
   const closeWindow = () => {
-    recovering = false;
-
     for (const slot of slots) {
+      if (slot.mounted && (recovering || slot.catchUpAtActionEnd)) {
+        catchUp.push(slot.index);
+      }
+
       slot.base = undefined;
       slot.received = new Map();
       slot.unknown = false;
+      slot.catchUpAtActionEnd = false;
+    }
+
+    recovering = false;
+  };
+
+  const touch = (id: Input, data: Item) => {
+    const previous = dataOf(id);
+
+    if (windowOpen() && (previous === undefined || previous.value !== data.value)) {
+      for (const slot of slots) {
+        if (slot.inputs.includes(id)) {
+          slot.catchUpAtActionEnd = true;
+        }
+      }
     }
   };
 
@@ -470,6 +497,12 @@ function model(history: History): Expected {
       (mutation.keys === "all" || mutation.keys.has(id)) &&
       scopeOf(mutation.step).includes(id)
     );
+  };
+
+  const waitsForData = (slot: SlotModel) => {
+    return slot.inputs.some((each) => {
+      return dataOf(each) === undefined;
+    });
   };
 
   const renders = (slot: SlotModel, mutation: MutationModel) => {
@@ -499,11 +532,19 @@ function model(history: History): Expected {
       openWindow();
     }
 
+    const old = { id, value: 0 };
+    const next = apply(mutation.step, mutation.index, id, old);
+
+    if (next === "throws" || next === old) {
+      catchUp.push(slot.index);
+      slot.catchUpAtActionEnd = true;
+    }
+
     renders(slot, mutation);
   };
 
   // The call runs: its optimistic gives the updaters, which the client hands to each component that
-  // shows an entry the set points to, and fn is called.
+  // shows an entry the set points to and has data for each of its entries, and fn is called.
   const start = (mutation: MutationModel) => {
     const { step } = mutation;
     mutation.phase = "fn";
@@ -528,7 +569,11 @@ function model(history: History): Expected {
           slot.inputs.includes(id) &&
           cache.get(id)?.observers.has(slot.index) === true
         ) {
-          receive(slot, mutation, id);
+          if (waitsForData(slot)) {
+            reach.add("a mutation starts while a component it predicts waits for data");
+          } else {
+            receive(slot, mutation, id);
+          }
         }
       }
     }
@@ -555,6 +600,15 @@ function model(history: History): Expected {
 
     if (wasOpen && !windowOpen()) {
       closeWindow();
+    } else if (
+      windowOpen() &&
+      slots.some((slot) => {
+        return [...slot.received.values()].some((list) => {
+          return list.includes(mutation.index);
+        });
+      })
+    ) {
+      reach.add("a mutation a component received ends while another Action runs");
     }
   };
 
@@ -584,6 +638,10 @@ function model(history: History): Expected {
     }
   };
 
+  const isRunning = (call: ModelCall): boolean => {
+    return cache.get(call.input)?.fetch === call;
+  };
+
   const startFetch = (id: Input): ModelCall => {
     const entry = build(id);
     const call: ModelCall = { input: id, answered: false };
@@ -594,9 +652,9 @@ function model(history: History): Expected {
 
     // A restarted fetch keeps whoever waited on the one it replaced.
     for (const slot of slots) {
-      if (previous !== undefined && slot.waitingFor === previous) {
-        slot.waitingFor = call;
-      }
+      slot.waitingFor = slot.waitingFor.map((waited) => {
+        return waited === previous ? call : waited;
+      });
     }
 
     for (const mutation of mutations) {
@@ -609,6 +667,7 @@ function model(history: History): Expected {
   };
 
   const setData = (id: Input, data: Item) => {
+    touch(id, data);
     cancel(id);
     build(id).settled = { kind: "data", data };
     build(id).mark = false;
@@ -630,6 +689,20 @@ function model(history: History): Expected {
     }
   };
 
+  // It receives the updaters the client holds for its entries. The render it commits applied them,
+  // so receiving them leaves its data as it was.
+  const receiveHeld = (slot: SlotModel, state: string) => {
+    for (const id of slot.inputs) {
+      for (const mutation of mutations) {
+        if (holds(mutation, id) && mutation.clears === generation) {
+          reach.add(state);
+          receive(slot, mutation, id);
+          catchUp.push(slot.index);
+        }
+      }
+    }
+  };
+
   const subscribe = (slot: SlotModel) => {
     slot.observing = true;
 
@@ -637,15 +710,7 @@ function model(history: History): Expected {
       build(id).observers.add(slot.index);
     }
 
-    // It receives the updaters the client holds for its entries.
-    for (const id of slot.inputs) {
-      for (const mutation of mutations) {
-        if (holds(mutation, id) && mutation.clears === generation) {
-          reach.add("a component receives updaters as it mounts");
-          receive(slot, mutation, id);
-        }
-      }
-    }
+    receiveHeld(slot, "a component receives updaters as it mounts");
 
     // Data written in this history is never a second old, so only invalidated data is stale.
     for (const id of slot.inputs) {
@@ -666,7 +731,7 @@ function model(history: History): Expected {
   const commit = (slot: SlotModel) => {
     const revealed = slot.phase === "hidden";
     slot.phase = "shown";
-    slot.waitingFor = undefined;
+    slot.waitingFor = [];
 
     if (windowOpen() && revealed) {
       slot.unknown = true;
@@ -677,6 +742,8 @@ function model(history: History): Expected {
 
     if (!slot.observing) {
       subscribe(slot);
+    } else if (revealed) {
+      receiveHeld(slot, "a component receives updaters as it shows again");
     }
   };
 
@@ -689,7 +756,7 @@ function model(history: History): Expected {
       }
 
       if (entry?.settled.kind === "failed") {
-        blocked = true;
+        leftOut = true;
         continue;
       }
 
@@ -707,7 +774,14 @@ function model(history: History): Expected {
     }
 
     slot.phase = slot.observing ? "hidden" : "pending";
-    slot.waitingFor = cache.get(missing)?.fetch;
+    const waited = cache.get(missing)?.fetch;
+
+    slot.waitingFor = [
+      ...slot.waitingFor.filter((call) => {
+        return isRunning(call) && call !== waited;
+      }),
+      ...(waited === undefined ? [] : [waited]),
+    ];
   };
 
   const renderRoot = () => {
@@ -724,12 +798,13 @@ function model(history: History): Expected {
         return (
           slot.mounted &&
           (slot.phase === "pending" || slot.phase === "hidden") &&
-          slot.waitingFor !== undefined &&
-          cache.get(slot.waitingFor.input)?.fetch !== slot.waitingFor
+          slot.waitingFor.some((call) => {
+            return !isRunning(call);
+          })
         );
       });
 
-      if (ready === undefined || blocked) {
+      if (ready === undefined || leftOut) {
         break;
       }
 
@@ -924,10 +999,11 @@ function model(history: History): Expected {
       caller: callerOf(),
       reports: cleared || recovered ? undefined : [...reports],
       action: windowOpen(),
+      catchUp,
     });
+    catchUp = [];
   };
 
-  // Setup: both entries hold the server's data, then the components mounted at the start render.
   setData(1, itemOf(1));
   setData(2, itemOf(2));
 
@@ -943,7 +1019,7 @@ function model(history: History): Expected {
 
   const callMutation = (step: MutateStep) => {
     // The caller is gone once it escalated (left out of the histories).
-    blocked ||= escalated;
+    leftOut ||= escalated;
     const wasOpen = windowOpen();
 
     const queued =
@@ -1003,7 +1079,7 @@ function model(history: History): Expected {
       mutation.outcome = "rejected";
 
       // React drops the actions queued behind one that throws (left out of the histories).
-      blocked ||= mutations.some((candidate) => {
+      leftOut ||= mutations.some((candidate) => {
         return candidate.phase === "queued";
       });
       end(mutation);
@@ -1054,6 +1130,7 @@ function model(history: History): Expected {
         reach.add("a refetch ends while a mutation runs");
       }
 
+      touch(step.input, itemOf(step.input));
       entry.settled = { kind: "data", data: itemOf(step.input) };
       entry.mark = false;
     } else if (entry.settled.kind === "data") {
@@ -1062,7 +1139,7 @@ function model(history: History): Expected {
       entry.settled = { kind: "failed" };
       // A component that shows the entry renders and throws, also while useQueries still waits on
       // another of its entries (left out of the histories).
-      blocked ||= slots.some((slot) => {
+      leftOut ||= slots.some((slot) => {
         return slot.mounted && slot.inputs.includes(step.input);
       });
     }
@@ -1081,7 +1158,7 @@ function model(history: History): Expected {
       slot.mounted = false;
       slot.observing = false;
       slot.phase = "pending";
-      slot.waitingFor = undefined;
+      slot.waitingFor = [];
       slot.base = undefined;
       slot.received = new Map();
       slot.unknown = false;
@@ -1160,8 +1237,12 @@ function model(history: History): Expected {
       case "rerender": {
         const slot = slots[step.slot];
 
-        if (slot?.mounted === true && slot.phase === "shown" && windowOpen()) {
-          reach.add("a component renders again during an Action");
+        if (slot?.mounted === true && slot.phase === "shown") {
+          catchUp.push(slot.index);
+
+          if (windowOpen()) {
+            reach.add("a component renders again during an Action");
+          }
         }
 
         break;
@@ -1191,16 +1272,12 @@ function model(history: History): Expected {
     record();
   }
 
-  return { steps, reach: [...reach], blocked };
+  return { steps, reach: [...reach], leftOut };
 }
 
-// A render that throws to an Error Boundary is left out of the histories.
 const histories: fc.Arbitrary<History> = generated.filter((history) => {
-  return !model(history).blocked;
+  return !model(history).leftOut;
 });
-
-// ---------------------------------------------------------------------------------------------
-// The driver
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -1216,8 +1293,15 @@ interface Sent {
   readonly reject: (error: Error) => void;
 }
 
+interface RenderEvent {
+  readonly slot: number;
+  readonly kind: "render" | "fallback";
+  readonly resultCode: string;
+  readonly objectCodes: readonly string[];
+}
+
 interface Recorder {
-  readonly commit: (slot: number, results: readonly ResultView[]) => void;
+  readonly commit: (slot: number, result: WeakKey, results: readonly QueryResult<Item>[]) => void;
   readonly loading: (slot: number) => void;
   readonly settled: (index: number, result: MutationResult<number, Error> | null) => void;
   readonly rejected: (index: number) => void;
@@ -1266,7 +1350,7 @@ function SingleView({
   readonly rerendersRef: RerendersRef;
 }): ReactNode {
   const [, setRenders] = useState(0);
-  const { data, confirmed } = useQuery(entry);
+  const result = useQuery(entry);
 
   useLayoutEffect(() => {
     rerendersRef.current[slot] = () => {
@@ -1275,7 +1359,7 @@ function SingleView({
       });
     };
 
-    recorder.commit(slot, [{ data: structuredClone(data), confirmed: structuredClone(confirmed) }]);
+    recorder.commit(slot, result, [result]);
   });
 
   return null;
@@ -1297,10 +1381,6 @@ function PairView({
   const [, setRenders] = useState(0);
   const results = useQueries(entries);
 
-  const views = results.map(({ data, confirmed }) => {
-    return { data: structuredClone(data), confirmed: structuredClone(confirmed) };
-  });
-
   useLayoutEffect(() => {
     rerendersRef.current[slot] = () => {
       setRenders((renders) => {
@@ -1308,7 +1388,7 @@ function PairView({
       });
     };
 
-    recorder.commit(slot, views);
+    recorder.commit(slot, results, results);
   });
 
   return null;
@@ -1398,7 +1478,6 @@ async function settleReact(): Promise<void> {
   });
 }
 
-// The history's escalation is an error toError throws; the others become the result's error.
 function toError(error: unknown): Error {
   if (error instanceof Error && error.message === "escalation") {
     throw error;
@@ -1500,15 +1579,46 @@ async function render(
   const latest = new Map<number, View>();
   let callerStatus = "alive";
   let commits: { readonly slot: number; readonly results: readonly ResultView[] }[] = [];
+  let events: RenderEvent[] = [];
   const rerendersRef: RerendersRef = { current: [] };
+  const codes = new WeakMap<WeakKey, string>();
+  let nextCode = 0;
+
+  const codeOf = (value: WeakKey): string => {
+    const known = codes.get(value);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const code = `#${String(nextCode)}`;
+    nextCode += 1;
+    codes.set(value, code);
+
+    return code;
+  };
 
   const recorder: Recorder = {
-    commit: (slot, results) => {
-      latest.set(slot, { status: "shown", results });
-      commits.push({ slot, results });
+    commit: (slot, shown, results) => {
+      const views = results.map(({ data, confirmed }) => {
+        return { data: structuredClone(data), confirmed: structuredClone(confirmed) };
+      });
+
+      latest.set(slot, { status: "shown", results: views });
+      commits.push({ slot, results: views });
+
+      events.push({
+        slot,
+        kind: "render",
+        resultCode: codeOf(shown),
+        objectCodes: results.flatMap(({ data, confirmed }) => {
+          return [codeOf(data), codeOf(confirmed)];
+        }),
+      });
     },
     loading: (slot) => {
       latest.set(slot, { status: "loading" });
+      events.push({ slot, kind: "fallback", resultCode: "", objectCodes: [] });
     },
     settled: (index, result) => {
       outcomes[index] = result?.success === true ? "success" : "failure";
@@ -1525,7 +1635,6 @@ async function render(
   const contents = history.slots.map((config, slot) => {
     return config.kind === "queries" ? (
       <Pair
-        // oxlint-disable-next-line react/no-array-index-key -- the components never move
         key={slot}
         slot={slot}
         entries={[items.item(1), items.item(2)]}
@@ -1534,7 +1643,6 @@ async function render(
       />
     ) : (
       <Single
-        // oxlint-disable-next-line react/no-array-index-key -- the components never move
         key={slot}
         slot={slot}
         entry={items.item(config.input)}
@@ -1566,7 +1674,6 @@ async function render(
         {contents.map((content, slot) => {
           return mounted[slot] === true ? (
             <ErrorBoundary
-              // oxlint-disable-next-line react/no-array-index-key -- the components never move
               key={slot}
               fallbackRender={() => {
                 return null;
@@ -1605,8 +1712,10 @@ async function render(
         return error instanceof Error ? error.message : String(error);
       }),
       commits,
+      events,
     });
     commits = [];
+    events = [];
   };
 
   const record = (index: number) => {
@@ -1618,11 +1727,7 @@ async function render(
   try {
     client.set(items.item(1), itemOf(1));
     client.set(items.item(2), itemOf(2));
-    root = createRoot(container, {
-      onCaughtError: () => {
-        // The histories leave out a render that throws.
-      },
-    });
+    root = createRoot(container, { onCaughtError: () => {} });
     const created = root;
 
     await act(async () => {
@@ -1872,20 +1977,17 @@ async function drive(
   }
 }
 
-// ---------------------------------------------------------------------------------------------
-// The checks
-
 const PREDICTED = "predicted";
 const SETTLED = "settled";
 const REFETCHES = "refetches";
 const REPORTS = "reports";
+const RENDERS = "renders";
 
 interface ObservedView {
   readonly status: string;
   readonly results?: readonly ResultView[];
 }
 
-// What the driver observes at each step.
 interface ObservedStep {
   readonly views: readonly ObservedView[];
   readonly asked: readonly number[];
@@ -1893,6 +1995,7 @@ interface ObservedStep {
   readonly caller: string;
   readonly reports: readonly string[];
   readonly commits: readonly { readonly slot: number; readonly results: readonly ResultView[] }[];
+  readonly events: readonly RenderEvent[];
 }
 
 function isObservedStep(value: unknown): value is ObservedStep {
@@ -1954,6 +2057,38 @@ function checkCommits(
   return undefined;
 }
 
+// In a step that starts and ends with no Action running, every commit of a component shows its data
+// with no updater.
+function checkSettledCommits(
+  law: string,
+  actual: readonly ObservedStep[],
+  expected: Expected
+): Verdict | undefined {
+  for (const [index, owed] of expected.steps.entries()) {
+    if (owed.action || expected.steps[index - 1]?.action === true) {
+      continue;
+    }
+
+    for (const commit of actual[index]?.commits ?? []) {
+      for (const { data, confirmed } of commit.results) {
+        const verdict = differs(
+          "step",
+          law,
+          data,
+          confirmed,
+          `the data of a commit of component ${commit.slot} ${where(index)}`
+        );
+
+        if (verdict !== undefined) {
+          return verdict;
+        }
+      }
+    }
+  }
+
+  return undefined;
+}
+
 function compareViews(law: string, during: boolean) {
   return (_: History, observations: readonly Observation[], expected: Expected): Verdict => {
     const crash = crashed(observations, law);
@@ -1963,7 +2098,10 @@ function compareViews(law: string, during: boolean) {
     }
 
     const actual = stepsOf(observations);
-    const commit = during ? checkCommits(law, actual, expected) : undefined;
+
+    const commit = during
+      ? checkCommits(law, actual, expected)
+      : checkSettledCommits(law, actual, expected);
 
     if (commit !== undefined) {
       return commit;
@@ -2085,12 +2223,93 @@ function checkReports(
   return pass;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Reach
+interface Committed {
+  readonly resultCode: string;
+  readonly objectCodes: string;
+  fallback: boolean;
+}
+
+// Walks each component's commits and rejects one with the same objects as its last commit, unless
+// its fallback came between or the model allows it once in that step. A component the step does
+// not owe starts over.
+function checkRenders(
+  _: History,
+  observations: readonly Observation[],
+  expected: Expected
+): Verdict {
+  const crash = crashed(observations, RENDERS);
+
+  if (crash !== undefined) {
+    return crash;
+  }
+
+  const last = new Map<number, Committed>();
+
+  for (const [index, step] of stepsOf(observations).entries()) {
+    const owed = expected.steps[index];
+    const catchUp = [...(owed?.catchUp ?? [])];
+
+    const checked = (slot: number) => {
+      return owed?.views[slot]?.status === "shown";
+    };
+
+    for (const event of step.events) {
+      const previous = last.get(event.slot);
+
+      if (!checked(event.slot)) {
+        last.delete(event.slot);
+        continue;
+      }
+
+      if (event.kind === "fallback") {
+        if (previous !== undefined) {
+          previous.fallback = true;
+        }
+
+        continue;
+      }
+
+      if (previous?.resultCode === event.resultCode) {
+        continue;
+      }
+
+      const objectCodes = event.objectCodes.join(" ");
+
+      if (previous !== undefined && !previous.fallback && previous.objectCodes === objectCodes) {
+        const position = catchUp.indexOf(event.slot);
+
+        if (position === -1) {
+          return violation(
+            "step",
+            `component ${event.slot} rendered ${where(index)} with nothing changed`,
+            RENDERS,
+            {
+              actual: { slot: event.slot, objectCodes },
+              expected: { slot: event.slot, objectCodes: "a changed value" },
+            }
+          );
+        }
+
+        catchUp.splice(position, 1);
+      }
+
+      last.set(event.slot, { resultCode: event.resultCode, objectCodes, fallback: false });
+    }
+
+    for (const slot of last.keys()) {
+      if (!checked(slot)) {
+        last.delete(slot);
+      }
+    }
+  }
+
+  return pass;
+}
 
 const STATES = [
   "a component shows a prediction",
   "a component receives updaters as it mounts",
+  "a component receives updaters as it shows again",
   "a component mounts during an Action",
   "a mutation waits for refetches",
   "a target outside invalidates is refetched",
@@ -2110,6 +2329,8 @@ const STATES = [
   "a mutation escalates",
   "a mutation escalates during an Action",
   "updates removes an observed empty entry",
+  "a mutation starts while a component it predicts waits for data",
+  "a mutation a component received ends while another Action runs",
 ] as const;
 
 const slot = (overrides: Partial<SlotConfig> = {}): SlotConfig => {
@@ -2397,6 +2618,157 @@ const constructed = [
       };
     },
   },
+  {
+    name: "a mutation predicts a useQueries component that waits in its fallback for an entry updates removed",
+    enters: [
+      "updates removes an observed empty entry",
+      "a mutation starts while a component it predicts waits for data",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot({ mounted: false }), slot({ kind: "queries" })],
+        actions: [
+          { kind: "clear" },
+          mutateStep({ target: 2, updates: "remove" }),
+          succeed,
+          mutateStep(),
+        ],
+      };
+    },
+  },
+  {
+    name: "a component mounts during an Action whose mutation sets a value",
+    enters: ["a component receives updaters as it mounts", "a component mounts during an Action"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot({ mounted: false }), slot({ mounted: false })],
+        actions: [
+          mutateStep({ optimistic: "value" }),
+          { kind: "toggle", slot: 0 },
+          succeed,
+          answer(1),
+        ],
+      };
+    },
+  },
+  {
+    name: "a mutation predicts a component that waits in its fallback, and fails before the data arrives",
+    enters: [
+      "a mutation starts while a component it predicts waits for data",
+      "fn fails during an Action",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot(), slot({ mounted: false })],
+        actions: [
+          { kind: "clear" },
+          mutateStep({ optimistic: "definition" }),
+          { kind: "settle", which: "oldest", result: "failure" },
+          answer(1),
+        ],
+      };
+    },
+  },
+  {
+    name: "a mutation predicts a component that waits in its fallback with an updater that leaves its data, and fails before the data arrives",
+    enters: [
+      "a mutation starts while a component it predicts waits for data",
+      "fn fails during an Action",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot(), slot({ mounted: false })],
+        actions: [
+          { kind: "clear" },
+          mutateStep({ target: 2, optimistic: "definition" }),
+          { kind: "settle", which: "oldest", result: "failure" },
+          answer(1),
+        ],
+      };
+    },
+  },
+  {
+    name: "a mutation outside any Action predicts a component that waits in its fallback, and fails after the data arrives",
+    enters: [
+      "a mutation starts while a component it predicts waits for data",
+      "a component receives updaters as it shows again",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot(), slot({ mounted: false })],
+        actions: [
+          { kind: "clear" },
+          mutateStep({ optimistic: "definition", via: "direct" }),
+          answer(1),
+          { kind: "settle", which: "oldest", result: "failure" },
+        ],
+      };
+    },
+  },
+  {
+    name: "a mutation outside any Action predicts a component that waits in its fallback, and succeeds after the data arrives",
+    enters: [
+      "a mutation starts while a component it predicts waits for data",
+      "a component receives updaters as it shows again",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot(), slot({ mounted: false })],
+        actions: [
+          { kind: "clear" },
+          mutateStep({ optimistic: "definition", via: "direct" }),
+          answer(1),
+          succeed,
+          answer(1),
+        ],
+      };
+    },
+  },
+  {
+    name: "in StrictMode, a mutation outside any Action predicts a component that waits in its fallback with an updater that leaves its data, and the data arrives",
+    enters: [
+      "a mutation starts while a component it predicts waits for data",
+      "a component receives updaters as it shows again",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        strict: true,
+        slots: [slot(), slot({ mounted: false })],
+        actions: [
+          { kind: "clear" },
+          mutateStep({ target: 2, optimistic: "definition", via: "direct" }),
+          answer(1),
+        ],
+      };
+    },
+  },
+  {
+    name: "an action queued behind one that fails sets a value, and ends without a refetch",
+    enters: [
+      "a mutation a component received ends while another Action runs",
+      "an action waits for the one before it",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        definitionStaleTime: Infinity,
+        slots: [slot(), slot({ mounted: false })],
+        actions: [
+          mutateStep({ via: "action" }),
+          mutateStep({ via: "action", by: 5, updates: "remove", optimistic: "value" }),
+          { kind: "settle", which: "oldest", result: "failure" },
+          { kind: "settle", which: "newest", result: "success" },
+        ],
+      };
+    },
+  },
 ] as const;
 
 function historiesFor() {
@@ -2422,9 +2794,6 @@ function corruptStep(
       : observation;
   });
 }
-
-// ---------------------------------------------------------------------------------------------
-// The properties
 
 const reached = (_: History, __: readonly Observation[], expected: Expected) => {
   return expected.reach;
@@ -2517,6 +2886,25 @@ oracleProperty({
         });
       },
     },
+    {
+      name: "a commit outside any Action shows a prediction before the last one",
+      law: SETTLED,
+      history: { constructed: "two mutations predict one entry, and the later one fails first" },
+      corrupt: (trace) => {
+        return corruptStep(trace, 0, (value) => {
+          return {
+            ...value,
+            commits: [
+              {
+                slot: 0,
+                results: [{ data: { id: 1, value: 11 }, confirmed: { id: 1, value: 10 } }],
+              },
+              ...value.commits,
+            ],
+          };
+        });
+      },
+    },
   ],
   owns: [
     "src/core/optimistic.ts#predictionFor",
@@ -2594,6 +2982,73 @@ oracleProperty({
       corrupt: (trace) => {
         return corruptStep(trace, 2, (value) => {
           return { ...value, reports: ["updater 0", "updater 0"] };
+        });
+      },
+    },
+  ],
+  owns: [
+    "src/core/optimistic.ts#predictionFor",
+    "src/core/define-mutation.ts#defineMutation",
+    "src/react/use-mutation.ts#useMutation",
+    "src/react/use-base-query.ts#useBaseQuery",
+    "src/react/use-base-query.ts#reducer",
+    "src/react/use-base-query.ts#predict",
+    "src/react/use-base-query.ts#predicted",
+    "src/react/use-base-query.ts#reportFailures",
+    "src/core/query-client.ts#createQueryClient",
+  ],
+});
+
+oracleProperty({
+  id: "optimistic/renders",
+  law: {
+    statement:
+      "For every history, a useQuery/useQueries component commits a new render only when data or confirmed changes by Object.is, when it shows again after its fallback, when it receives an updater that leaves its data as it was, when every Action ends after such an updater or a change of its data, or when it renders for a reason of its own.",
+    authority:
+      'SPEC.md, "再描画を減らす仕組み": "構造共有の結果が前の data と同じオブジェクト (Object.is) であれば、クライアントは useQuery と useQueries の購読者へ通知しない", "Action の実行中に、data が変わってから元に戻ったコンポーネント。React は Action が止めた更新を Action の終わりにまとめて当てるので、Action が終わるときに state が変わり、描画する"; "楽観的更新": "楽観的な値は、ミューテーションが終わるまで useQuery の中の useOptimistic で持つ".',
+    limits:
+      "Renders are observed through commits, so a render React discards without committing is not observed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; after clear() or after a mutation escalates while an Action runs, affected components are not checked until the Action ends.",
+  },
+  histories: historiesFor(),
+  model,
+  reached,
+  driver: drive,
+  check: checkRenders,
+  calibrations: [
+    {
+      name: "a component renders again when the refetch of its entry starts",
+      law: RENDERS,
+      history: { constructed: "a target outside invalidates and awaits, with staleTime Infinity" },
+      corrupt: (trace) => {
+        const shown = stepsOf(trace)
+          .slice(0, 2)
+          .flatMap(({ events }) => {
+            return events;
+          })
+          .findLast((event) => {
+            return event.slot === 0 && event.kind === "render";
+          });
+
+        return corruptStep(trace, 2, (value) => {
+          return shown === undefined
+            ? value
+            : { ...value, events: [...value.events, { ...shown, resultCode: "#again" }] };
+        });
+      },
+    },
+    {
+      name: "a component commits its old data before the prediction it received",
+      law: RENDERS,
+      history: { constructed: "two mutations predict one entry, and the later one fails first" },
+      corrupt: (trace) => {
+        const first = stepsOf(trace)[0]?.events.find((event) => {
+          return event.slot === 0 && event.kind === "render";
+        });
+
+        return corruptStep(trace, 1, (value) => {
+          return first === undefined
+            ? value
+            : { ...value, events: [{ ...first, resultCode: "#before" }, ...value.events] };
         });
       },
     },
