@@ -99,19 +99,12 @@ describe("the client and mutation examples in SPEC.md", () => {
     const filters = "all";
     await client.query(todoQueries.list(filters));
 
-    // returns cached data if fresh, otherwise fetches
     await client.query(todoQueries.detail(1));
 
-    // prefetch
-    client.query(todoQueries.detail(1)).catch(() => {
-      // swallow errors here, because usually they will fetch again in `useQuery`
-    });
+    client.query(todoQueries.detail(1)).catch(() => {});
 
-    // uses cached data even if it is old
     await client.query({ ...todoQueries.detail(1), staleTime: Infinity });
 
-    // one method covers `getQueryData` and `getQueriesData` in TanStack Query
-    // an entry gives `Todo | undefined`, and a definition gives `[entry, Todo][]`
     client.get(todoQueries.detail(1));
 
     client.get(todoQueries.detail);
@@ -121,7 +114,6 @@ describe("the client and mutation examples in SPEC.md", () => {
       [QueryEntry<Todo, number>, Todo][]
     >();
 
-    // one method covers `setQueryData` and `setQueriesData` in TanStack Query
     client.set(todoQueries.detail(1), todo);
 
     client.set(todoQueries.list, (old) => {
@@ -130,8 +122,6 @@ describe("the client and mutation examples in SPEC.md", () => {
       });
     });
 
-    // invalidate every query in the cache
-    // the promise resolves once the refetch settles, and never rejects
     await client.invalidate();
 
     await client.invalidate(todoQueries);

@@ -33,7 +33,6 @@ async function bundle(fixture: string): Promise<string> {
     .join("");
 }
 
-// useQuery also reports an updater that throws, so reportError is no mark of mutation code.
 const MUTATION_MARKER = "invalidates";
 
 const INFINITE_MARKER = "getNextPageParam";

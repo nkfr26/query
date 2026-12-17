@@ -18,9 +18,7 @@ export function ownEntries(value: JsonValue): [string, JsonValue][] {
   }
 
   return Object.keys(value).flatMap((key) => {
-    // SAFETY: each own property of a JSON object or array holds a JSON value.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    const item = Object.getOwnPropertyDescriptor(value, key)?.value as JsonValue | undefined;
+    const item = Array.isArray(value) ? value[Number(key)] : value[key];
 
     return item === undefined ? [] : [[key, item]];
   });

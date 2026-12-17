@@ -300,8 +300,6 @@ function useRendered(
 }
 
 function usePresent(entries: readonly QueryEntry[], read: QueryClientInternals["read"]): void {
-  // Re-check before React commits a transition so a sibling whose entry lost data while another
-  // sibling suspended re-renders and waits instead of committing deleted data and flashing fallback.
   const present = () => {
     return entries.every((entry) => {
       return hasData(read(entry));

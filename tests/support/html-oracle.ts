@@ -65,8 +65,8 @@ function collectScripts(parent: ParentNode, found: InjectedScript[], inHtml: boo
   }
 }
 
-// The children of a node as the browser leaves them once each injected script has run and
-// removed itself: the parser then appends the text that follows to the text before the script.
+// Once an injected script has run and removed itself, the parser appends the text that follows
+// to the text before the script.
 function settledChildren(parent: ParentNode): ChildNode[] {
   const children: ChildNode[] = [];
 

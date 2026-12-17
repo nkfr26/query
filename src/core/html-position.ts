@@ -1,10 +1,6 @@
-// Follows where the HTML tokenizer is in a byte stream, to find the points where a `<script>`
-// can go without changing what the rest of the HTML parses into. A safe point is right after the
-// `>` that closes a tag, a comment, or a doctype, in text, outside `template`, `svg`, `math`, and
-// the elements whose content the browser reads as text, and in a document, after the head opens.
-// A script there is an element that the browser runs, and it removes itself before the parser
-// reads on, so text after it joins the text before it. The bytes are UTF-8, which never puts an
-// ASCII byte inside a multibyte character, so no decoding is needed.
+// An injected script is an element that the browser runs, and it removes itself before the
+// parser reads on, so text after it joins the text before it. The bytes are UTF-8, which never
+// puts an ASCII byte inside a multibyte character, so no decoding is needed.
 
 const DATA = 0;
 const TAG_OPEN = 1;
@@ -103,10 +99,8 @@ export function trackHtml(): HtmlPosition {
   let templates = 0;
   const foreign: { readonly name: string; readonly html: boolean }[] = [];
   let headCloseOffset: number | undefined;
-  // Until the first tag or text shows whether the HTML is a document, which starts with `html`,
-  // no point is safe. A document stays in its prologue, where a script would open the head early,
-  // until a tag other than `html` opens.
   let decided = false;
+  // In a document's prologue, a script would open the head early.
   let prologue = false;
   let firstSafeOffset: number | undefined;
 
@@ -227,7 +221,6 @@ export function trackHtml(): HtmlPosition {
       if (isAsciiLetter(byte)) {
         startTag(byte, true);
       } else {
-        // `</>` is dropped, and the text around it stays one node, so it is no safe point.
         state = byte === GREATER_THAN_SIGN ? DATA : BOGUS_COMMENT;
       }
     },

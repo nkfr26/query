@@ -119,7 +119,7 @@ export function injectQueryData(
     }
   }
 
-  // TypeScript's Transformer lacks `cancel`, which stops the timer when the response is cancelled.
+  // TypeScript's Transformer lacks `cancel`.
   const transformer: Transformer<Uint8Array, Uint8Array> & { readonly cancel: () => void } = {
     transform(chunk, controller) {
       clearTimeout(timer);
