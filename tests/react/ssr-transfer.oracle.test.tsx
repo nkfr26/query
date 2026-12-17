@@ -122,7 +122,6 @@ import { parseHtml } from "../support/html-oracle.ts";
 import type { InjectedScript } from "../support/html-oracle.ts";
 import { inOrder } from "../support/in-order.ts";
 
-// ---------------------------------------------------------------------------------------------
 // Histories. A history is data, so that every constructed history goes back through the arbitrary:
 // a JSON tree for each server response. `resolve` turns it into the plan the driver runs.
 
@@ -290,9 +289,6 @@ const histories: fc.Arbitrary<History> = fc.record({
   watchDuringAction: fc.boolean(),
 });
 
-// ---------------------------------------------------------------------------------------------
-// The plan: chunks, and times on one clock from T0.
-
 const T0 = 1_700_000_000_000;
 const BROWSER_START = T0 + 7000;
 const STALE_TIME = 60_000;
@@ -456,7 +452,6 @@ function resolve(history: History): Plan {
   };
 }
 
-// ---------------------------------------------------------------------------------------------
 // Records: how the oracle records a value. Own enumerable keys in sorted order, prototypes by
 // identity, dates by time. `differs` ignores prototypes, so the record names them.
 
@@ -542,9 +537,6 @@ function recordOf(value: unknown, negativeZero: "keep" | "as zero"): Recorded {
 
   return { other: brand };
 }
-
-// ---------------------------------------------------------------------------------------------
-// The model. Pure: it reads only the plan.
 
 interface PushedItem {
   readonly key: string;
@@ -1446,9 +1438,6 @@ function model(plan: Plan): Expected {
   };
 }
 
-// ---------------------------------------------------------------------------------------------
-// The driver. It runs the real injectQueryData and receiveQueryData on a fake clock.
-
 // React warns about act() in an environment that does not declare itself a test environment.
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -1460,16 +1449,16 @@ const INJECTED = new RegExp(
   "gsu"
 );
 
-interface InboxHolder {
-  [INBOX]?: unknown;
-}
-
 interface Receiver {
   readonly push: (batch: unknown) => void;
 }
 
 function isReceiver(value: unknown): value is Receiver {
   return isObject(value) && "push" in value && typeof value.push === "function";
+}
+
+interface InboxHolder {
+  [INBOX]?: unknown;
 }
 
 // SAFETY: the driver checks what the scripts and receiveQueryData store before it uses it.
@@ -1688,7 +1677,6 @@ async function prepareBrowser(
   });
 }
 
-// The browser's own kind of data: a Date of the write's time.
 function updater(): Date {
   return new Date(Date.now());
 }
@@ -2102,10 +2090,8 @@ async function drive(
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // The checks. Each law reads its checkpoint; a crash breaks every law.
 
-// What the driver observes at "stream".
 interface StreamView {
   readonly ended: string;
   readonly text: string;
@@ -2380,9 +2366,6 @@ function checkHtml(_: Plan, observations: readonly Observation[], expected: Expe
     pass
   );
 }
-
-// ---------------------------------------------------------------------------------------------
-// Reach: constructed histories, one per state the laws need.
 
 const STATES = [
   "proto key",
@@ -2966,13 +2949,9 @@ function replaceCache(
   });
 }
 
-// A stream observation with one field replaced.
 function withStream<K extends keyof StreamView>(value: unknown, key: K, field: StreamView[K]) {
   return isStreamView(value) ? { ...value, [key]: field } : value;
 }
-
-// ---------------------------------------------------------------------------------------------
-// The properties: one per law, sharing the histories, the model, and the driver.
 
 oracleProperty({
   id: "ssr-transfer/round-trip",
@@ -2980,7 +2959,7 @@ oracleProperty({
     statement:
       "For every JSON text that the server's fn parsed and whose data reaches the browser's cache, the cache holds a value equal to JSON.parse of that text with every -0 as 0: the same own keys, a __proto__ key included, the same plain prototypes, and the same numbers.",
     authority:
-      'SPEC.md, "SSR": "サーバーで取得したデータは、ブラウザが hydrate する前にキャッシュへ入れる" and "送る値は既定では JSON.stringify で文字列にし…Date は文字列になり、Map と Set は中身が失われる". The -0 rule: decision by nkfr26 (GitHub nkfr26), 2026-12-10, made by the coding agent on nkfr26\'s delegation: -0 arrives as 0, as JSON.stringify writes it; an app that needs -0 passes serialize.',
+      'SPEC.md, "SSR": "サーバーで取得したデータは、ブラウザが hydrate する前にキャッシュへ入れる" and "送る値は既定では JSON.stringify で文字列にし…Date は文字列になり、Map と Set は中身が失われる". The -0 rule: decision by nkfr26 (GitHub nkfr26), 2026-12-10: -0 arrives as 0, as JSON.stringify writes it; an app that needs -0 passes serialize.',
     limits:
       "JSON values only: Date, Map, Set, and class instances need custom non-throwing serialize, which is not exercised. Reads use get(entry), not get(definition), and freezeInDevelopment / replaceEqualDeep reference preservation are not asserted here. Up to three entries and six server events per history.",
   },
@@ -3027,7 +3006,7 @@ oracleProperty({
     statement:
       "For every entry, received data replaces what the browser's cache holds only when the cache holds no data or data from an earlier time, and updates any mounted component showing that entry once no Action runs; data that nobody reads is gone the client's gcTime after it arrived, while an entry already in the cache uses its definition's gcTime; a remove of the entry, or clear(), drops it, read or not, until data for it arrives again; every invalidate, and every set over a definition, invalidates all received data that nobody has read yet, whatever its scope, until newer data arrives; and a component that mounts fetches exactly when the data it finds is staleTime old or more or invalidated, or there is none, whatever happened to the entry before the data arrived.",
     authority:
-      'SPEC.md, "SSR": "同じエントリのデータがすでにあるときは、届いたデータの方が後に取得したものなら置き換え、そうでなければ届いたデータを捨てる", "データを置き換えたエントリを表示しているコンポーネントがなければ、届いた時点から gcTime を数え直す", "受け取ったまま一度も読まれないエントリは、受け取ってからクライアント全体の gcTime が過ぎると消す", "invalidate と、定義を渡した set は、範囲にかかわらず、受け取ったまま一度も読まれないエントリをすべて invalidate する" and "set は受け取ったエントリに値を書かずに invalidate する"; "キャッシュの変更の届け方": "実行中の Action があると、キャッシュの変更は、実行中の Action がすべて終わるまで画面に出ない"; "取得": "invalidate したデータは、新しいデータが入るまで、staleTime 以内でも古いとみなす"; "client.get と client.set": "set の updater はデータのあるエントリにだけ当てる". Decision by nkfr26 (GitHub nkfr26), 2026-12-10, made by the coding agent on nkfr26\'s delegation: received data clears an earlier invalidate as set does, as TanStack Query\'s hydrate replaces the whole state.',
+      'SPEC.md, "SSR": "同じエントリのデータがすでにあるときは、届いたデータの方が後に取得したものなら置き換え、そうでなければ届いたデータを捨てる", "データを置き換えたエントリを表示しているコンポーネントがなければ、届いた時点から gcTime を数え直す", "受け取ったまま一度も読まれないエントリは、受け取ってからクライアント全体の gcTime が過ぎると消す", "invalidate と、定義を渡した set は、範囲にかかわらず、受け取ったまま一度も読まれないエントリをすべて invalidate する" and "set は受け取ったエントリに値を書かずに invalidate する"; "キャッシュの変更の届け方": "実行中の Action があると、キャッシュの変更は、実行中の Action がすべて終わるまで画面に出ない"; "取得": "invalidate したデータは、新しいデータが入るまで、staleTime 以内でも古いとみなす"; "client.get と client.set": "set の updater はデータのあるエントリにだけ当てる". Decision by nkfr26 (GitHub nkfr26), 2026-12-10: received data clears an earlier invalidate as set does, as TanStack Query\'s hydrate replaces the whole state.',
     limits:
       "One clock: the data's time is the server's clock, compared with the browser's as it is, so a server clock that goes back makes data fetched later look older, and the browser keeps the data it already has. Only finite gcTime is exercised (gcTime: Infinity is not). Mounts happen at least 1 second after the last arrival, so the 1-second rule for failures does not apply. Reads use get(entry), not get(definition). The browser's own data comes from set, from a failed fetch and invalidate, and from one write among the scripts; that write is an invalidate of every entry or of one, or a set with an updater over the definition or one entry, a remove of one entry, or clear(), never an invalidate with a predicate or a set with a direct value. A mounted watch component is enabled only on an entry with a browser prior and no conflicting write except remove entry during a running Action (which starts a refetch while pinned).",
   },
@@ -3168,7 +3147,7 @@ oracleProperty({
     statement:
       "For every entry whose latest server fetch failed, or that the server invalidated after its latest successful fetch, no script carries its data until a later fetch succeeds.",
     authority:
-      'SPEC.md, "SSR": "サーバーで失敗したエントリは送らない". The invalidated case: decision by nkfr26 (GitHub nkfr26), 2026-12-10, made by the coding agent on nkfr26\'s delegation: data the server invalidated is not sent, so the browser fetches it, as it would refetch data that TanStack Query sends marked invalidated.',
+      'SPEC.md, "SSR": "サーバーで失敗したエントリは送らない". The invalidated case: decision by nkfr26 (GitHub nkfr26), 2026-12-10: data the server invalidated is not sent, so the browser fetches it, as it would refetch data that TanStack Query sends marked invalidated.',
     limits: "The server has no component, so an invalidate only marks the data.",
   },
   histories: historiesFor(),
@@ -3235,7 +3214,7 @@ oracleProperty({
     statement:
       "For every response, the output with the injected scripts removed equals the input byte for byte and parses via parse5 to the same DOM tree and parser mode, each script carries the nonce, no chunk of the output is empty, and the stream ends without an error, also when its reader cancels it, leaving no timer; when serialize throws, the response fails with that error and ends before the chunk that would have held the script.",
     authority:
-      'SPEC.md, "SSR": "injectQueryData(client) は HTML のストリームにつなぐ TransformStream を返す…<script> にして HTML に差し込む" and "injectQueryData は差し込む <script> にその nonce を付ける"; INVARIANTS.md H2 and H4; tests/core/ssr-transfer.property.test.ts, "fails the response with what serialize threw, in the shell or any later flush, and lets nothing escape". No empty chunk: decision by nkfr26 (GitHub nkfr26), 2026-12-10, made by the coding agent on nkfr26\'s delegation: the stream passes on only chunks with bytes, as React writes them.',
+      'SPEC.md, "SSR": "injectQueryData(client) は HTML のストリームにつなぐ TransformStream を返す…<script> にして HTML に差し込む" and "injectQueryData は差し込む <script> にその nonce を付ける"; INVARIANTS.md H2 and H4; tests/core/ssr-transfer.property.test.ts, "fails the response with what serialize threw, in the shell or any later flush, and lets nothing escape". No empty chunk: decision by nkfr26 (GitHub nkfr26), 2026-12-10: the stream passes on only chunks with bytes, as React writes them.',
     limits:
       "A small document or fragment; cancelled responses require a macrotask after the shell (shell-phase cancel() and arbitrary React HTML cut anywhere are in tests/core/ssr-transfer.property.test.ts).",
   },

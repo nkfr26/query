@@ -1122,8 +1122,9 @@ todoQueries                       ← 根 (名前空間)
 - 購読する状態ごとにフックと通知経路を分ける。`useQuery` は `{ data, confirmed }` (無限スクロールでは `fetchNextPage` と `hasNextPage` も) を普通のオブジェクトとして返し、getter によるプロパティ追跡は持たない。`confirmed` は楽観的更新の節に書く
   - 取得中かどうかは `useIsFetching(scope?)` に分けている。取得のたびに変わる状態とデータ本体でフックと経路を分ければ、データだけを読むコンポーネントは取得の開始や終了、再取得の失敗では再描画されず、getter による追跡も要らない
   - React の Concurrent Stores ([React PR #38728]) もセレクタを持たず、ストアを分けて購読する前提である。同期で出す更新は別の API (`createOptimisticStore`) で扱う予定とされている。置き換えの見込みはキャッシュの変更の届け方の節に書く (`CONCURRENT_STORES.md`)
-  - 次の3つのコンポーネントは、`data` が変わらないまま、もう1回描画することがある。表示は正しい
+  - 次の4つのコンポーネントは、`data` が変わらないまま、もう1回描画することがある。表示は正しい
     - エントリを切り替えたコンポーネント。state が新しいエントリに追いつくときに描画する
+    - エントリを切り替えて fallback を表示している間に `clear()` が呼ばれ、表示し直したコンポーネント。購読は表示し直した後の effect で新しいエントリに移るため、それまでに前のエントリが消えたことが届くと描画する
     - Action の実行中に `clear()` の後で表示し直したコンポーネント。Action が止めた state が追いつくときに描画する
     - Action の実行中に、`data` が変わってから元に戻ったコンポーネント。React は Action が止めた更新を Action の終わりにまとめて当てるので、Action が終わるときに state が変わり、描画する
 - `useQuery` は `select` を、`useQueries` は `select` と `combine` を持たない

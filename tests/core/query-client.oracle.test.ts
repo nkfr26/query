@@ -79,9 +79,6 @@ import type { QueryClient, QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
 
-// ---------------------------------------------------------------------------------------------
-// Histories
-
 type EntryKey = "detail/0" | "detail/1" | "summary/0" | "other/0";
 
 const ENTRY_KEYS = ["detail/0", "detail/1", "summary/0", "other/0"] as const;
@@ -229,9 +226,6 @@ const histories: fc.Arbitrary<History> = fc.record({
   actions: fc.array(action, { maxLength: 14 }),
 });
 
-// ---------------------------------------------------------------------------------------------
-// The model
-
 const T0 = 1_700_000_000_000;
 const MIN_GC = 1000;
 const BROWSER_DEFAULT_GC = 5 * 60 * 1000;
@@ -275,8 +269,7 @@ interface Waiter {
 interface Entry {
   data: { readonly value: string; readonly at: number } | undefined;
   invalidated: boolean;
-  // The index of the running fetch.
-  fetch: number | undefined;
+  fetchIndex: number | undefined;
   waiters: Waiter[];
   dropAt: number | undefined;
   writtenAtElapsed: number | undefined;
@@ -410,7 +403,7 @@ function model(history: History): Expected {
     const created: Entry = {
       data: undefined,
       invalidated: false,
-      fetch: undefined,
+      fetchIndex: undefined,
       waiters: [],
       dropAt: undefined,
       writtenAtElapsed: undefined,
@@ -434,7 +427,7 @@ function model(history: History): Expected {
     settled: [number, string][],
     abort: boolean
   ) => {
-    const call = entry.fetch === undefined ? undefined : calls[entry.fetch];
+    const call = entry.fetchIndex === undefined ? undefined : calls[entry.fetchIndex];
 
     if (abort && call !== undefined) {
       call.aborted = true;
@@ -455,20 +448,20 @@ function model(history: History): Expected {
       }
     }
 
-    entry.fetch = undefined;
+    entry.fetchIndex = undefined;
     entry.waiters = [];
   };
 
   // A new fetch aborts the running one; its waiters wait on the new one.
   const startFetch = (key: EntryKey, entry: Entry) => {
-    const old = entry.fetch === undefined ? undefined : calls[entry.fetch];
+    const old = entry.fetchIndex === undefined ? undefined : calls[entry.fetchIndex];
 
     if (old !== undefined) {
       old.aborted = true;
     }
 
     calls.push({ id: key, clears, answered: false, aborted: false });
-    entry.fetch = calls.length - 1;
+    entry.fetchIndex = calls.length - 1;
     entry.dropAt = undefined;
   };
 
@@ -484,7 +477,7 @@ function model(history: History): Expected {
     entry.data = { value, at: now };
     entry.invalidated = false;
 
-    if (entry.fetch !== undefined) {
+    if (entry.fetchIndex !== undefined) {
       endFetch(key, entry, `value ${value}`, settled, !byFetch);
     }
 
@@ -495,7 +488,7 @@ function model(history: History): Expected {
     const entry = entries.get(key);
 
     if (entry !== undefined) {
-      if (entry.fetch !== undefined) {
+      if (entry.fetchIndex !== undefined) {
         endFetch(key, entry, "aborted", settled, true);
       }
 
@@ -532,7 +525,7 @@ function model(history: History): Expected {
 
     entry.waiters.push({ caller: index, kind: "query" });
 
-    if (entry.fetch !== undefined) {
+    if (entry.fetchIndex !== undefined) {
       reach.add("joined a fetch");
 
       return ONE_FETCH;
@@ -611,7 +604,7 @@ function model(history: History): Expected {
 
     const entry = entries.get(step.id);
 
-    if (entry === undefined || entry.fetch !== callIndex) {
+    if (entry === undefined || entry.fetchIndex !== callIndex) {
       return;
     }
 
@@ -627,7 +620,7 @@ function model(history: History): Expected {
 
     if (step.form === "undefined") {
       reach.add(
-        existing?.data !== undefined || existing?.fetch !== undefined
+        existing?.data !== undefined || existing?.fetchIndex !== undefined
           ? "set undefined"
           : "set undefined on absent entry"
       );
@@ -649,7 +642,7 @@ function model(history: History): Expected {
       return;
     }
 
-    if (entry.fetch !== undefined) {
+    if (entry.fetchIndex !== undefined) {
       reach.add("set during a fetch");
     }
 
@@ -694,7 +687,7 @@ function model(history: History): Expected {
 
         entry.invalidated = true;
 
-        if (entry.fetch !== undefined) {
+        if (entry.fetchIndex !== undefined) {
           reach.add("invalidate during a fetch");
           startFetch(key, entry);
           entry.waiters.push({ caller: index, kind: "invalidate" });
@@ -713,7 +706,7 @@ function model(history: History): Expected {
   const clear = (settled: [number, string][]) => {
     if (
       [...entries.values()].some((entry) => {
-        return entry.fetch !== undefined;
+        return entry.fetchIndex !== undefined;
       })
     ) {
       reach.add("clear during a fetch");
@@ -732,7 +725,7 @@ function model(history: History): Expected {
     }
 
     if (
-      entry.fetch !== undefined &&
+      entry.fetchIndex !== undefined &&
       gcWait !== undefined &&
       elapsed >= entry.writtenAtElapsed + gcWait
     ) {
@@ -740,7 +733,7 @@ function model(history: History): Expected {
     }
 
     if (
-      entry.fetch === undefined &&
+      entry.fetchIndex === undefined &&
       history.environment === "server" &&
       history.clientGcTime === "absent" &&
       history.definitionGcTime !== "absent" &&
@@ -784,7 +777,7 @@ function model(history: History): Expected {
     for (const [key, entry] of entries) {
       recordGcBypass(entry);
 
-      if (entry.fetch === undefined && entry.dropAt !== undefined && entry.dropAt <= elapsed) {
+      if (entry.fetchIndex === undefined && entry.dropAt !== undefined && entry.dropAt <= elapsed) {
         reach.add(entry.dropAt === elapsed ? "collected exactly at gcTime" : "collected");
 
         if (entry.dropAt === elapsed) {
@@ -823,7 +816,7 @@ function model(history: History): Expected {
       }
 
       case "set and remove": {
-        if (entries.get(step.id)?.fetch !== undefined) {
+        if (entries.get(step.id)?.fetchIndex !== undefined) {
           reach.add("set then remove during a fetch");
         }
 
@@ -843,7 +836,7 @@ function model(history: History): Expected {
       }
 
       case "remove": {
-        if (entries.get(step.id)?.fetch !== undefined) {
+        if (entries.get(step.id)?.fetchIndex !== undefined) {
           reach.add("remove during a fetch");
         }
 
@@ -901,9 +894,6 @@ function model(history: History): Expected {
 
   return { steps, callLaws, settleLaws, reach: [...reach] };
 }
-
-// ---------------------------------------------------------------------------------------------
-// The driver
 
 interface Call {
   readonly id: EntryKey;
@@ -1295,7 +1285,6 @@ async function drive(
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // The checks: each law reports the first step whose part it owns differs.
 
 function isStep(value: unknown): value is Step {
@@ -1385,9 +1374,6 @@ function checkLaw(law: Law) {
     );
   };
 }
-
-// ---------------------------------------------------------------------------------------------
-// Reach
 
 const STATES = [
   "fresh data returned",
@@ -1782,16 +1768,13 @@ function withField<K extends keyof Step>(step: unknown, key: K, value: Step[K]):
   return isStep(step) ? { ...step, [key]: value } : step;
 }
 
-// ---------------------------------------------------------------------------------------------
-// The properties
-
 oracleProperty({
   id: "query-client/fresh-data",
   law: {
     statement:
       "For every entry with data that is not invalidated, client.query returns that data without calling fn while the data is younger than the staleTime of the call, else of the definition, else of the client (0 when none is given, NaN as 0), data from a later time than now counting as just written, and fetches otherwise; so staleTime 0 always fetches.",
     authority:
-      'SPEC.md, "取得": "キャッシュに新しいデータがあれば (staleTime 以内)、取得せず、実行中の取得も待たずに返す" and "loader で毎回取得するときは staleTime: 0 を渡す"; "オプションを書く場所": "より具体的な場所が優先する" and "staleTime と gcTime に NaN を書くと、0 と書いたものとして扱う". Data from a later time: decision by nkfr26 (GitHub nkfr26), 2026-12-10, made by the coding agent on nkfr26\'s delegation: its age is 0, so neither a server clock ahead of the browser\'s nor a clock that went back keeps staleTime 0 from fetching.',
+      'SPEC.md, "取得": "キャッシュに新しいデータがあれば (staleTime 以内)、取得せず、実行中の取得も待たずに返す" and "loader で毎回取得するときは staleTime: 0 を渡す"; "オプションを書く場所": "より具体的な場所が優先する" and "staleTime と gcTime に NaN を書くと、0 と書いたものとして扱う". Data from a later time: decision by nkfr26 (GitHub nkfr26), 2026-12-10: its age is 0, so neither a server clock ahead of the browser\'s nor a clock that went back keeps staleTime 0 from fetching.',
     limits:
       "Time moves in steps of 0, 1, 999, 1000, 59 999, 60 000, 299 999, 300 000, and 2^31 - 2 ms, and the wall clock goes back by 5 seconds; staleTimes are 0, 1000, 60 000, NaN, and Infinity.",
   },

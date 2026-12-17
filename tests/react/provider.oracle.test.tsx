@@ -52,7 +52,7 @@ outside error is an `Error` with the promised message.
 Limits: two functions and one client instance; refetching on focus and reconnect themselves belong
 to the delivery oracle.
 
-Decisions, by nkfr26 (GitHub nkfr26), 2026-12-12, made by the coding agent on nkfr26's delegation:
+Decisions by nkfr26 (GitHub nkfr26), 2026-12-12:
 - a provider listens for focus and reconnect only while it is mounted, so a page or a test that
   unmounts it keeps no listener of a client it no longer shows.
 - `useQueryClient()` outside a `QueryProvider` throws an `Error` with the message
@@ -74,9 +74,6 @@ import { QueryProvider, useQueryClient } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
-
-// ---------------------------------------------------------------------------------------------
-// Histories
 
 type Source = "function a" | "function b" | "instance";
 
@@ -118,9 +115,6 @@ const histories: fc.Arbitrary<History> = fc.record({
   steps: fc.array(anyStep, { maxLength: 8 }),
 });
 
-// ---------------------------------------------------------------------------------------------
-// The model. Pure: it reads only the history.
-
 const OUTSIDE_ERROR = "useQueryClient must be used inside a QueryProvider";
 
 // What one step shows: the client a component got, by the number of its first appearance, or the
@@ -148,7 +142,6 @@ function model(history: History): Expected {
   let clients = 0;
   const calls: [number, number] = [0, 0];
   let instance: number | undefined;
-  // The client each function made in the browser.
   const browserClients = new Map<Source, number>();
 
   const mounted: ({ readonly source: Source; readonly client: number } | undefined)[] = [
@@ -296,9 +289,6 @@ function model(history: History): Expected {
 
   return { steps, reach: [...reach] };
 }
-
-// ---------------------------------------------------------------------------------------------
-// The driver
 
 // React warns about act() in an environment that does not declare itself a test environment.
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -576,11 +566,7 @@ async function drive(
         document.body.append(container);
         containers.push(container);
 
-        const root = createRoot(container, {
-          onCaughtError: () => {
-            // The Error Boundary shows it.
-          },
-        });
+        const root = createRoot(container, { onCaughtError: () => {} });
 
         root.render(
           <ErrorBoundary
@@ -651,9 +637,6 @@ async function drive(
     instance.clear();
   }
 }
-
-// ---------------------------------------------------------------------------------------------
-// The checks
 
 const CLIENTS = "clients";
 const LISTENERS = "listeners";
@@ -782,9 +765,6 @@ function checkOutside(
   return crashed(observations, OUTSIDE) ?? pass;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Reach: constructed histories, one per state the laws need.
-
 const STATES = [
   "a server render with a function",
   "a function's client again in the browser",
@@ -894,9 +874,6 @@ function replaceStep(
   });
 }
 
-// ---------------------------------------------------------------------------------------------
-// The properties: one per law, sharing the histories, the model, and the driver.
-
 oracleProperty({
   id: "provider/clients",
   law: {
@@ -937,7 +914,7 @@ oracleProperty({
     statement:
       "For every sequence, the page holds, for each mounted browser QueryProvider, one focus listener on document when its client refetches on focus and one reconnect listener on window when it refetches on reconnect, and nothing else: a QueryProvider that switches clients replaces its listeners, one that unmounts leaves no listener, and a server render adds none.",
     authority:
-      'Decision by nkfr26 (GitHub nkfr26), 2026-12-12, made by the coding agent on nkfr26\'s delegation: a provider listens for focus and reconnect only while it is mounted. SPEC.md, "バンドルに入る処理": "フォーカスや再接続の監視は、モジュールを読み込んだ時点では始めない".',
+      'Decision by nkfr26 (GitHub nkfr26), 2026-12-12: a provider listens for focus and reconnect only while it is mounted. SPEC.md, "バンドルに入る処理": "フォーカスや再接続の監視は、モジュールを読み込んだ時点では始めない".',
     limits: "Refetching on focus and reconnect belongs to the delivery oracle.",
   },
   histories: historiesFor(),
@@ -971,7 +948,7 @@ oracleProperty({
     statement:
       'For every component that calls useQueryClient() outside any QueryProvider, the render throws an Error with the message "useQueryClient must be used inside a QueryProvider".',
     authority:
-      "Decision by nkfr26 (GitHub nkfr26), 2026-12-12, made by the coding agent on nkfr26's delegation: useQueryClient() outside a QueryProvider throws an Error with that message.",
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-12: useQueryClient() outside a QueryProvider throws an Error with that message.",
     limits: "A browser root with an Error Boundary.",
   },
   histories: historiesFor(),

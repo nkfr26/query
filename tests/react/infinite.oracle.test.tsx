@@ -89,9 +89,6 @@ import type {
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
 
-// ---------------------------------------------------------------------------------------------
-// Histories
-
 type Action =
   | { readonly kind: "fetch next page" }
   | { readonly kind: "invalidate" }
@@ -142,9 +139,6 @@ const histories: fc.Arbitrary<History> = fc.record({
     { maxLength: 14 }
   ),
 });
-
-// ---------------------------------------------------------------------------------------------
-// The model
 
 interface Page {
   readonly version: number;
@@ -306,7 +300,6 @@ function model(history: History): Expected {
     settleWaiters(outcome !== "failed" && outcome !== "undefined", sequence);
   };
 
-  // Setup: the first page loads.
   asked.push({ param: 0, sequence: undefined, answered: true });
   pages = [pageAt(0)];
 
@@ -480,9 +473,6 @@ function model(history: History): Expected {
 
   return { steps, reach: [...reach] };
 }
-
-// ---------------------------------------------------------------------------------------------
-// The driver
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -794,7 +784,6 @@ async function render(
   }
 }
 
-// Production can throw while the definition is built, before the component renders.
 async function drive(
   history: History,
   observe: (checkpoint: string, value: unknown) => void
@@ -805,9 +794,6 @@ async function drive(
     observe("crash", String(error));
   }
 }
-
-// ---------------------------------------------------------------------------------------------
-// The checks
 
 const PAGES = "pages";
 const FETCHES = "fetches";
@@ -899,9 +885,6 @@ function checkFailures(
 
   return pass;
 }
-
-// ---------------------------------------------------------------------------------------------
-// Reach
 
 const STATES = [
   "next page during a next page",
@@ -1136,9 +1119,6 @@ function corruptStep(
   });
 }
 
-// ---------------------------------------------------------------------------------------------
-// The properties
-
 oracleProperty({
   id: "infinite/pages",
   law: {
@@ -1301,9 +1281,6 @@ oracleProperty({
     "src/react/use-base-query.ts#createResult",
   ],
 });
-
-// ---------------------------------------------------------------------------------------------
-// Several entries in one useQueries
 
 type Name = "a" | "b" | "c";
 

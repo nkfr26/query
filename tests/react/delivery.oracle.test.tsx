@@ -54,11 +54,11 @@ The laws, from SPEC.md ("データを読む", "キャッシュの変更の届け
   invalidated; and never because of `useIsFetching` or for a removed entry.
 - Renders. For every history, a `useQuery`/`useQueries` component commits a new render only when
   `data` or `confirmed` changes by `Object.is`, when it shows again after its fallback, when its
-  props change, or on a documented catch-up (entry switch, recovery from `clear()` or
-  render-to-mount removal, or Action end after a held change); it never renders on fetch start,
-  equal-data refetch, failed refetch with data, or `remove`. A `useIsFetching` component commits a
-  new render only when its boolean changes, its scope prop changes, or on Action end after a held
-  change.
+  props change, or on a documented catch-up (entry switch, `clear()` of the entry it showed before
+  switching while it waits in its fallback, recovery from `clear()` or render-to-mount removal, or
+  Action end after a held change); it never renders on fetch start, equal-data refetch, failed
+  refetch with data, or `remove`. A `useIsFetching` component commits a new render only when its
+  boolean changes, its props change, or on Action end after a held change.
 - Shared. For every history, a `useQuery`/`useQueries` component that shows a value equal to the
   one it showed before, with no fallback, change of entry, or remount between, shows the same
   object (`Object.is`).
@@ -67,12 +67,29 @@ The laws, from SPEC.md ("データを読む", "キャッシュの変更の届け
   and `clear()` urgently during an Action while holding normal `true -> false`, stays passive, and
   always returns `false` on the server.
 
+How the oracle knows: the model replays each history on a model cache of two entries and four
+components, two `useQuery` or `useQueries` slots and two `useIsFetching` slots, with SPEC.md's rules
+as its only source. After each action it predicts what every component shows, how many times `fn`
+was asked for each entry, what `queries.onError` received, and which components may render once
+with unchanged values. The histories order the client's methods, server edits, time, focus,
+reconnect, mounts, writes between a component's render and its subscription, entry and scope
+switches, renders of the parent, and an Action held open by a deferred promise. The driver renders
+the real hooks under fake timers, settles each `fn` call when the history answers it, and after
+each action records every component's last commit, the objects it committed, its fallback and
+Error Boundary, and the fetch counts; each law compares that record with the model's prediction for
+the same step. The fetching scopes law has its own model of the fetching entries across two
+namespaces, and its own driver, which fetches with `client.query` and renders `useIsFetching` once
+on the server.
+
 Limits: no optimistic updates or mutations (they belong to the optimistic oracle); only a `useQuery`
 component switches its entry (outside a transition); one Action at a time, started with
 `useTransition`'s `startTransition`; no render throws to an Error Boundary while an Action runs;
 while an Action runs, a component that shows again after `clear()` or switches entries is not
 checked until the Action ends (it reads the latest cache at each render, and React decides when it
-renders).
+renders); when an Action ends after the cache held a different value for a component's entry, the
+component may show a value equal to the one it showed as a new object (structural sharing compares
+a refetch with the cache's previous value, not with what the component shows); renders are observed
+through commits, so a render React discards without committing is not observed.
 */
 
 import { differs, oracleProperty, pass, violation } from "@tanstack/oracles";
@@ -86,7 +103,6 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
-  useState,
   useTransition,
 } from "react";
 import type { ReactNode } from "react";
@@ -165,6 +181,7 @@ type Action =
   // A useQuery component switches to the other entry, outside a transition.
   | { readonly kind: "switch"; readonly slot: 0 | 1 }
   | { readonly kind: "switch fetching"; readonly slot: 0 | 1; readonly scope: FetchingScope }
+  | { readonly kind: "parent renders" }
   | { readonly kind: "action starts" }
   | { readonly kind: "action ends" };
 
@@ -217,6 +234,13 @@ interface History {
   readonly actions: readonly Action[];
 }
 
+// The histories reach each law's edges by ordering these actions. Cache actions call the client's
+// methods or change what the client sees: the server's data, the clock, focus, and the network.
+// Component actions mount and unmount slots, switch entries and scopes, reset an Error Boundary, and
+// start or end the Action. A toggle's `writeBeforeSubscribe` writes from a sibling's layout effect,
+// after the component rendered and before its effect subscribed, the window in which the hooks must
+// catch up on mount. Time steps of 500 to 6000 ms fall on both sides of the 1-second rule, a
+// staleTime of 2000 ms, and a gcTime of 3000 ms.
 const inputArb: fc.Arbitrary<Input> = fc.constantFrom(1, 2);
 const staleTimeArb = fc.constantFrom<number | Absent>("absent", 0, 2000, Infinity);
 
@@ -373,6 +397,7 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
       scope: fetchingScopeArb,
     }),
   },
+  { weight: 2, arbitrary: fc.record({ kind: fc.constant("parent renders" as const) }) },
   { weight: 3, arbitrary: fc.record({ kind: fc.constant("action starts" as const) }) },
   { weight: 3, arbitrary: fc.record({ kind: fc.constant("action ends" as const) }) }
 );
@@ -394,9 +419,6 @@ const randomHistories: fc.Arbitrary<History> = fc.record({
   fetchingSlots: fc.tuple(fetchingSlotArb, fetchingSlotArb),
   actions: fc.array(actionArb, { minLength: 1, maxLength: 14 }),
 });
-
-// ---------------------------------------------------------------------------------------------
-// The model
 
 const T0 = 1_000_000;
 const MIN_TIME = 1000;
@@ -445,6 +467,7 @@ interface Step {
   readonly errors: readonly ErrorReport[];
   readonly action: boolean;
   readonly catchUp: readonly CatchUpSlot[];
+  readonly unshared: readonly number[];
   readonly queryOutcome?: QueryOutcome;
 }
 
@@ -491,7 +514,7 @@ interface QuerySlotModel {
   phase: Phase;
   observing: boolean;
   observed: readonly Input[];
-  waitingFor: FetchCall | undefined;
+  waitingFor: readonly FetchCall[];
   error: string;
   base: readonly ResultView[] | undefined;
   unknown: boolean;
@@ -521,6 +544,27 @@ function sameContent(a: Content, b: Content): boolean {
   return a.id === b.id && a.title === b.title && a.rev === b.rev;
 }
 
+// The model is a step function over a model cache and model components. Each rule restates a
+// SPEC.md sentence, not the library's algorithm:
+// - `isStale`: empty or invalidated data is stale, and other data once it is older than its
+//   staleTime and at least a second old; a failure is stale after a second or once invalidate marks
+//   it; removed data never is ("Suspense 前提": the 1-second rule; "取得").
+// - `viewOf`: with no Action running a component shows the latest cache. During an Action it shows
+//   `base`, what it showed when the Action started or first committed during it ("キャッシュの変更の
+//   届け方": "実行中の Action があると…画面に出ない"). React decides what a component that shows
+//   again or switches entries during an Action renders, so `unknown` leaves only "shown" to compare.
+// - `shownFetchingOf`: during an Action a `useIsFetching` component shows `base`, replaced by
+//   `urgent` when a change arrives outside the transition: a fetch that starts, or clear().
+// - `waitingFor`: the fetches a component suspended on since it last committed. React renders it
+//   again when any of them ends, also one that an earlier render suspended on, and a render that
+//   suspends adds the fetch of its first entry without data.
+// - `catchUp`: the components allowed one render with unchanged values at this step, the documented
+//   catch-ups of "再描画を減らす仕組み".
+// - `unshared`: the `useQuery` and `useQueries` components that may show an equal value as a new
+//   object at this step, at the end of an Action after the cache held a different value for their
+//   entries.
+// - `blocked`: a render that throws to an Error Boundary during an Action. The limits exclude these
+//   histories, and `historiesFor` drops them from the arbitrary.
 function evaluate(history: History): Expected {
   const reach = new Set<string>();
   const cache = new Map<Input, EntryModel>();
@@ -538,6 +582,7 @@ function evaluate(history: History): Expected {
   let blocked = false;
   const steps: Step[] = [];
   let catchUp: CatchUpSlot[] = [];
+  let unshared: number[] = [];
   let stepErrors: ErrorReport[] = [];
   let queryOutcome: QueryOutcome | undefined;
 
@@ -559,7 +604,7 @@ function evaluate(history: History): Expected {
       phase: "pending",
       observing: false,
       observed: [],
-      waitingFor: undefined,
+      waitingFor: [],
       error: "",
       base: undefined,
       unknown: false,
@@ -726,14 +771,18 @@ function evaluate(history: History): Expected {
     entry.mark = false;
 
     for (const slot of slots) {
-      if (previous !== undefined && slot.waitingFor === previous) {
-        slot.waitingFor = call;
-      }
+      slot.waitingFor = slot.waitingFor.map((waited) => {
+        return waited === previous ? call : waited;
+      });
     }
 
     if (!wasFetching) {
       markUrgentFetchingForEntry(id);
     }
+  };
+
+  const isRunning = (call: FetchCall): boolean => {
+    return cache.get(call.input)?.fetch === call;
   };
 
   const fetchEntry = (id: Input) => {
@@ -786,6 +835,12 @@ function evaluate(history: History): Expected {
         }
 
         fetchEntry(id);
+      } else if (
+        entry?.settled.kind === "data" &&
+        entry.settled.removed !== true &&
+        now - entry.settled.at >= MIN_TIME
+      ) {
+        reach.add("data a second old within its staleTime is not fetched on mount");
       }
     }
   };
@@ -794,7 +849,7 @@ function evaluate(history: History): Expected {
     const revealed = slot.phase === "hidden";
     const switched = slot.observing && slot.observed.join(",") !== slot.inputs.join(",");
     slot.phase = "shown";
-    slot.waitingFor = undefined;
+    slot.waitingFor = [];
 
     if (inAction && (revealed || switched)) {
       slot.unknown = true;
@@ -821,7 +876,7 @@ function evaluate(history: History): Expected {
     blocked ||= inAction;
     slot.phase = "error";
     slot.error = error;
-    slot.waitingFor = undefined;
+    slot.waitingFor = [];
 
     if (slot.observing) {
       unobserve(slot);
@@ -875,7 +930,14 @@ function evaluate(history: History): Expected {
     }
 
     slot.phase = slot.observing ? "hidden" : "pending";
-    slot.waitingFor = cache.get(missing)?.fetch;
+    const waited = cache.get(missing)?.fetch;
+
+    slot.waitingFor = [
+      ...slot.waitingFor.filter((call) => {
+        return isRunning(call) && call !== waited;
+      }),
+      ...(waited === undefined ? [] : [waited]),
+    ];
   };
 
   const renderRoot = () => {
@@ -892,13 +954,22 @@ function evaluate(history: History): Expected {
         return (
           slot.mounted &&
           (slot.phase === "pending" || slot.phase === "hidden") &&
-          slot.waitingFor !== undefined &&
-          cache.get(slot.waitingFor.input)?.fetch !== slot.waitingFor
+          slot.waitingFor.some((call) => {
+            return !isRunning(call);
+          })
         );
       });
 
       if (ready === undefined) {
         break;
+      }
+
+      if (
+        ready.waitingFor.slice(0, -1).some((call) => {
+          return !isRunning(call);
+        })
+      ) {
+        reach.add("a component that suspended again wakes when an earlier fetch ends");
       }
 
       renderSlot(ready);
@@ -936,7 +1007,7 @@ function evaluate(history: History): Expected {
 
     slot.mounted = false;
     slot.phase = "pending";
-    slot.waitingFor = undefined;
+    slot.waitingFor = [];
     slot.base = undefined;
     slot.unknown = false;
     slot.heldChange = false;
@@ -1056,6 +1127,7 @@ function evaluate(history: History): Expected {
             errors: stepErrors,
             action: inAction,
             catchUp,
+            unshared,
           }
         : {
             views: slots.map(viewOf),
@@ -1064,11 +1136,13 @@ function evaluate(history: History): Expected {
             errors: stepErrors,
             action: inAction,
             catchUp,
+            unshared,
             queryOutcome,
           };
 
     steps.push(recorded);
     catchUp = [];
+    unshared = [];
     stepErrors = [];
     queryOutcome = undefined;
   };
@@ -1139,7 +1213,9 @@ function evaluate(history: History): Expected {
         slot.observing &&
         slot.phase === "hidden" &&
         slot.inputs.includes(step.input) &&
-        slot.waitingFor?.input !== step.input
+        !slot.waitingFor.some((waited) => {
+          return waited.input === step.input;
+        })
       ) {
         reach.add("useQueries throws while it waits on another entry");
         renderSlot(slot);
@@ -1173,6 +1249,24 @@ function evaluate(history: History): Expected {
 
   const clearEntries = () => {
     clears += 1;
+
+    for (const slot of slots) {
+      const switchedInFallback =
+        slot.mounted &&
+        slot.observing &&
+        slot.phase === "hidden" &&
+        slot.observed.join(",") !== slot.inputs.join(",");
+
+      if (
+        switchedInFallback &&
+        slot.observed.some((id) => {
+          return cache.get(id)?.settled.kind === "data";
+        })
+      ) {
+        reach.add("clear() empties the entry a component showed before it switched and suspended");
+        catchUp.push(slot.slotId);
+      }
+    }
 
     for (const fSlot of fetchingSlots) {
       if (fSlot.mounted && currentFetching(fSlot.scope) && turnUrgentFetching !== undefined) {
@@ -1215,6 +1309,12 @@ function evaluate(history: History): Expected {
         const nowFetching = currentFetching(fSlot.scope);
 
         if (wasFetching[fSlot.index] === true || nowFetching) {
+          if (nowFetching && fSlot.heldChange && shownFetchingOf(fSlot)) {
+            reach.add(
+              "clear() starts a fetch while useIsFetching shows true and an Action holds its change"
+            );
+          }
+
           fSlot.urgent = nowFetching;
 
           if (wasFetching[fSlot.index] === true && !nowFetching) {
@@ -1259,6 +1359,12 @@ function evaluate(history: History): Expected {
 
         if (shownFetchingOf(fSlot) === next && fSlot.heldChange) {
           catchUp.push(fSlot.slotId);
+        }
+
+        if (shownFetchingOf(fSlot) !== next && fSlot.heldChange) {
+          reach.add(
+            "one turn starts and ends a fetch while an Action holds a change of useIsFetching"
+          );
         }
 
         fSlot.urgent = next;
@@ -1549,10 +1655,40 @@ function evaluate(history: History): Expected {
     reach.add("a fetching observer switches scopes");
 
     if (inAction) {
+      if (fSlot.heldChange) {
+        reach.add(
+          "useIsFetching switches scopes while an Action holds a change of its previous scope"
+        );
+
+        if (currentFetching(next)) {
+          reach.add(
+            "useIsFetching switches to a fetching scope while an Action holds a change of its previous scope"
+          );
+        }
+      }
+
       fSlot.base = currentFetching(next);
       fSlot.urgent = undefined;
     } else {
       catchUp.push(fSlot.slotId);
+    }
+  };
+
+  const parentRenders = () => {
+    const holdsQuery = slots.some((slot) => {
+      return slot.mounted && isShown(slot) && slot.heldChange;
+    });
+
+    const holdsFetching = fetchingSlots.some((fSlot) => {
+      return fSlot.mounted && fSlot.heldChange;
+    });
+
+    if (inAction && holdsQuery) {
+      reach.add("the parent renders while an Action holds a change of useQuery");
+    }
+
+    if (inAction && holdsFetching) {
+      reach.add("the parent renders while an Action holds a change of useIsFetching");
     }
   };
 
@@ -1583,6 +1719,25 @@ function evaluate(history: History): Expected {
   const endAction = () => {
     inAction = false;
 
+    unshared = slots.flatMap((slot) => {
+      return slot.mounted && isShown(slot) && slot.heldChange ? [slot.index] : [];
+    });
+
+    for (const index of unshared) {
+      const slot = slots[index];
+      const latest = slot === undefined ? [] : resultsOf(slot);
+
+      const returned = slot?.base?.every((result, position) => {
+        const next = latest[position];
+
+        return next !== undefined && sameContent(result.data, next.data);
+      });
+
+      if (returned === true) {
+        reach.add("an Action ends after the cache returns to the value a component showed");
+      }
+    }
+
     catchUp = [
       ...slots.flatMap((slot) => {
         return slot.unknown || slot.heldChange ? [slot.slotId] : [];
@@ -1610,6 +1765,7 @@ function evaluate(history: History): Expected {
       step.kind === "toggle both" ||
       step.kind === "toggle query and fetching" ||
       step.kind === "retry" ||
+      step.kind === "parent renders" ||
       (step.kind === "switch" && slots[step.slot]?.config.kind === "query") ||
       (step.kind === "switch fetching" && fetchingSlots[step.slot]?.scope !== step.scope)
     );
@@ -1913,6 +2069,11 @@ function evaluate(history: History): Expected {
         break;
       }
 
+      case "parent renders": {
+        parentRenders();
+        break;
+      }
+
       case "action starts": {
         startAction();
         break;
@@ -1970,9 +2131,6 @@ function reached(_: History, __: readonly Observation[], expected: Expected): re
   return [...expected.reached];
 }
 
-// ---------------------------------------------------------------------------------------------
-// The driver
-
 // React warns about act() in an environment that does not declare itself a test environment.
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -1991,7 +2149,7 @@ interface Call {
 interface Recorder {
   readonly shown: (
     slot: number,
-    instance: WeakKey,
+    instance: string,
     token: WeakKey,
     results: readonly QueryResult<Content>[]
   ) => void;
@@ -2022,11 +2180,9 @@ function SingleView({
   readonly slot: number;
   readonly entry: Item;
   readonly recorder: Recorder;
+  readonly epoch: number;
 }): ReactNode {
-  // oxlint-disable-next-line react/hook-use-state -- the object tells this mount from a later one at the same place, which useId cannot
-  const [instance] = useState(() => {
-    return {};
-  });
+  const instance = useId();
 
   const result = useQuery(entry);
   const { data, confirmed } = result;
@@ -2048,11 +2204,9 @@ function PairView({
   readonly slot: number;
   readonly entries: readonly [Item, Item];
   readonly recorder: Recorder;
+  readonly epoch: number;
 }): ReactNode {
-  // oxlint-disable-next-line react/hook-use-state -- the object tells this mount from a later one at the same place, which useId cannot
-  const [instance] = useState(() => {
-    return {};
-  });
+  const instance = useId();
 
   const results = useQueries(entries);
 
@@ -2077,6 +2231,7 @@ function FetchingProbeView({
   readonly slot: number;
   readonly scope: QueryScope | undefined;
   readonly recorder: Recorder;
+  readonly epoch: number;
 }): ReactNode {
   const instance = useId();
 
@@ -2166,7 +2321,7 @@ async function flushMicrotasks(times = 40): Promise<void> {
 
 interface RenderEvent {
   readonly slot: number;
-  readonly kind: "render" | "reappear" | "loading" | "error" | "props";
+  readonly kind: "render" | "reappear" | "loading" | "error" | "props" | "parent";
   readonly instance: number;
   readonly codes: readonly string[];
 }
@@ -2221,6 +2376,16 @@ function isAbortError(error: unknown): boolean {
 
 let runs = 0;
 
+// The driver renders the real `QueryProvider`, `useQuery`, `useQueries`, and `useIsFetching` in one
+// happy-dom root, each query slot in its own Error Boundary and Suspense boundary. Each `fn` call
+// either throws at once, for the one `client.query` call an action asks to fail synchronously, or
+// returns a promise that only an `answer` action settles, and fake timers move the clock only when
+// the history does, so the history alone decides when and how each fetch ends. Each action runs in
+// `act`, React settles, and `show` records one `step`: each slot's last committed view, the render
+// events since the previous step, the fetch count per entry, and what `queries.onError` received.
+// The components record in `useLayoutEffect`, so the driver sees commits, never a render React
+// discards. `useId` tells a remount from a render of the same component, and the numbered
+// identities of `data` and `confirmed` let the checks see a new object for an equal value.
 async function render(
   history: History,
   observe: (checkpoint: string, value: unknown) => void
@@ -2426,6 +2591,8 @@ async function render(
       : [entryOf(slot, config.input)];
   });
 
+  let epoch = 0;
+
   const elementOf = (slot: number) => {
     const config = history.slots[slot];
     const [first, second] = entries[slot] ?? [];
@@ -2435,9 +2602,9 @@ async function render(
     }
 
     return second === undefined ? (
-      <Single slot={slot} entry={first} recorder={recorder} />
+      <Single slot={slot} entry={first} recorder={recorder} epoch={epoch} />
     ) : (
-      <Pair slot={slot} entries={[first, second]} recorder={recorder} />
+      <Pair slot={slot} entries={[first, second]} recorder={recorder} epoch={epoch} />
     );
   };
 
@@ -2449,7 +2616,9 @@ async function render(
     const scope = fetchingScopes[fIndex] ?? "all";
     const slot = fIndex === 0 ? 2 : 3;
 
-    return <FetchingProbe slot={slot} scope={scopeValueOf(scope)} recorder={recorder} />;
+    return (
+      <FetchingProbe slot={slot} scope={scopeValueOf(scope)} recorder={recorder} epoch={epoch} />
+    );
   };
 
   const contents = history.slots.map((_, slot) => {
@@ -2557,11 +2726,7 @@ async function render(
       client.set(items.item(id), contentOf(id));
     }
 
-    root = createRoot(container, {
-      onCaughtError: () => {
-        // The Error Boundary shows it.
-      },
-    });
+    root = createRoot(container, { onCaughtError: () => {} });
     const created = root;
 
     await act(async () => {
@@ -2899,6 +3064,28 @@ async function render(
       created.render(tree());
     };
 
+    const parentRenders = () => {
+      epoch += 1;
+
+      for (const slot of contents.keys()) {
+        contents[slot] = elementOf(slot);
+
+        if (mounted[slot] === true) {
+          events.push({ slot, kind: "parent", instance: 0, codes: [] });
+        }
+      }
+
+      for (const fIndex of [0, 1] as const) {
+        fetchingContents[fIndex] = fetchingElementOf(fIndex);
+
+        if (fetchingMounted[fIndex] === true) {
+          events.push({ slot: fIndex === 0 ? 2 : 3, kind: "parent", instance: 0, codes: [] });
+        }
+      }
+
+      created.render(tree());
+    };
+
     const toComponents = (step: ComponentAction) => {
       switch (step.kind) {
         case "toggle": {
@@ -2934,6 +3121,11 @@ async function render(
 
         case "switch fetching": {
           switchFetching(step);
+          break;
+        }
+
+        case "parent renders": {
+          parentRenders();
           break;
         }
 
@@ -3007,9 +3199,15 @@ async function drive(
   }
 }
 
-// ---------------------------------------------------------------------------------------------
-// The checks
-
+// Every law compares at the `step` checkpoint, after an action and React have settled, with the
+// model's step at the same index. Shown compares each component's view while no Action runs, the
+// `queries.onError` reports, the shape of each result, and that a component that mounts with data
+// commits without its fallback; Held compares the views while an Action runs. Fetches compares the
+// fetch count per entry and what `client.query` settled with. Renders walks each component's
+// commits and rejects one with the same objects as its previous commit (the same boolean for
+// `useIsFetching`) unless a fallback, a change of props, or a catch-up the model allows came between.
+// Shared rejects a new object for a value equal to the one the same component committed before,
+// except where the model's `unshared` allows it.
 const SHOWN = "shown";
 const HELD = "held";
 const FETCHES = "fetches";
@@ -3313,7 +3511,7 @@ function checkRenders(
     for (const event of step.events) {
       const previous = last.get(event.slot);
 
-      if (event.kind === "props") {
+      if (event.kind === "props" || event.kind === "parent") {
         if (previous !== undefined) {
           previous.props = true;
         }
@@ -3370,7 +3568,11 @@ interface ShownValues {
   readonly codes: readonly string[];
 }
 
-function checkShared(_: History, observations: readonly Observation[]): Verdict {
+function checkShared(
+  _: History,
+  observations: readonly Observation[],
+  expected: Expected
+): Verdict {
   const crash = crashed(observations, SHARED);
 
   if (crash !== undefined) {
@@ -3383,7 +3585,7 @@ function checkShared(_: History, observations: readonly Observation[]): Verdict 
     const committed = new Map<number, RenderEvent>();
 
     for (const event of step.events) {
-      if (event.slot >= 2) {
+      if (event.slot >= 2 || event.kind === "parent") {
         continue;
       }
 
@@ -3398,9 +3600,10 @@ function checkShared(_: History, observations: readonly Observation[]): Verdict 
     for (const [slot, event] of committed) {
       const values = valuesOf(step.views[slot]);
       const previous = shown.get(slot);
+      const allowed = expected.steps[index]?.unshared.includes(slot) === true;
 
       const changed =
-        previous?.instance === event.instance && values !== undefined
+        !allowed && previous?.instance === event.instance && values !== undefined
           ? event.codes.findIndex((code, position) => {
               return (
                 code.startsWith("#") &&
@@ -3464,12 +3667,15 @@ const STATES = [
   "an aborted fetch's answer is dropped",
   "focus or reconnect refetches",
   "stale on mount",
+  "data a second old within its staleTime is not fetched on mount",
   "an Action holds a change",
   "a fetch starts during an Action",
   "a component mounts during an Action",
   "a component commits during an Action",
   "clear() during an Action",
   "clear() turns useIsFetching false during an Action",
+  "clear() starts a fetch while useIsFetching shows true and an Action holds its change",
+  "one turn starts and ends a fetch while an Action holds a change of useIsFetching",
   "useIsFetching stays passive without query observers",
   "an entry a component waits on is removed",
   "a shown entry is removed",
@@ -3478,7 +3684,10 @@ const STATES = [
   "an entry is collected",
   "a component switches entries",
   "a component switches entries during an Action",
+  "clear() empties the entry a component showed before it switched and suspended",
   "a fetching observer switches scopes",
+  "useIsFetching switches scopes while an Action holds a change of its previous scope",
+  "useIsFetching switches to a fetching scope while an Action holds a change of its previous scope",
   "two components mount at once",
   "two components mount at once during an Action",
   "a query and fetching observer mount together during an Action",
@@ -3493,6 +3702,10 @@ const STATES = [
   "invalidate and set coalesce in one turn during an Action",
   "reconnect refetches a cleared entry before set restores it",
   "reconnect refetches a failed entry after a second",
+  "a component that suspended again wakes when an earlier fetch ends",
+  "the parent renders while an Action holds a change of useQuery",
+  "the parent renders while an Action holds a change of useIsFetching",
+  "an Action ends after the cache returns to the value a component showed",
 ] as const;
 
 const constructed = [
@@ -3884,6 +4097,104 @@ const constructed = [
     },
   },
   {
+    name: "clear() aborts the fetch that a switched component's fallback waits on",
+    enters: ["clear() empties the entry a component showed before it switched and suspended"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [2],
+        slots: [querySlot({ input: 2 }), querySlot({ input: 2, mounted: false })],
+        actions: [
+          { kind: "switch", slot: 0 },
+          { kind: "burst", input: 1, pattern: "clear, fail, wait, online, then set" },
+        ],
+      };
+    },
+  },
+  {
+    name: "useIsFetching switches scopes while an Action holds a change of its previous scope",
+    enters: ["useIsFetching switches scopes while an Action holds a change of its previous scope"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        slots: [querySlot({ mounted: false }), querySlot({ kind: "queries" })],
+        fetchingSlots: [fetchingSlot({ scope: 1, mounted: false }), fetchingSlot({ scope: 1 })],
+        actions: [
+          { kind: "action starts" },
+          { kind: "invalidate", scope: 1 },
+          answerAction(1),
+          { kind: "switch fetching", slot: 1, scope: 2 },
+          { kind: "invalidate", scope: 2 },
+          { kind: "client query", input: 1, mode: "clear then set" },
+          { kind: "action ends" },
+        ],
+      };
+    },
+  },
+  {
+    name: "useIsFetching switches to a fetching scope while an Action holds a change of its previous scope",
+    enters: [
+      "useIsFetching switches to a fetching scope while an Action holds a change of its previous scope",
+    ],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        slots: [querySlot({ mounted: false }), querySlot({ kind: "queries" })],
+        fetchingSlots: [fetchingSlot({ scope: 1, mounted: false }), fetchingSlot({ scope: 1 })],
+        actions: [
+          { kind: "invalidate", scope: 2 },
+          { kind: "action starts" },
+          { kind: "invalidate", scope: 1 },
+          answerAction(1),
+          { kind: "switch fetching", slot: 1, scope: 2 },
+          { kind: "action ends" },
+        ],
+      };
+    },
+  },
+  {
+    name: "clear() starts a fetch while useIsFetching shows true and an Action holds its change",
+    enters: [
+      "clear() starts a fetch while useIsFetching shows true and an Action holds its change",
+    ],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        slots: [querySlot({ mounted: false }), querySlot({ kind: "queries" })],
+        fetchingSlots: [
+          fetchingSlot({ scope: 1, mounted: false }),
+          fetchingSlot({ scope: 1, mounted: false }),
+        ],
+        actions: [
+          { kind: "action starts" },
+          { kind: "invalidate", scope: 1 },
+          { kind: "toggle fetching", slot: 0, writeBeforeSubscribe: "set" },
+          { kind: "clear" },
+        ],
+      };
+    },
+  },
+  {
+    name: "one turn starts and ends a fetch while an Action holds the change useIsFetching saw at mount",
+    enters: ["one turn starts and ends a fetch while an Action holds a change of useIsFetching"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [],
+        slots: [querySlot({ mounted: false }), querySlot({ kind: "queries" })],
+        fetchingSlots: [
+          fetchingSlot({ scope: 1, mounted: false }),
+          fetchingSlot({ scope: 1, mounted: false }),
+        ],
+        actions: [
+          { kind: "action starts" },
+          { kind: "toggle fetching", slot: 0, writeBeforeSubscribe: "set" },
+          { kind: "client query", input: 1, mode: "clear then set" },
+        ],
+      };
+    },
+  },
+  {
     name: "client.query with clear then set, and clear, fail, then remove",
     enters: [],
     build: (): History => {
@@ -3893,6 +4204,133 @@ const constructed = [
         actions: [
           { kind: "client query", input: 1, mode: "clear then set" },
           { kind: "client query", input: 2, mode: "clear, fail, then remove" },
+        ],
+      };
+    },
+  },
+  {
+    name: "a useQueries component that renders again while it waits wakes when its first fetch ends",
+    enters: ["a component that suspended again wakes when an earlier fetch ends"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [1],
+        slots: [querySlot({ mounted: false }), querySlot({ kind: "queries" })],
+        fetchingSlots: [fetchingSlot({ mounted: false }), fetchingSlot({ mounted: false })],
+        actions: [
+          { kind: "remove", input: 1 },
+          { kind: "toggle query and fetching" },
+          { kind: "remove", input: 2 },
+          { kind: "set", input: 1 },
+        ],
+      };
+    },
+  },
+  {
+    name: "the parent renders while an Action holds changes of useQuery and of the scope useIsFetching switched to",
+    enters: [
+      "the parent renders while an Action holds a change of useQuery",
+      "the parent renders while an Action holds a change of useIsFetching",
+    ],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        fetchingSlots: [fetchingSlot({ scope: 2 }), fetchingSlot({ scope: "all", mounted: false })],
+        actions: [
+          { kind: "switch", slot: 0 },
+          { kind: "action starts" },
+          { kind: "set", input: 2 },
+          { kind: "client query", input: 1, mode: "plain" },
+          { kind: "switch fetching", slot: 0, scope: "definition" },
+          answerAction(1),
+          { kind: "parent renders" },
+          { kind: "action ends" },
+        ],
+      };
+    },
+  },
+  {
+    name: "the parent renders a useQueries component while an Action holds a change of its second entry",
+    enters: ["the parent renders while an Action holds a change of useQuery"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        slots: [querySlot({ kind: "queries" }), querySlot({ mounted: false })],
+        actions: [
+          { kind: "set", input: 1 },
+          { kind: "action starts" },
+          { kind: "set", input: 2 },
+          { kind: "parent renders" },
+          { kind: "action ends" },
+        ],
+      };
+    },
+  },
+  {
+    name: "a useQueries component mounts while the entry it waits on is removed and set",
+    enters: ["the cache changes between a render and its mount"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [2],
+        slots: [querySlot({ kind: "queries", mounted: false }), querySlot({ mounted: false })],
+        actions: [{ kind: "toggle", slot: 0, writeBeforeSubscribe: "remove then set" }],
+      };
+    },
+  },
+  {
+    name: "a useQuery component mounts while its entry is invalidated, and the refetch returns equal data",
+    enters: [
+      "the cache changes between a render and its mount",
+      "invalidated data is fetched on mount",
+    ],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [1],
+        slots: [querySlot({ mounted: false }), querySlot({ input: 2, mounted: false })],
+        actions: [{ kind: "toggle", slot: 0, writeBeforeSubscribe: "invalidate" }, answerAction(1)],
+      };
+    },
+  },
+  {
+    name: "a useQuery component with staleTime Infinity mounts, gets focus, and reconnects on data a second old",
+    enters: ["data a second old within its staleTime is not fetched on mount"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [1],
+        slots: [
+          querySlot({ staleTime: Infinity, mounted: false }),
+          querySlot({ input: 2, mounted: false }),
+        ],
+        actions: [
+          { kind: "time", ms: 1000 },
+          { kind: "toggle", slot: 0, writeBeforeSubscribe: "none" },
+          { kind: "visibility", state: "visible" },
+          { kind: "online" },
+          { kind: "server edits", input: 1, retitle: true },
+          answerAction(1),
+        ],
+      };
+    },
+  },
+  {
+    name: "an Action holds a set value and ends on a refetch equal to the value before it",
+    enters: [
+      "an Action holds a change",
+      "an Action ends after the cache returns to the value a component showed",
+    ],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [1],
+        actions: [
+          { kind: "action starts" },
+          { kind: "set", input: 1 },
+          { kind: "invalidate", scope: 1 },
+          answerAction(1),
+          { kind: "action ends" },
         ],
       };
     },
@@ -4085,6 +4523,49 @@ oracleProperty({
         });
       },
     },
+    {
+      name: "a render of the parent during an Action shows the change the Action holds",
+      law: HELD,
+      history: {
+        constructed:
+          "the parent renders while an Action holds changes of useQuery and of the scope useIsFetching switched to",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 7, (value) => {
+          return {
+            ...value,
+            views: [
+              {
+                status: "shown",
+                results: [
+                  {
+                    data: { id: 2, title: "set 1", rev: 101 },
+                    confirmed: { id: 2, title: "set 1", rev: 101 },
+                  },
+                ],
+              },
+              ...value.views.slice(1),
+            ],
+          };
+        });
+      },
+    },
+    {
+      name: "a render of the parent during an Action shows the fetch end the Action holds",
+      law: HELD,
+      history: {
+        constructed:
+          "the parent renders while an Action holds changes of useQuery and of the scope useIsFetching switched to",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 7, (value) => {
+          return {
+            ...value,
+            fetchingViews: [{ status: "shown", fetching: false }, ...value.fetchingViews.slice(1)],
+          };
+        });
+      },
+    },
   ],
   owns: [
     "src/react/use-base-query.ts#useBaseQuery",
@@ -4146,10 +4627,11 @@ oracleProperty({
   id: "delivery/renders",
   law: {
     statement:
-      "For every history, a useQuery/useQueries component commits a new render only when data or confirmed changes by Object.is, when it shows again after its fallback, when its props change, or on a documented catch-up; it never renders on fetch start, equal-data refetch, failed refetch with data, or remove. A useIsFetching component commits a new render only when its boolean changes, its scope prop changes, or on Action end after a held change.",
+      "For every history, a useQuery/useQueries component commits a new render only when data or confirmed changes by Object.is, when it shows again after its fallback, when its props change, or on a documented catch-up; it never renders on fetch start, equal-data refetch, failed refetch with data, or remove. A useIsFetching component commits a new render only when its boolean changes, its props change, or on Action end after a held change.",
     authority:
       'SPEC.md, "再描画を減らす仕組み": "構造共有の結果が前の data と同じオブジェクト (Object.is) であれば、クライアントは useQuery と useQueries の購読者へ通知しない", "データだけを読むコンポーネントは取得の開始・終了や再取得の失敗では再描画されず"; INVARIANTS.md, N2.',
-    limits: "Renders are observed through commits.",
+    limits:
+      "Renders are observed through commits, so a render React discards without committing is not observed.",
   },
   histories: historiesFor(),
   model,
@@ -4197,7 +4679,7 @@ oracleProperty({
     authority:
       'SPEC.md, "再描画を減らす仕組み": "構造共有は常に有効にする (TanStack と同じ)。再取得の結果のうち中身が変わっていない部分は、前のオブジェクトを使い回す", "set で書いた値にもかける".',
     limits:
-      "Only whole entry values are compared here; nested structural sharing is checked in core property tests.",
+      "Only whole entry values are compared here; nested structural sharing is checked in core property tests. When an Action ends after the cache held a different value for the component's entry, the component may show an equal value as a new object: structural sharing compares a refetch with the cache's previous value, not with what the component shows.",
   },
   histories: historiesFor(),
   model,
@@ -4243,6 +4725,13 @@ oracleProperty({
   ],
 });
 
+// The fetching scopes law has its own model: the set of fetching entries across two namespaces,
+// `alpha` with two definitions and `beta` with one, seen by five `useIsFetching` components with an
+// entry, a definition, a namespace, no scope, and a scope that switches. A scope matches an entry
+// by namespace, definition, and input ("スコープ"). During an Action each component shows its value
+// from when the Action started, replaced at once when a fetch starts or clear() runs. The driver
+// fetches with `client.query`, so no `useQuery` holds an entry, and renders `useIsFetching` with
+// `renderToString` while a fetch runs to check the server's `false`.
 type ScopeTarget = "alpha.a.1" | "alpha.a.2" | "alpha.b.1" | "beta.a.1";
 
 type DynamicScopeName =
@@ -4356,7 +4845,7 @@ function targetMatchesScope(scope: DynamicScopeName, target: ScopeTarget): boole
 
 interface ScopeExpected {
   readonly steps: readonly (readonly boolean[])[];
-  readonly ssr: boolean;
+  readonly ssr: string;
   readonly reached: ReadonlySet<string>;
 }
 
@@ -4524,7 +5013,7 @@ function evaluateScopes(history: ScopeHistory): ScopeExpected {
     steps.push(snapshot());
   }
 
-  return { steps, ssr: false, reached: reach };
+  return { steps, ssr: "false", reached: reach };
 }
 
 let scopeRuns = 0;
@@ -4645,7 +5134,7 @@ async function driveScopes(
     await ssrFetch;
   }
 
-  observe("ssr", ssrHtml === "true");
+  observe("ssr", ssrHtml);
 
   const values: boolean[] = [false, false, false, false, false];
   let dynamicScope: DynamicScopeName = history.initialDynamic;
@@ -4966,7 +5455,7 @@ oracleProperty({
       },
       corrupt: (trace) => {
         return trace.map((observation) => {
-          return observation.checkpoint === "ssr" ? { ...observation, value: true } : observation;
+          return observation.checkpoint === "ssr" ? { ...observation, value: "true" } : observation;
         });
       },
     },

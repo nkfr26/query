@@ -80,9 +80,6 @@ import type { QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
 
-// ---------------------------------------------------------------------------------------------
-// Histories
-
 type Input = 1 | 2;
 
 // A change the app makes to the cache while React waits to render the component again.
@@ -120,9 +117,6 @@ const histories: fc.Arbitrary<History> = fc.record({
   wait: fc.array(change, { maxLength: 4 }),
 });
 
-// ---------------------------------------------------------------------------------------------
-// The model. Pure: it reads only the history.
-
 const MAX_ANSWERS = 8;
 
 interface Call {
@@ -148,7 +142,6 @@ function shownOf(history: History): readonly Input[] {
   return history.kind === "siblings" ? [2, 1] : [1, 2];
 }
 
-// What a fetch answers: the entry and the fetch's number for that entry. `set` writes its own value.
 function answerOf(call: Call): string {
   return `${call.input}#${call.ordinal}`;
 }
@@ -199,7 +192,6 @@ function model(history: History): Expected {
     [2, new Set(data.values())],
   ]);
 
-  // The running fetch of each entry, by its call.
   const running = new Map<Input, Call>();
   const calls: Call[] = [];
   const asked = [0, 0];
@@ -400,10 +392,6 @@ function model(history: History): Expected {
   };
 }
 
-// ---------------------------------------------------------------------------------------------
-// The driver. It mounts the component in a transition and changes the cache in the task in which
-// React waits.
-
 // React warns about act() in an environment that does not declare itself a test environment.
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -472,7 +460,6 @@ interface Starter {
   current: (() => void) | undefined;
 }
 
-// Mounts its child in a transition, with useTransition's startTransition as SPEC.md's examples do.
 function Page({
   starterRef,
   child,
@@ -613,7 +600,6 @@ async function render(
     }
   };
 
-  // Each change, and the fetch it ends, settles before the next one.
   const wait = async () => {
     await inOrder(history.wait.values(), async (step) => {
       apply(step);
@@ -712,9 +698,6 @@ async function drive(
     vi.useRealTimers();
   }
 }
-
-// ---------------------------------------------------------------------------------------------
-// The checks
 
 const SHOWN = "shown";
 const FETCHES = "fetches";
@@ -822,9 +805,6 @@ function checkFetches(
     pass
   );
 }
-
-// ---------------------------------------------------------------------------------------------
-// Reach: constructed histories, one per state the laws need.
 
 const STATES = [
   "data when React renders again",
@@ -948,9 +928,6 @@ function replaceAt(
     return observation.checkpoint === checkpoint ? { ...observation, value } : observation;
   });
 }
-
-// ---------------------------------------------------------------------------------------------
-// The properties: one per law, sharing the histories, the model, and the driver.
 
 oracleProperty({
   id: "replay/shown",

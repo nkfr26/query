@@ -81,9 +81,6 @@ import type {
 } from "../../src/index.ts";
 import { inOrder } from "../support/in-order.ts";
 
-// ---------------------------------------------------------------------------------------------
-// Histories
-
 type Key = "a1" | "a2" | "labels";
 
 const KEYS = ["a1", "a2", "labels"] as const;
@@ -197,9 +194,6 @@ const histories: fc.Arbitrary<History> = fc.record({
     { maxLength: 8 }
   ),
 });
-
-// ---------------------------------------------------------------------------------------------
-// The model
 
 const RESULT = "result";
 const WRITES = "writes";
@@ -716,9 +710,6 @@ function model(history: History): Expected {
   };
 }
 
-// ---------------------------------------------------------------------------------------------
-// The driver
-
 interface Call {
   readonly key: Key;
   readonly resolve: (value: string) => void;
@@ -733,7 +724,6 @@ async function flushMicrotasks(times = 30): Promise<void> {
   }
 }
 
-// What a toError of the history returns.
 interface Converted {
   readonly from: string;
   readonly what: string;
@@ -1023,7 +1013,6 @@ async function drive(
     }
   };
 
-  // The options the history gives the definition; a property it leaves out stays out.
   const setupOf = (fn: MutationSetup["fn"]): MutationSetup => {
     const setup: MutationSetup = { fn };
     const invalidates = invalidatesOf();
@@ -1239,9 +1228,6 @@ async function drive(
   }
 }
 
-// ---------------------------------------------------------------------------------------------
-// The checks
-
 interface EndView {
   readonly outcome: string;
   readonly calls: readonly number[];
@@ -1337,9 +1323,6 @@ function allOf(...checks: readonly Check[]): Check {
     return pass;
   };
 }
-
-// ---------------------------------------------------------------------------------------------
-// Reach
 
 const STATES = [
   "the default invalidate skips staleTime: Infinity",
@@ -1560,9 +1543,6 @@ function corrupt(
       : observation;
   });
 }
-
-// ---------------------------------------------------------------------------------------------
-// The properties
 
 oracleProperty({
   id: "mutation/result",

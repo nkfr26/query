@@ -37,11 +37,6 @@
       "note": "src/core/query-client.ts:365 relational-operator. run: a settled value without data has no data property, so the argument is undefined either way; the condition narrows the type"
     },
     {
-      "review_key": "8364704fa009f934",
-      "verdict": "equivalent",
-      "note": "src/core/define-mutation.ts:217 relational-operator. release(undefined) deletes nothing from the set of optimistic layers"
-    },
-    {
       "review_key": "c5149d8564ff38e5",
       "verdict": "equivalent",
       "note": "src/core/query-client.ts:397 relational-operator. invalidateQuery: the invalidated mark is read only on settled data, so marking a settled value without data changes nothing"
@@ -82,11 +77,6 @@
       "note": "src/core/query-client.ts:557 arithmetic-operator. clear: generation is only compared for a change, so counting down is as good as counting up"
     },
     {
-      "review_key": "b064cce70da3bef2",
-      "verdict": "equivalent",
-      "note": "src/core/query-client.ts:530 relational-operator. hold: when a mutation starts, every query its scopes reach has a prediction; the check narrows the type"
-    },
-    {
       "review_key": "05398cd64a7a7771",
       "verdict": "equivalent",
       "note": "src/core/transfer.ts:61 relational-operator. enqueueAround: a length is never negative, so `> 0` and `!= 0` agree"
@@ -102,34 +92,34 @@
       "note": "src/core/query-client.ts:268 negate-condition. set: a definition takes only an updater in the public type, so the plain-value branch is unreachable"
     },
     {
-      "review_key": "70c9f9dea3ecef48",
+      "review_key": "92a8e827aa1be0fd",
       "verdict": "equivalent",
-      "note": "src/core/html-position.ts:96 string-literal. trackHtml `tagName`: startTag sets it before any read; the initial value is overwritten before it is read"
+      "note": "src/core/html-position.ts:92 string-literal. trackHtml `tagName`: startTag sets it before any read; the initial value is overwritten before it is read"
     },
     {
-      "review_key": "96d153fd30be1d40",
+      "review_key": "3e10a7fe985aa0ef",
       "verdict": "equivalent",
-      "note": "src/core/html-position.ts:97 boolean-literal. trackHtml `end`: startTag sets it before emitCurrentTagToken reads it; the initial value is overwritten before it is read"
+      "note": "src/core/html-position.ts:93 boolean-literal. trackHtml `end`: startTag sets it before emitCurrentTagToken reads it; the initial value is overwritten before it is read"
     },
     {
-      "review_key": "749b35fbd2d43d05",
+      "review_key": "52bcd92d67691a22",
       "verdict": "equivalent",
-      "note": "src/core/html-position.ts:98 boolean-literal. trackHtml `endsRawText`: startTag or the raw-text end sets it before onEndTag reads it; the initial value is overwritten before it is read"
+      "note": "src/core/html-position.ts:94 boolean-literal. trackHtml `endsRawText`: startTag or the raw-text end sets it before onEndTag reads it; the initial value is overwritten before it is read"
     },
     {
-      "review_key": "89924f853ba4e9ed",
+      "review_key": "c2fdfb0911b1e464",
       "verdict": "equivalent",
-      "note": "src/core/html-position.ts:99 boolean-literal. trackHtml `selfClosing`: startTag sets it before any read; the initial value is overwritten before it is read"
+      "note": "src/core/html-position.ts:95 boolean-literal. trackHtml `selfClosing`: startTag sets it before any read; the initial value is overwritten before it is read"
     },
     {
-      "review_key": "1bd2b911ac816ab1",
+      "review_key": "eb1f1173649fcc92",
       "verdict": "equivalent",
-      "note": "src/core/html-position.ts:101 string-literal. trackHtml `rawTextEndTag`: entering raw text sets it before any read; the initial value is overwritten before it is read"
+      "note": "src/core/html-position.ts:97 string-literal. trackHtml `rawTextEndTag`: entering raw text sets it before any read; the initial value is overwritten before it is read"
     },
     {
-      "review_key": "098d7037e9465c44",
+      "review_key": "faac0bf9071f9697",
       "verdict": "equivalent",
-      "note": "src/core/html-position.ts:110 boolean-literal. trackHtml `prologue`: settle reads it only after decide() has set it; the initial value is overwritten before it is read"
+      "note": "src/core/html-position.ts:104 boolean-literal. trackHtml `prologue`: settle reads it only after decide() has set it; the initial value is overwritten before it is read"
     },
     {
       "review_key": "20e661aec30778ed",
@@ -207,11 +197,6 @@
       "note": "src/react/use-base-query.ts:64 return-value. noSubscription: React ignores an undefined unsubscribe return from useSyncExternalStore; returning noop only satisfies @types/react"
     },
     {
-      "review_key": "65c4cbb0991c74cc",
-      "verdict": "equivalent",
-      "note": "src/react/use-base-query.ts:178 negate-condition. sameData: settled data is never undefined and a settled value without data has no data property, so Object.is(a.settled.data, b.settled.data) agrees with the two-branch check"
-    },
-    {
       "review_key": "71854fb12784e1ad",
       "verdict": "equivalent",
       "note": "src/react/use-base-query.ts:178 logical-operator. sameData: settled data is never undefined and a settled value without data has no data property, so when only one snapshot has data Object.is(data, undefined) is false and agrees with a.settled === b.settled"
@@ -232,24 +217,24 @@
       "note": "src/react/use-base-query.ts:293 negate-condition. useRendered: inside while (!hasData(snapshot)), snapshot has already been read without data and nothing between the read and use() writes to the cache, so hasData(snapshot) is always false here"
     },
     {
-      "review_key": "eb0817b8a8c8c356",
+      "review_key": "ba2c25cae8a9e2e7",
       "verdict": "equivalent",
-      "note": "src/react/use-is-fetching.ts:23 arithmetic-operator. clientIdOf: client IDs are only compared for equality, so counting down produces equally unique IDs"
+      "note": "src/core/query-client.ts:292 return-value. setData: the empty list for undefined data reaches only define-mutation's `written`, through the flatMap in set; undefined becomes one element there, and `written` is only asked about string keys"
     },
     {
-      "review_key": "8b12b8bf3da17adc",
+      "review_key": "e29d010729a09dfc",
       "verdict": "equivalent",
-      "note": "src/react/use-is-fetching.ts:39 string-literal. scopeKeyOf: the all-scope key only needs to be disjoint from \"entry:...\" and \"s:...\", so \"\" works identically to \"all\""
+      "note": "src/core/query-client.ts:613 relational-operator. observeFetching: when the observer already shows the current value nothing is delivered; a record that is not urgent only lets a later urgent notice deliver the same value again, and React discards that render without committing (delivery/renders limits)"
     },
     {
-      "review_key": "ba1b85d63fba9f7f",
+      "review_key": "adf8a5ec54cc4600",
       "verdict": "equivalent",
-      "note": "src/react/use-is-fetching.ts:39 return-value. scopeKeyOf: undefined stringifies as \"undefined\" in the template literal, which stays disjoint from \"entry:...\" and \"s:...\""
+      "note": "src/react/use-is-fetching.ts:27 string-literal. scopedOf: the idle token is compared by identity only; its description is never read"
     },
     {
-      "review_key": "5c62c9057b8b768a",
+      "review_key": "82d1dac930c4f02a",
       "verdict": "equivalent",
-      "note": "src/react/use-is-fetching.ts:61 return-value. useIsFetching: computing the initial state in useState is only a speed-up; returning undefined makes matching false on the first render, which immediately calls setState with the current fetching state before commit"
+      "note": "src/react/use-is-fetching.ts:27 string-literal. scopedOf: the active token is compared by identity only; its description is never read"
     }
   ]
 }
