@@ -1,6 +1,6 @@
 # Concurrent Stores 対応設計
 
-React が外部のストアを並行機能に対応させる API を出したときに、公開 API を変えずに `@nkfr26/query` の React 配送層だけを置き換えるための設計メモ。2026年12月時点では、どの API に置き換えるかも React 側の仕様も決まっていないため、現行の構造との対応、置き換えるときに確認する条件、見直すきっかけを記録する。
+React が外部のストアを並行機能に対応させる API を出したときに、`@nkfr26/query` がその API を使うための設計メモ。公開 API を変えずに React 配送層の中身だけを置き換える案を中心に書くが、公開 API を変える案も除かない。例えば、利用者が `use()` でクエリを直接読む形にすると、条件分岐の中でも読める。「置き換え先との対応」と「置き換え時に確認する条件」は、中身だけを置き換える場合について書く。2026年12月時点では、どの API に置き換えるかも React 側の仕様も決まっていないため、現行の構造との対応、置き換えるときに確認する条件、見直すきっかけを記録する。
 
 ## 現在の構造と 2 経路モデル
 
@@ -20,7 +20,7 @@ React 配送層は安定版 React 19 上で動き、2 つの経路をそれぞ�
 
 データ経路 (`src/react/use-base-query.ts`) は `useQuery` と `useQueries` が使う。エントリのスナップショットを `useState` に持ち、`urgent: false` は `startTransition` の中で、`urgent: true` (`clear()`) は `startTransition` の外で書き込む。返り値は `{ data, confirmed }` (無限スクロールでは `fetchNextPage` と `hasNextPage` を含む) の不変なプレーンオブジェクトであり、getter によるプロパティ追跡や `select` は持たない。transition の待機中に `client.remove` や `client.clear` でデータ記録が消えたことをコミット前に検出するため、`usePresent` だけ購読なしの `useSyncExternalStore` を使う。React が Suspense の中身の表示を遅らせたコミットでは、この検出は働かない (`SPEC.md`「キャッシュの変更の届け方」)。楽観的更新は `useOptimistic` と `QueryClient` の `hold` / `release` / `held` で構成する。
 
-取得状態経路 (`src/react/use-is-fetching.ts`) は `useIsFetching(scope?)` が使う。`boolean` を `useState` に持ち、`urgent: true` (`true` への変化と `clear()`) は `startTransition` の外で、通常の `false` への変化は `startTransition` の中で書き込む。これにより、取得開始のインジケータは即座に表示され、取得完了による消去は新しいデータのコミットと揃う。受動的な購読であり、suspend、取得の開始、GC の抑止は行わない。
+取得状態経路 (`src/react/use-is-fetching.ts`) は `useIsFetching(scope?)` が使う。スコープとクライアントを1つの `useState` に持ち、届いた取得状態はスコープごとに作るトークン (`idle` と `active`) として別の `useState` に持つ。React は描画の中で書いた state を、Action が止めた更新が同じフックにないときだけ残すので、スコープの切り替えは取得状態と別の state にしている。`urgent: true` (`true` への変化と `clear()`) は `startTransition` の外で、通常の `false` への変化は `startTransition` の中で書き込む。これにより、取得開始のインジケータは即座に表示され、取得完了による消去は新しいデータのコミットと揃う。受動的な購読であり、suspend、取得の開始、GC の抑止は行わない。
 
 ## React 側の進捗 (2026年12月時点)
 
