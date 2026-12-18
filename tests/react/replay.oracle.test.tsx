@@ -40,12 +40,16 @@ The laws, from SPEC.md, "データを読む", "取得", "キャッシュの変�
 
 - Shown. For every history, the Suspense fallback never commits, every commit shows data for each
   entry that the entry held since it last had no data before commit, and the last commit shows what
-  the cache holds ("描画された時点で data は必ずある"; "移行の待機中にデータが消えたエントリがある場
-  合は…コミットせず描画し直して再取得を待つ"; "state にある古い値を表示する。その描画をコミットした
-  直後に…最新の値を…届け直す").
+  the cache holds ("描画された時点で data は必ずある"; "transition の待機中にデータが消えたエントリ
+  がある場合は…コミットせず描画し直して再取得を待つ"; "最初の描画からマウントまでの間にキャッシュが変わ
+  った場合も、マウントしたときに同じ規則で届けて取りこぼさない").
 - Fetches. For every history, `fn` is asked for an entry exactly when a render reaches it without
   data and without a running fetch ("取得が必要になったときに実行中の取得があれば、新しく始めずにその
   結果を待つ").
+- Warnings. For every history, React logs no warning while it renders the component, waits, and
+  renders it again. React's development build warns "A component was suspended by an uncached
+  promise" when a `use` call in the repeated render gets another promise than its position got
+  before, which happens when the entry's fetch ended in the wait and the render now has data.
 
 How the oracle knows: the model steps the cache through the first render, the changes during the
 wait, and the answers after it, and collects the values each entry held since it last had no data
@@ -56,8 +60,8 @@ its content, so React keeps the page and must not show the fallback. It makes th
 wait in the task before React renders again: inside `act`, React waits one task after a render
 suspends. Item 2's `fn` may set or remove item 1 before its first await. Then the driver answers
 every fetch in the order they started, and records each entry's committed `data`, whether the
-Suspense fallback committed, the fetches for each entry, and any render error, also one React
-recovered from by rendering again.
+Suspense fallback committed, the fetches for each entry, any render error, also one React recovered
+from by rendering again, and every message React logs to `console.error` or `console.warn`.
 
 Limits: when an entry kept data throughout the wait (or lost and regained data before React checked
 again), which of those values an intermediate commit shows is not checked, as a commit may show the
@@ -65,6 +69,8 @@ component's state before catching up; `fn` always answers with data (failures an
 belong to the delivery oracle); after the wait only the answers change the cache; one wait, of up to
 four changes; one definition with two entries, and only the second may hold data before the mount.
 */
+
+import { format } from "node:util";
 
 import { differs, oracleProperty, pass, violation } from "@tanstack/oracles";
 import type { Observation, Verdict } from "@tanstack/oracles";
@@ -79,6 +85,7 @@ import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/in
 import type { QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
+import { isolateReact } from "../support/isolate-react.ts";
 
 type Input = 1 | 2;
 
@@ -691,16 +698,30 @@ async function drive(
 ): Promise<void> {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(T0);
+  const restoreReact = isolateReact();
+  const warnings: string[] = [];
+
+  const record = (...args: unknown[]) => {
+    warnings.push(format(...args));
+  };
+
+  const error = vi.spyOn(console, "error").mockImplementation(record);
+  const warn = vi.spyOn(console, "warn").mockImplementation(record);
 
   try {
     await render(history, observe);
+    observe("warnings", warnings);
   } finally {
+    error.mockRestore();
+    warn.mockRestore();
+    restoreReact();
     vi.useRealTimers();
   }
 }
 
 const SHOWN = "shown";
 const FETCHES = "fetches";
+const WARNINGS = "warnings";
 
 function observed(observations: readonly Observation[], checkpoint: string): unknown {
   return observations.find((observation) => {
@@ -801,6 +822,20 @@ function checkFetches(
       observed(observations, "asked"),
       expected.asked,
       "fn was asked for an entry that had data or a running fetch, or not asked for one that had neither"
+    ) ??
+    pass
+  );
+}
+
+function checkWarnings(_: History, observations: readonly Observation[], __: Expected): Verdict {
+  return (
+    crashed(observations, WARNINGS) ??
+    differs(
+      "warnings",
+      WARNINGS,
+      observed(observations, "warnings"),
+      [],
+      "React logged a warning while it rendered the component"
     ) ??
     pass
   );
@@ -935,7 +970,7 @@ oracleProperty({
     statement:
       "For every component or sibling group that mounts in a transition, the Suspense fallback never commits, every commit shows data for each entry that the entry held since React last saw it without data before commit, never a result without data or deleted pre-wait data, whatever the cache did while React waited to render it again; and its last commit shows what the cache holds.",
     authority:
-      'SPEC.md, "データを読む": "useQuery は Suspense 前提で、データがない間は suspend する。描画された時点で data は必ずある"; "キャッシュの変更の届け方": "移行の待機中にデータが消えたエントリがある場合は、消えたデータをコミットせず描画し直して再取得を待つ", "値の変更ではなくデータの有無だけを見る".',
+      'SPEC.md, "データを読む": "useQuery は Suspense 前提で、データがない間は suspend する。描画された時点で data は必ずある"; "キャッシュの変更の届け方": "transition の待機中にデータが消えたエントリがある場合は、消えたデータをコミットせず描画し直して再取得を待つ", "値の変更ではなくデータの有無だけを見る".',
     limits:
       "When an entry kept data throughout the wait (or lost and regained data before React checked again), which of those values an intermediate commit shows is not checked: a commit may show the component's state before catching up. fn always answers with data; after the wait only the answers change the cache; one wait, of up to four changes; one definition with two entries.",
   },
@@ -969,6 +1004,42 @@ oracleProperty({
       history: { constructed: "a sibling loses its data while React waits on the other" },
       corrupt: (trace) => {
         return replaceAt(trace, "fallbacks", 1);
+      },
+    },
+  ],
+  owns: [
+    "src/react/use-base-query.ts#useBaseQuery",
+    "src/react/use-base-query.ts#useRendered",
+    "src/react/use-base-query.ts#usePresent",
+  ],
+});
+
+oracleProperty({
+  id: "replay/warnings",
+  law: {
+    statement:
+      "For every component or sibling group that mounts in a transition, React logs no warning while it renders the component, waits, and renders it again, whatever the cache did in the wait.",
+    authority:
+      'Decision by nkfr26 (GitHub nkfr26), 2026-12-18: rendering the library\'s components logs no React warning in development. React warns "A component was suspended by an uncached promise. Creating promises inside a Client Component or hook is not yet supported, except via a Suspense-compatible library or framework."',
+    limits:
+      "React's development build only; fn always answers with data; after the wait only the answers change the cache; one wait, of up to four changes; one definition with two entries.",
+  },
+  histories: historiesFor(),
+  model,
+  reached: (_, __, expected) => {
+    return expected.reach;
+  },
+  driver: drive,
+  check: checkWarnings,
+  calibrations: [
+    {
+      name: "React warns that a component was suspended by an uncached promise",
+      law: WARNINGS,
+      history: { constructed: "nothing changes while React waits" },
+      corrupt: (trace) => {
+        return replaceAt(trace, "warnings", [
+          "A component was suspended by an uncached promise. Creating promises inside a Client Component or hook is not yet supported, except via a Suspense-compatible library or framework.",
+        ]);
       },
     },
   ],

@@ -54,9 +54,9 @@ The laws, from SPEC.md, "無限スクロールのクエリ", and INVARIANTS.md:
   with no getters whose own enumerable properties are exactly `data`, `confirmed`, `fetchNextPage`,
   and `hasNextPage` and shows its own entry's pages, and its `fetchNextPage` fetches its own entry's
   next page, stays the same function while the entry stays in the list on the same client, and
-  changes when the client changes ("useQuery は { data, confirmed } (無限スクロールのエントリでは
-  fetchNextPage と hasNextPage も) を返し、error は含めない"; "React Compiler": "fetchNextPage はエ
-  ントリとクライアントが変わるまで…同じになる").
+  changes when the client changes ("useQuery は { data, confirmed } (無限スクロールでは
+  fetchNextPage と hasNextPage も) を普通のオブジェクトとして返し"; "useQuery の結果に error は含め
+  ない"; "React Compiler": "fetchNextPage はエントリとクライアントが変わるまで…同じになる").
 
 How the oracle knows: the model steps the sequence, the pages, and the waiters through each action
 and predicts what a component shows, which failures `queries.onError` received, and which promises
@@ -88,6 +88,7 @@ import type {
 } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
+import { isolateReact } from "../support/isolate-react.ts";
 
 type Action =
   | { readonly kind: "fetch next page" }
@@ -788,10 +789,14 @@ async function drive(
   history: History,
   observe: (checkpoint: string, value: unknown) => void
 ): Promise<void> {
+  const restoreReact = isolateReact();
+
   try {
     await render(history, observe);
   } catch (error) {
     observe("crash", String(error));
+  } finally {
+    restoreReact();
   }
 }
 
@@ -1509,6 +1514,7 @@ async function driveLists(
   history: ListHistory,
   observe: (checkpoint: string, value: unknown) => void
 ): Promise<void> {
+  const restoreReact = isolateReact();
   runs += 1;
   const lists = listsOf(`oracle-infinite-lists-${runs}`);
   const clients: QueryClient[] = [];
@@ -1611,6 +1617,8 @@ async function driveLists(
     for (const created of clients) {
       created.clear();
     }
+
+    restoreReact();
   }
 }
 
@@ -1716,7 +1724,7 @@ oracleProperty({
     statement:
       "For every list of infinite entries that a component passes to useQueries, each result is a plain object with no getters whose own enumerable properties are exactly data, confirmed, fetchNextPage, and hasNextPage and shows the pages of its own entry, its fetchNextPage() fetches the next page of its own entry, and fetchNextPage stays the same function in each step that keeps its entry in the list on the same client and changes when the client changes.",
     authority:
-      'SPEC.md, "クエリのエラー": "useQuery は { data, confirmed } (無限スクロールのエントリでは fetchNextPage と hasNextPage も) を返し、error は含めない"; "再描画を減らす仕組み": "普通のオブジェクトとして返し、getter によるプロパティ追跡は持たない"; "無限スクロールのクエリ": "フックとクライアントのメソッドは、useQuery、client.query、useQueries を普通のクエリと共通にする"; "React Compiler": "fetchNextPage と…は、同じ関数を返し続ける。fetchNextPage はエントリとクライアントが変わるまで…同じになる".',
+      'SPEC.md, "クエリのエラー": "useQuery の結果に error は含めない"; "再描画を減らす仕組み": "useQuery は { data, confirmed } (無限スクロールでは fetchNextPage と hasNextPage も) を普通のオブジェクトとして返し、getter によるプロパティ追跡は持たない"; "無限スクロールのクエリ": "フックとクライアントのメソッドは、useQuery、client.query、useQueries を普通のクエリと共通にする"; "React Compiler": "fetchNextPage と…は、同じ関数を返し続ける。fetchNextPage はエントリとクライアントが変わるまで…同じになる".',
     limits:
       "Three pages per entry, each answered at once; an entry that leaves the list keeps its pages in the cache.",
   },

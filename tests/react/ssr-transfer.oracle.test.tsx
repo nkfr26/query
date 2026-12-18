@@ -50,8 +50,8 @@ The laws, from SPEC.md, "SSR":
   is none, whatever happened to the entry before ("届いたデータの方が後に取得したものなら置き換え";
   "受け取ってからクライアント全体の gcTime が過ぎると消す"; "届いた時点から gcTime を数え直す";
   "invalidate と、定義を渡した set は、範囲にかかわらず、受け取ったまま一度も読まれないエントリを
-  すべて invalidate する"; "実行中の Action があると、キャッシュの変更は、実行中の Action がすべて
-  終わるまで画面に出ない").
+  すべて invalidate する"; "実行中の Action があると、transition の中で届けた変更は、実行中の
+  Action がすべて終わるまで画面に出ない").
 - Flushes. For every sequence of flushes, each flush's script sits at the flush's first point where
   a script may go (before `</head>` for a document's shell, at the start of a page that is not a
   document), and carries the data each entry holds when the script is written, unless that same
@@ -121,6 +121,7 @@ import { createTestClient } from "../support/client.ts";
 import { parseHtml } from "../support/html-oracle.ts";
 import type { InjectedScript } from "../support/html-oracle.ts";
 import { inOrder } from "../support/in-order.ts";
+import { isolateReact } from "../support/isolate-react.ts";
 
 // Histories. A history is data, so that every constructed history goes back through the arbitrary:
 // a JSON tree for each server response. `resolve` turns it into the plan the driver runs.
@@ -1151,10 +1152,22 @@ function arrive(
 
   arrivalReach(record, item, reach);
 
-  // The round trip: JSON.parse of the text, with -0 as 0. Newer data clears an invalidate.
+  // The round trip: JSON.parse of the text, with -0 as 0.
+  const recorded = recordOf(JSON.parse(item.text), "as zero");
+
+  if (
+    record?.where === "query" &&
+    record.source === "server" &&
+    record.data !== undefined &&
+    differs("cache", ARRIVAL, recorded, record.data.recorded, "") === undefined
+  ) {
+    reach.add("a cached entry receives equal server data again");
+  }
+
+  // Newer data clears an invalidate.
   const base: Held = {
     where: record?.where ?? "received",
-    data: { recorded: recordOf(JSON.parse(item.text), "as zero"), at: item.at },
+    data: { recorded, at: item.at },
     touched: arrival,
     source: "server",
     invalidated: false,
@@ -1947,6 +1960,7 @@ async function drive(
 ): Promise<void> {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   vi.setSystemTime(T0);
+  const restoreReact = isolateReact();
   const roots: Root[] = [];
   let browser: QueryClient | undefined;
   let deferred: PromiseWithResolvers<undefined> | undefined;
@@ -2086,6 +2100,7 @@ async function drive(
     document.body.replaceChildren();
     browser?.clear();
     Reflect.deleteProperty(globalThis, INBOX);
+    restoreReact();
     vi.useRealTimers();
   }
 }
@@ -2415,6 +2430,7 @@ const STATES = [
   "failed prior expires before arrival",
   "clear() drops a browser prior before arrival",
   "received data held during an Action",
+  "a cached entry receives equal server data again",
 ] as const;
 
 function literal(text: (typeof LITERALS)[number]): JsonTree {
@@ -2804,6 +2820,20 @@ const constructed = [
     },
   },
   {
+    name: "equal server data arrives again for an entry a mounted component shows",
+    enters: [
+      "mounted component sees received data",
+      "a cached entry receives equal server data again",
+    ],
+    build: (history: History): History => {
+      return plain(history, {
+        events: [{ ...fetchOf(1, 0, literal('"a"')), gap: 2000 }, fetchOf(1, 1, literal('"a"'))],
+        priors: [none, { kind: "data", at: 0 }, none],
+        watch: 1,
+      });
+    },
+  },
+  {
     name: "a failed prior expires before arrival, so received data keeps the client's gcTime",
     enters: ["failed prior expires before arrival"],
     build: (history: History): History => {
@@ -3006,7 +3036,7 @@ oracleProperty({
     statement:
       "For every entry, received data replaces what the browser's cache holds only when the cache holds no data or data from an earlier time, and updates any mounted component showing that entry once no Action runs; data that nobody reads is gone the client's gcTime after it arrived, while an entry already in the cache uses its definition's gcTime; a remove of the entry, or clear(), drops it, read or not, until data for it arrives again; every invalidate, and every set over a definition, invalidates all received data that nobody has read yet, whatever its scope, until newer data arrives; and a component that mounts fetches exactly when the data it finds is staleTime old or more or invalidated, or there is none, whatever happened to the entry before the data arrived.",
     authority:
-      'SPEC.md, "SSR": "同じエントリのデータがすでにあるときは、届いたデータの方が後に取得したものなら置き換え、そうでなければ届いたデータを捨てる", "データを置き換えたエントリを表示しているコンポーネントがなければ、届いた時点から gcTime を数え直す", "受け取ったまま一度も読まれないエントリは、受け取ってからクライアント全体の gcTime が過ぎると消す", "invalidate と、定義を渡した set は、範囲にかかわらず、受け取ったまま一度も読まれないエントリをすべて invalidate する" and "set は受け取ったエントリに値を書かずに invalidate する"; "キャッシュの変更の届け方": "実行中の Action があると、キャッシュの変更は、実行中の Action がすべて終わるまで画面に出ない"; "取得": "invalidate したデータは、新しいデータが入るまで、staleTime 以内でも古いとみなす"; "client.get と client.set": "set の updater はデータのあるエントリにだけ当てる". Decision by nkfr26 (GitHub nkfr26), 2026-12-10: received data clears an earlier invalidate as set does, as TanStack Query\'s hydrate replaces the whole state.',
+      'SPEC.md, "SSR": "同じエントリのデータがすでにあるときは、届いたデータの方が後に取得したものなら置き換え、そうでなければ届いたデータを捨てる", "データを置き換えたエントリを表示しているコンポーネントがなければ、届いた時点から gcTime を数え直す", "受け取ったまま一度も読まれないエントリは、受け取ってからクライアント全体の gcTime が過ぎると消す", "invalidate と、定義を渡した set は、範囲にかかわらず、受け取ったまま一度も読まれないエントリをすべて invalidate する" and "set は受け取ったエントリに値を書かずに invalidate する"; "キャッシュの変更の届け方": "実行中の Action があると、transition の中で届けた変更は、実行中の Action がすべて終わるまで画面に出ない"; "取得": "invalidate したデータは、新しいデータが入るまで、staleTime 以内でも古いとみなす"; "client.get と client.set": "set の updater はデータのあるエントリにだけ当てる". Decision by nkfr26 (GitHub nkfr26), 2026-12-10: received data clears an earlier invalidate as set does, as TanStack Query\'s hydrate replaces the whole state.',
     limits:
       "One clock: the data's time is the server's clock, compared with the browser's as it is, so a server clock that goes back makes data fetched later look older, and the browser keeps the data it already has. Only finite gcTime is exercised (gcTime: Infinity is not). Mounts happen at least 1 second after the last arrival, so the 1-second rule for failures does not apply. Reads use get(entry), not get(definition). The browser's own data comes from set, from a failed fetch and invalidate, and from one write among the scripts; that write is an invalidate of every entry or of one, or a set with an updater over the definition or one entry, a remove of one entry, or clear(), never an invalidate with a predicate or a set with a direct value. A mounted watch component is enabled only on an entry with a browser prior and no conflicting write except remove entry during a running Action (which starts a refetch while pinned).",
   },

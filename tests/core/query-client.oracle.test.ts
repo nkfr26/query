@@ -393,6 +393,11 @@ function model(history: History): Expected {
   let elapsed = 0;
   let clears = 0;
 
+  const cancelledCollections = new Map<
+    EntryKey,
+    { readonly dueAt: number; readonly by: "remove()" | "clear()" }
+  >();
+
   const ensure = (key: EntryKey): Entry => {
     const existing = entries.get(key);
 
@@ -484,12 +489,16 @@ function model(history: History): Expected {
     collect(entry);
   };
 
-  const drop = (key: EntryKey, settled: [number, string][]) => {
+  const drop = (key: EntryKey, settled: [number, string][], by: "remove()" | "clear()") => {
     const entry = entries.get(key);
 
     if (entry !== undefined) {
       if (entry.fetchIndex !== undefined) {
         endFetch(key, entry, "aborted", settled, true);
+      }
+
+      if (entry.dropAt !== undefined && !cancelledCollections.has(key)) {
+        cancelledCollections.set(key, { dueAt: entry.dropAt, by });
       }
 
       entries.delete(key);
@@ -715,7 +724,7 @@ function model(history: History): Expected {
     clears += 1;
 
     for (const key of entries.keys()) {
-      drop(key, settled);
+      drop(key, settled, "clear()");
     }
   };
 
@@ -772,6 +781,22 @@ function model(history: History): Expected {
 
     elapsed += step.ms;
 
+    for (const [key, earlier] of cancelledCollections) {
+      if (earlier.dueAt > elapsed) {
+        continue;
+      }
+
+      const current = entries.get(key);
+
+      if (current !== undefined && (current.dropAt === undefined || current.dropAt > elapsed)) {
+        reach.add(
+          `the collection that ${earlier.by} cancelled comes due after the entry is written again`
+        );
+      }
+
+      cancelledCollections.delete(key);
+    }
+
     // The garbage collector drops an entry that no fetch runs for, gcTime after it was last
     // written or fetched.
     for (const [key, entry] of entries) {
@@ -820,7 +845,7 @@ function model(history: History): Expected {
           reach.add("set then remove during a fetch");
         }
 
-        drop(step.id, settled);
+        drop(step.id, settled, "remove()");
         break;
       }
 
@@ -840,7 +865,7 @@ function model(history: History): Expected {
           reach.add("remove during a fetch");
         }
 
-        drop(step.id, settled);
+        drop(step.id, settled, "remove()");
         break;
       }
 
@@ -1405,6 +1430,8 @@ const STATES = [
   "server ignores definition gcTime",
   "server collects with finite client gcTime",
   "fetch defers gc",
+  "the collection that remove() cancelled comes due after the entry is written again",
+  "the collection that clear() cancelled comes due after the entry is written again",
   "the clock goes back",
 ] as const;
 
@@ -1740,6 +1767,34 @@ const constructed = [
       );
     },
   },
+  ...(
+    [
+      ["remove()", { kind: "remove", id: "detail/0" }],
+      ["clear()", { kind: "clear" }],
+    ] as const
+  ).map(([by, dropAction]) => {
+    return {
+      name: `an entry written again after ${by} outlives the collection that ${by} cancelled`,
+      enters: [
+        `the collection that ${by} cancelled comes due after the entry is written again`,
+        "collected exactly at gcTime",
+      ],
+      build: (history: History): History => {
+        return base(
+          history,
+          [
+            { kind: "set", id: "detail/0", form: "value" },
+            { kind: "advance", ms: 999 },
+            dropAction,
+            { kind: "set", id: "detail/0", form: "value" },
+            { kind: "advance", ms: 1 },
+            { kind: "advance", ms: 999 },
+          ],
+          { environment: "browser", clientGcTime: 1000, definitionGcTime: "absent" }
+        );
+      },
+    };
+  }),
 ] as const;
 
 function historiesFor() {

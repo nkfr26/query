@@ -74,6 +74,7 @@ import { QueryProvider, useQueryClient } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
+import { isolateReact } from "../support/isolate-react.ts";
 
 type Source = "function a" | "function b" | "instance";
 
@@ -361,6 +362,7 @@ async function drive(
   history: History,
   observe: (checkpoint: string, value: unknown) => void
 ): Promise<void> {
+  const restoreReact = isolateReact();
   const listeners: Listener[] = [];
 
   const recordAdd = (
@@ -635,6 +637,7 @@ async function drive(
     windowAddSpy.mockRestore();
     windowRemoveSpy.mockRestore();
     instance.clear();
+    restoreReact();
   }
 }
 

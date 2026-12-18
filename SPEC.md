@@ -980,6 +980,7 @@ todoQueries                       ← 根 (名前空間)
 - `useQuery` と `useQueries` に届く変更は次の規則で扱う
   - データが変わったときだけ `startTransition` の中で届ける。構造共有で `data` が前と同じオブジェクトのままの書き込み、データがある状態での再取得の失敗、取得の開始、`remove` では通知しない
   - `client.clear()` でデータを消したことだけは transition の外で届ける。transition の中で届けると、React は再取得が終わるまで消す前の内容を表示し続けるため、消したデータを残さないようすぐに suspend させる
+    - 消したエントリへ `clear()` と同じ microtask の間に書いた値も、消したことと一緒に transition の外で届く
 - `useIsFetching` は対象スコープに取得中のエントリがあるかどうか (`boolean`) を購読し、次の規則で扱う
   - 取得が始まって `false` から `true` に変わるときと、`client.clear()` で実行中の取得が中断されて `false` に変わるときは、transition の外で届ける。Action の実行中でも取得中であることをすぐ示し、`clear()` の後には取得中の表示を残さないため
   - 通常の取得の終了 (取得の完了、`set` や `remove` による中断) で `true` から `false` に変わるときは、`startTransition` の中で届ける。新しいデータの表示や Action の完了と同じ描画で取得中の表示を消すため

@@ -49,7 +49,8 @@ The laws, from SPEC.md, "ミューテーション", "ミューテーションの
   invalidations fall back to the default invalidate (skipping `invalidates`); when `invalidates`
   throws, invalidations fall back to the default invalidate; when `awaits` throws, every started
   refetch is awaited ("updates、関数で書いた invalidates | ミューテーションは成功のまま、既定の
-  invalidate (すべて) に戻す"; "関数で書いた awaits | 始めた再取得をすべて待つ").
+  invalidate (すべて) に戻す"; "関数で書いた awaits | ミューテーションは成功のまま、始めた再取得を
+  すべて待つ").
 
 How the oracle knows: the model steps the call through `fn`'s settling, the server's answers, and
 `clear()`, and predicts after each step (and right after `fn` settles if the history did not settle

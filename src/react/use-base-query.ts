@@ -5,11 +5,12 @@ import {
   useEffectEvent,
   useLayoutEffect,
   useOptimistic,
+  useRef,
   useState,
   useSyncExternalStore,
   useTransition,
 } from "react";
-import type { Dispatch, SetStateAction, TransitionStartFunction } from "react";
+import type { Dispatch, RefObject, SetStateAction, TransitionStartFunction } from "react";
 
 import type { Prediction } from "../core/optimistic.ts";
 import type { QueryClient, QueryClientInternals } from "../core/query-client.ts";
@@ -125,7 +126,7 @@ function predicted(
 
 const fulfilled: Promise<void> =
   /* @__PURE__ */
-  Object.assign(Promise.resolve(), { status: "fulfilled", value: undefined });
+  Object.assign(Promise.resolve(), { status: "fulfilled" });
 
 function keyOf(entry: QueryEntry): string {
   return entry[ENTRY].key;
@@ -176,10 +177,12 @@ function hasData(snapshot: Snapshot<unknown>): snapshot is DataSnapshot {
   return snapshot.settled.kind === "data";
 }
 
+function identityOf(snapshot: Snapshot<unknown>): unknown {
+  return hasData(snapshot) ? snapshot.settled.data : snapshot.settled;
+}
+
 function sameData(a: Snapshot<unknown>, b: Snapshot<unknown>): boolean {
-  return hasData(a) && hasData(b)
-    ? Object.is(a.settled.data, b.settled.data)
-    : a.settled === b.settled;
+  return Object.is(identityOf(a), identityOf(b));
 }
 
 function fetchOptimistic(
@@ -221,13 +224,18 @@ function deliverSnapshot(
   setState: Dispatch<SetStateAction<readonly Delivered[]>>,
   key: string,
   snapshot: Snapshot<unknown>,
-  urgent: boolean
+  urgent: boolean,
+  visible: boolean
 ): void {
   const update = (items: readonly Delivered[]): readonly Delivered[] => {
     let changed = false;
 
     const updated = items.map((item) => {
-      if (item.key !== key || sameData(item.snapshot, snapshot)) {
+      // React renders an update made while a Suspense boundary hides the component in a render of
+      // its own after the component shows again.
+      const readsCacheEitherWay = !visible && !hasData(item.snapshot) && !hasData(snapshot);
+
+      if (item.key !== key || sameData(item.snapshot, snapshot) || readsCacheEitherWay) {
         return item;
       }
 
@@ -239,7 +247,7 @@ function deliverSnapshot(
     return changed ? updated : items;
   };
 
-  if (urgent && !hasData(snapshot)) {
+  if (urgent) {
     setState(update);
   } else {
     startTransition(() => {
@@ -273,10 +281,29 @@ function reportFailures(failures: readonly Failure[]): void {
   }
 }
 
+function isFulfilled(promise: Promise<void> | undefined): promise is Promise<void> {
+  return promise !== undefined && "status" in promise && promise.status === "fulfilled";
+}
+
+// React renders a suspended component again with the promises it saw before, position by position:
+// when a position gets another promise, React warns and uses the old one.
+function trackUsedThenable(
+  thenableState: Promise<void>[],
+  position: number,
+  next: Promise<void>
+): PromiseLike<void> {
+  const previous = thenableState[position];
+  const promise = isFulfilled(previous) ? previous : next;
+  thenableState[position] = promise;
+
+  return promise;
+}
+
 function useRendered(
   entries: readonly QueryEntry[],
   state: readonly Delivered[],
-  { read, fetch }: QueryClientInternals
+  { read, fetch }: QueryClientInternals,
+  thenableState: RefObject<Promise<void>[]>
 ): Rendered[] {
   const delivered = entries.map((entry, index) => {
     const item = state[index];
@@ -295,6 +322,7 @@ function useRendered(
   });
 
   const rendered: Rendered[] = [];
+  let position = 0;
 
   for (const [index, entry] of entries.entries()) {
     // Starting the fetches above runs each fn up to its first await, which can write this entry.
@@ -302,13 +330,17 @@ function useRendered(
     let snapshot = hasData(cached) ? (delivered[index] ?? cached) : cached;
 
     // When React renders a suspended mount again, `use` is where it starts to create the hooks that
-    // the suspended render did not reach, so each entry calls it, also with data. React gives `use`
-    // the promises it saw before, so it can return for a fetch whose data the cache lost since.
-    use(hasData(snapshot) ? fulfilled : fetchOptimistic(entry, snapshot, fetch).promise);
+    // the suspended render did not reach, so each entry calls it, also with data.
+    for (;;) {
+      const next = hasData(snapshot) ? fulfilled : fetchOptimistic(entry, snapshot, fetch).promise;
+      use(trackUsedThenable(thenableState.current, position, next));
+      position += 1;
 
-    while (!hasData(snapshot)) {
+      if (hasData(snapshot)) {
+        break;
+      }
+
       snapshot = read(entry);
-      use(hasData(snapshot) ? fulfilled : fetchOptimistic(entry, snapshot, fetch).promise);
     }
 
     rendered.push({ entry, key: keyOf(entry), snapshot });
@@ -356,8 +388,11 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     });
   });
 
-  const rendered = useRendered(entries, state, client[INTERNAL]);
+  const thenableState = useRef<Promise<void>[]>([]);
+
+  const rendered = useRendered(entries, state, client[INTERNAL], thenableState);
   usePresent(entries, read);
+  const visible = useRef(false);
 
   const keyList = rendered
     .map(({ key }) => {
@@ -375,7 +410,7 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     const unobserves = rendered.map(({ entry, key }, index) => {
       return observe(entry, {
         deliver: (snapshot, urgent) => {
-          deliverSnapshot(setState, key, snapshot, urgent);
+          deliverSnapshot(setState, key, snapshot, urgent, visible.current);
         },
         receive: (prediction) => {
           // React keeps an optimistic update made while the component suspends, and commits it
@@ -462,11 +497,15 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     }
   });
 
-  // React runs layout effects again, but not passive ones, when a Suspense boundary shows its
-  // content again, so a component that waited in the fallback takes the updaters the client still
-  // holds.
+  // React cleans up layout effects, but not passive ones, when a Suspense boundary hides its content,
+  // and runs them again when it shows the content again.
   useLayoutEffect(() => {
+    visible.current = true;
     receiveHeld();
+
+    return () => {
+      visible.current = false;
+    };
   }, []);
 
   const generation = clears();
@@ -485,7 +524,7 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     return createResult(item.snapshot, item.prediction.value, nextPages.get(item.key));
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     reportFailures(failures);
   });
 

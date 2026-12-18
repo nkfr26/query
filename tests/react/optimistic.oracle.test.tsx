@@ -56,8 +56,8 @@ The laws, from SPEC.md, "楽観的更新", "ミューテーション", and "再�
   changes by `Object.is`, when it shows again after its fallback, when it receives an updater that
   leaves its data as it was, when every Action ends after such an updater or a change of its data,
   or when it renders for a reason of its own ("構造共有の結果が前の data と同じオブジェクト
-  (Object.is) であれば…通知しない"; "Action の実行中に、data が変わってから元に戻ったコンポーネン
-  ト…Action が終わるときに state が変わり、描画する").
+  (Object.is) であれば…通知しない"; "Action の実行中に data が変わってから元と同じ中身に戻ったコン
+  ポーネントは、Action が終わるときに描画する").
 
 How the oracle knows: the model steps the cache, the mutations, the components, and the Action
 through each action, and predicts what each component shows, how many times `fn` was asked for each
@@ -112,6 +112,7 @@ import {
 import type { MutationResult, QueryClient, QueryEntry, QueryResult } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
+import { isolateReact } from "../support/isolate-react.ts";
 
 type Input = 1 | 2;
 
@@ -142,8 +143,10 @@ interface MutateStep {
   readonly optimistic: OptimisticKind;
   // "transition": mutate in useTransition's startTransition; "direct": mutate outside any
   // transition; "action": useMutation's action through useActionState, which runs one at a time
-  // and always uses definition 0.
-  readonly via: "transition" | "direct" | "action";
+  // and always uses definition 0; "mounting": the step mounts the first unmounted slot, and a
+  // layout effect of that commit, after the slot's own, calls mutate outside any transition before
+  // the slot subscribes ("direct" when both slots are mounted).
+  readonly via: "transition" | "direct" | "action" | "mounting";
 }
 
 type Action =
@@ -190,7 +193,12 @@ const mutate: fc.Arbitrary<MutateStep> = fc.record({
     "throwing optimistic",
     "none"
   ),
-  via: fc.constantFrom("transition" as const, "direct" as const, "action" as const),
+  via: fc.constantFrom(
+    "transition" as const,
+    "direct" as const,
+    "action" as const,
+    "mounting" as const
+  ),
 });
 
 const action: fc.Arbitrary<Action> = fc.oneof(
@@ -285,6 +293,9 @@ interface Step {
   readonly reports: readonly string[] | undefined;
   readonly action: boolean;
   readonly catchUp: readonly number[];
+  // In a "mounting" step, the slot it mounts and what that slot's commits owe until its mutation
+  // starts in their layout effect.
+  readonly mounting: { readonly slot: number; readonly view: View | undefined } | undefined;
 }
 
 interface Expected {
@@ -407,6 +418,7 @@ function model(history: History): Expected {
   });
 
   let catchUp: number[] = [];
+  let mounting: Step["mounting"];
 
   const itemOf = (id: Input): Item => {
     return { id, value: server.get(id) ?? 0 };
@@ -1000,8 +1012,10 @@ function model(history: History): Expected {
       reports: cleared || recovered ? undefined : [...reports],
       action: windowOpen(),
       catchUp,
+      mounting,
     });
     catchUp = [];
+    mounting = undefined;
   };
 
   setData(1, itemOf(1));
@@ -1037,7 +1051,7 @@ function model(history: History): Expected {
       holding: false,
       keys: "all",
       awaiting: new Map(),
-      opened: step.via !== "direct",
+      opened: step.via === "transition" || step.via === "action",
       reported: false,
     };
 
@@ -1051,6 +1065,33 @@ function model(history: History): Expected {
       reach.add("an action waits for the one before it");
     } else {
       start(mutation);
+    }
+  };
+
+  const callMutationStep = (step: MutateStep) => {
+    const mounted =
+      step.via === "mounting"
+        ? slots.find((slot) => {
+            return !slot.mounted;
+          })
+        : undefined;
+
+    if (mounted !== undefined) {
+      toggle(mounted);
+      mounting = { slot: mounted.index, view: viewOf(mounted) };
+    }
+
+    callMutation(step);
+    const mutation = mutations.at(-1);
+
+    if (
+      mounted?.observing === true &&
+      mutation !== undefined &&
+      mounted.inputs.some((id) => {
+        return holds(mutation, id);
+      })
+    ) {
+      reach.add("a mutation starts in the commit that mounts a component it predicts");
     }
   };
 
@@ -1210,7 +1251,7 @@ function model(history: History): Expected {
   for (const step of history.actions) {
     switch (step.kind) {
       case "mutate": {
-        callMutation(step);
+        callMutationStep(step);
         break;
       }
 
@@ -1405,6 +1446,20 @@ function Escalated({
 }): ReactNode {
   useLayoutEffect(() => {
     recorder.escalated(error);
+  });
+
+  return null;
+}
+
+interface CallRef {
+  current: (() => void) | undefined;
+}
+
+function LayoutCall({ callRef }: { readonly callRef: CallRef }): ReactNode {
+  useLayoutEffect(() => {
+    const call = callRef.current;
+    callRef.current = undefined;
+    call?.();
   });
 
   return null;
@@ -1668,6 +1723,8 @@ async function render(
     </ErrorBoundary>
   );
 
+  const layoutCall: CallRef = { current: undefined };
+
   const tree = () => {
     const app = (
       <QueryProvider client={client}>
@@ -1684,6 +1741,7 @@ async function render(
           ) : null;
         })}
         {caller}
+        <LayoutCall callRef={layoutCall} />
       </QueryProvider>
     );
 
@@ -1789,14 +1847,28 @@ async function render(
         }
       };
 
+      const mounting =
+        step.via === "mounting"
+          ? [0, 1].find((slot) => {
+              return mounted[slot] !== true;
+            })
+          : undefined;
+
       if (step.via === "action") {
         handle.startTransition(() => {
           handle.dispatch(call);
         });
       } else if (step.via === "transition") {
         handle.startTransition(run);
-      } else {
+      } else if (mounting === undefined) {
         void run();
+      } else {
+        mounted[mounting] = true;
+        layoutCall.current = () => {
+          void run();
+        };
+
+        created.render(tree());
       }
     };
 
@@ -1962,6 +2034,7 @@ async function drive(
   observe: (checkpoint: string, value: unknown) => void
 ): Promise<void> {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const restoreReact = isolateReact();
   const reports: unknown[] = [];
   vi.stubGlobal("reportError", (reported: unknown) => {
     reports.push(reported);
@@ -1972,6 +2045,7 @@ async function drive(
   } catch (error) {
     observe("crash", String(error));
   } finally {
+    restoreReact();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }
@@ -2024,7 +2098,9 @@ function where(index: number): string {
   return index === 0 ? "after the first render" : `after action ${index - 1}`;
 }
 
-// While an Action runs through a whole step, every commit of a component shows what it owes.
+// While an Action runs through a whole step, every commit of a component shows what it owes. The
+// slot a "mounting" step mounts owes what it showed at its mount until a commit shows what it owes
+// after the step.
 function checkCommits(
   law: string,
   actual: readonly ObservedStep[],
@@ -2035,7 +2111,22 @@ function checkCommits(
       continue;
     }
 
+    let atMount = owed.mounting;
+
     for (const commit of actual[index]?.commits ?? []) {
+      const mountView = atMount?.slot === commit.slot ? atMount.view : undefined;
+
+      if (
+        mountView?.status === "shown" &&
+        differs("step", law, commit.results, mountView.results, "") === undefined
+      ) {
+        continue;
+      }
+
+      if (atMount?.slot === commit.slot) {
+        atMount = undefined;
+      }
+
       const view = owed.views[commit.slot];
 
       if (view?.status === "shown" && view.results !== undefined) {
@@ -2331,6 +2422,7 @@ const STATES = [
   "updates removes an observed empty entry",
   "a mutation starts while a component it predicts waits for data",
   "a mutation a component received ends while another Action runs",
+  "a mutation starts in the commit that mounts a component it predicts",
 ] as const;
 
 const slot = (overrides: Partial<SlotConfig> = {}): SlotConfig => {
@@ -2365,6 +2457,50 @@ const answer = (id: Input, result: "data" | "failure" = "data"): Action => {
 };
 
 const constructed = [
+  {
+    name: "a mutation starts in a layout effect of the commit that mounts a component it predicts",
+    enters: ["a mutation starts in the commit that mounts a component it predicts"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot({ mounted: false }), slot({ input: 2 })],
+        actions: [mutateStep({ via: "mounting" }), succeed, answer(1)],
+      };
+    },
+  },
+  {
+    name: "a mutation starts in the commit that mounts a component during another mutation's Action",
+    enters: [
+      "a mutation starts in the commit that mounts a component it predicts",
+      "a component receives updaters as it mounts",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot({ mounted: false }), slot({ mounted: false })],
+        actions: [mutateStep(), mutateStep({ via: "mounting" })],
+      };
+    },
+  },
+  {
+    name: "a component that mounts reports a throwing updater before a mutation starts in a layout effect of that commit",
+    enters: [
+      "a component receives updaters as it mounts",
+      "an updater throws",
+      "optimistic throws",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot({ mounted: false }), slot()],
+        actions: [
+          { kind: "toggle", slot: 1 },
+          mutateStep({ optimistic: "throwing updater" }),
+          mutateStep({ optimistic: "throwing optimistic", via: "mounting" }),
+        ],
+      };
+    },
+  },
   {
     name: "two mutations predict one entry, and the later one fails first",
     enters: [
@@ -2816,6 +2952,19 @@ oracleProperty({
   check: compareViews(PREDICTED, true),
   calibrations: [
     {
+      name: "a mounted component commits its mount's data again after the later updater",
+      law: PREDICTED,
+      history: {
+        constructed:
+          "a mutation starts in the commit that mounts a component during another mutation's Action",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 2, (value) => {
+          return { ...value, commits: [...value.commits, ...value.commits.slice(0, 1)] };
+        });
+      },
+    },
+    {
       name: "the later mutation's updater is applied first",
       law: PREDICTED,
       history: { constructed: "two mutations predict one entry, and the later one fails first" },
@@ -3005,7 +3154,7 @@ oracleProperty({
     statement:
       "For every history, a useQuery/useQueries component commits a new render only when data or confirmed changes by Object.is, when it shows again after its fallback, when it receives an updater that leaves its data as it was, when every Action ends after such an updater or a change of its data, or when it renders for a reason of its own.",
     authority:
-      'SPEC.md, "再描画を減らす仕組み": "構造共有の結果が前の data と同じオブジェクト (Object.is) であれば、クライアントは useQuery と useQueries の購読者へ通知しない", "Action の実行中に、data が変わってから元に戻ったコンポーネント。React は Action が止めた更新を Action の終わりにまとめて当てるので、Action が終わるときに state が変わり、描画する"; "楽観的更新": "楽観的な値は、ミューテーションが終わるまで useQuery の中の useOptimistic で持つ".',
+      'SPEC.md, "再描画を減らす仕組み": "構造共有の結果が前の data と同じオブジェクト (Object.is) であれば、クライアントは useQuery と useQueries の購読者へ通知しない", "React は Action が止めた更新を Action の終わりにまとめて当てるので、Action の実行中に data が変わってから元と同じ中身に戻ったコンポーネントは、Action が終わるときに描画する"; "楽観的更新": "楽観的な値は、ミューテーションが終わるまで useQuery の中の useOptimistic で持つ".',
     limits:
       "Renders are observed through commits, so a render React discards without committing is not observed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; after clear() or after a mutation escalates while an Action runs, affected components are not checked until the Action ends.",
   },

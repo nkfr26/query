@@ -222,11 +222,6 @@
       "note": "src/core/query-client.ts:292 return-value. setData: the empty list for undefined data reaches only define-mutation's `written`, through the flatMap in set; undefined becomes one element there, and `written` is only asked about string keys"
     },
     {
-      "review_key": "e29d010729a09dfc",
-      "verdict": "equivalent",
-      "note": "src/core/query-client.ts:613 relational-operator. observeFetching: when the observer already shows the current value nothing is delivered; a record that is not urgent only lets a later urgent notice deliver the same value again, and React discards that render without committing (delivery/renders limits)"
-    },
-    {
       "review_key": "adf8a5ec54cc4600",
       "verdict": "equivalent",
       "note": "src/react/use-is-fetching.ts:27 string-literal. scopedOf: the idle token is compared by identity only; its description is never read"
