@@ -81,7 +81,7 @@ invalidate は `settled` に `invalidated: true` を付ける。印を消すの�
 
 ### C7、C8 受け取ったまま読まれていないデータ
 
-invalidate (`invalidateQueries`) と、定義を渡した `set` は、`invalidateReceived` で受け取ったデータのすべてに印を付ける。`get` と `set` が記録を集める `findAll` は、定義を渡されると `queries` だけを見るので、受け取ったデータを返さない。エントリを渡されたときは `takeHydrationValue` で記録に移してから扱う。範囲の中の記録でも、`removed` の付いたものは `invalidateQueries` が分類の前に飛ばすので、印を付けない。範囲の外の記録は分類の関数に渡らない。
+invalidate (`invalidateQueries`) と、定義を渡した `set` は、`hydration` フックの `invalidate_` で受け取ったデータのすべてに印を付ける。`get` と `set` が記録を集める `findAll` は、定義を渡されると `queries` だけを見るので、受け取ったデータを返さない。エントリを渡されたときは `takeHydrationValue` で記録に移してから扱う。範囲の中の記録でも、`removed` の付いたものは `invalidateQueries` が分類の前に飛ばすので、印を付けない。範囲の外の記録は分類の関数に渡らない。
 
 ### C9 `invalidate()` の promise
 
@@ -125,7 +125,7 @@ invalidate (`invalidateQueries`) と、定義を渡した `set` は、`invalidat
 
 ### N2 データ経路の通知条件
 
-データ経路 (`notifyData`) を呼ぶのは `setData`、`hydrate` (既存の記録を更新するとき)、`run` (データのない記録の取得が失敗したとき)、`clear()` の4か所だけ。`setData` と `hydrate` は前のデータがないか `!Object.is(previous, next)` のときだけ `notifyData(query, false)` を呼び、`run` は失敗時に `current.kind !== "data"` のときだけ `notifyData(query, false)` を呼ぶ。`clear()` はデータを空にして `notifyData(query, true)` を呼ぶ。`startFetch`、`run` の失敗 (データをすでに持つ記録)、`remove` は `notifyData` を呼ばず、取得状態の変化があるときだけ取得状態経路 (`notifyFetching`) を呼ぶ。
+データ経路 (`notifyData`) を呼ぶのは `setData`、`hydrate` (既存の記録を更新するとき)、`run` (データのない記録の取得が失敗したとき)、`clear()` の4か所だけ。`setData` と `hydrate` は前のデータがないか `!Object.is(previous, next)` のときだけ `notifyData(query, false)` を呼び、`run` は失敗時にデータを持たないとき (`current.kind_ !== SETTLED_DATA`) だけ `notifyData(query, false)` を呼ぶ。`clear()` はデータを空にして `notifyData(query, true)` を呼ぶ。`startFetch`、`run` の失敗 (データをすでに持つ記録)、`remove` は `notifyData` を呼ばず、取得状態の変化があるときだけ取得状態経路 (`src/core/fetching.ts`) を呼ぶ。
 
 ### R1 古さ
 

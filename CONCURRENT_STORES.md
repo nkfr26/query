@@ -10,15 +10,15 @@ React が外部のストアを並行機能に対応させる API を出したと
 
 キャッシュ本体 (`src/core/query-client.ts`) は `createNotifier` (`src/core/notify.ts`) を通して次の microtask で各購読先へ通知を届ける。同じ microtask 内の複数回の通知は通知先ごとに 1 回にまとまり、1 回でも `urgent: true` が含まれれば `urgent: true` で届く (`INVARIANTS.md` N1)。
 
-データ経路 (`notifyData`) はエントリのデータが変わったとき、データのない状態で取得に失敗したとき、または `clear()` でデータが消えたときだけデータ観測者 (`query.observers`) へ通知する (`INVARIANTS.md` N2)。`setData` と既存記録への `hydrate` は前のデータがないか、構造共有 (`replaceEqualDeep`) の結果が `!Object.is(previous, next)` のときだけ `urgent: false` で通知し、`run` はデータを持たない記録 (`current.kind !== "data"`) の取得が失敗したときだけ `urgent: false` で通知する。`clear()` は記録のデータを空にして `urgent: true` で通知する。`startFetch`、データ保持中の再取得失敗 (`run`)、`remove` はデータ参照が変わらないため通知しない。
+データ経路 (`notifyData`) はエントリのデータが変わったとき、データのない状態で取得に失敗したとき、または `clear()` でデータが消えたときだけデータ観測者 (`query.observers_`) へ通知する (`INVARIANTS.md` N2)。`setData` と既存記録への `hydrate` は前のデータがないか、構造共有 (`replaceEqualDeep`) の結果が `!Object.is(previous, next)` のときだけ `urgent: false` で通知し、`run` はデータを持たない記録 (`current.kind_ !== SETTLED_DATA`) の取得が失敗したときだけ `urgent: false` で通知する。`clear()` は記録のデータを空にして `urgent: true` で通知する。`startFetch`、データ保持中の再取得失敗 (`run`)、`remove` はデータ参照が変わらないため通知しない。
 
-取得状態経路 (`notifyFetching`) は `useIsFetching(scope?)` が登録する受動的な観測者 (`fetchingObservers`) へ通知する。`startFetch` で記録の取得状態が `false -> true` になったときと `clear()` で取得を中断したときは対象スコープに一致する観測者へ `urgent: true` で通知し、取得の終了 (`run`) や書き込み (`setData`)・削除 (`remove`) による中断で `true -> false` になったときは `urgent: false` で通知する。配送時に最新の `isFetching(scope)` を計算して渡すため、同じ microtask 内の往復 (`false -> true -> false`) は最新値 1 回にまとまる。観測者ごとに最後に届けた値と `urgent` を覚えておき、値が変わらない通知は届けない。ただし、前に `urgent: false` で届けた値は transition の中で待っていることがあるため、今回の通知が `urgent: true` なら同じ値でも届ける。
+取得状態経路 (`src/core/fetching.ts`) は `useIsFetching(scope?)` が登録する受動的な観測者 (`observers`) へ通知する。`startFetch` で記録の取得状態が `false -> true` になったときと `clear()` で取得を中断したときは対象スコープに一致する観測者へ `urgent: true` で通知し、取得の終了 (`run`) や書き込み (`setData`)・削除 (`remove`) による中断で `true -> false` になったときは `urgent: false` で通知する。配送時に最新の `isFetching(scope)` を計算して渡すため、同じ microtask 内の往復 (`false -> true -> false`) は最新値 1 回にまとまる。観測者ごとに最後に届けた値と `urgent` を覚えておき、値が変わらない通知は届けない。ただし、前に `urgent: false` で届けた値は transition の中で待っていることがあるため、今回の通知が `urgent: true` なら同じ値でも届ける。
 
 ### React 配送層 (`src/react/`)
 
 React 配送層は安定版 React 19 上で動き、2 つの経路をそれぞれのフックで受け取る。
 
-データ経路 (`src/react/use-base-query.ts`) は `useQuery` と `useQueries` が使う。エントリのスナップショットを `useState` に持ち、`urgent: false` は `startTransition` の中で、`urgent: true` (`clear()`) は `startTransition` の外で書き込む。返り値は `{ data, confirmed }` (無限スクロールでは `fetchNextPage` と `hasNextPage` を含む) の不変なプレーンオブジェクトであり、getter によるプロパティ追跡や `select` は持たない。transition の待機中に `client.remove` や `client.clear` でデータ記録が消えたことをコミット前に検出するため、`usePresent` だけ購読なしの `useSyncExternalStore` を使う。React が Suspense の中身の表示を遅らせたコミットでは、この検出は働かない (`SPEC.md`「キャッシュの変更の届け方」)。楽観的更新は `useOptimistic` と `QueryClient` の `hold` / `release` / `held` で構成する。
+データ経路 (`src/react/use-base-query.ts`) は `useQuery` と `useQueries` が使う。エントリのスナップショットを `useState` に持ち、`urgent: false` は `startTransition` の中で、`urgent: true` (`clear()`) は `startTransition` の外で書き込む。返り値は `{ data, confirmed }` (無限スクロールでは `fetchNextPage` と `hasNextPage` を含む) の不変なプレーンオブジェクトであり、getter によるプロパティ追跡や `select` は持たない。transition の待機中に `client.remove` や `client.clear` でデータ記録が消えたことをコミット前に検出するため、`usePresent` だけ購読なしの `useSyncExternalStore` を使う。React が Suspense の中身の表示を遅らせたコミットでは、この検出は働かない (`SPEC.md`「キャッシュの変更の届け方」)。楽観的更新は `useOptimistic` と `src/core/optimistic.ts` の `hold` / `held_` で構成する。
 
 取得状態経路 (`src/react/use-is-fetching.ts`) は `useIsFetching(scope?)` が使う。スコープとクライアントを1つの `useState` に持ち、届いた取得状態はスコープごとに作るトークン (`idle` と `active`) として別の `useState` に持つ。React は描画の中で書いた state を、Action が止めた更新が同じフックにないときだけ残すので、スコープの切り替えは取得状態と別の state にしている。`urgent: true` (`true` への変化と `clear()`) は `startTransition` の外で、通常の `false` への変化は `startTransition` の中で書き込む。これにより、取得開始のインジケータは即座に表示され、取得完了による消去は新しいデータのコミットと揃う。受動的な購読であり、suspend、取得の開始、GC の抑止は行わない。
 
@@ -102,6 +102,6 @@ PR `#38728` のストアでは、描画が読む値はその描画の lane で�
 
 - 仕様: `SPEC.md` (「キャッシュの変更の届け方」「再描画を減らす仕組み」「React Compiler」「クエリのエラー」)
 - 不変条件: `INVARIANTS.md` (C2、N1、N2、U1〜U4)
-- コア通知: `src/core/query.ts`、`src/core/query-client.ts`、`src/core/notify.ts`
+- コア通知: `src/core/query.ts`、`src/core/query-client.ts`、`src/core/fetching.ts`、`src/core/notify.ts`
 - React 配送層: `src/react/use-base-query.ts`、`src/react/use-is-fetching.ts`
 - 配送テスト: `tests/react/delivery.oracle.test.tsx`、`tests/react/delivery.property.test.tsx`、`tests/react/delivery.test.tsx`
