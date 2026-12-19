@@ -78,10 +78,10 @@ function isAsciiLetter(byte: number): boolean {
 }
 
 export interface HtmlPosition {
-  readonly toSafePoint: (bytes: Uint8Array, start: number) => number | undefined;
-  readonly read: (bytes: Uint8Array, start: number) => void;
-  readonly headCloseOffset: () => number | undefined;
-  readonly firstSafeOffset: () => number | undefined;
+  readonly toSafePoint_: (bytes: Uint8Array, start: number) => number | undefined;
+  readonly read_: (bytes: Uint8Array, start: number) => void;
+  readonly headCloseOffset_: () => number | undefined;
+  readonly firstSafeOffset_: () => number | undefined;
 }
 
 export function trackHtml(): HtmlPosition {
@@ -97,7 +97,7 @@ export function trackHtml(): HtmlPosition {
   let rawTextEndTag = "";
   let rawTextEndMatched = 0;
   let templates = 0;
-  const foreign: { readonly name: string; readonly html: boolean }[] = [];
+  const foreign: { readonly tagName_: string; readonly html_: boolean }[] = [];
   let headCloseOffset: number | undefined;
   let decided = false;
   // In a document's prologue, a script would open the head early.
@@ -130,12 +130,12 @@ export function trackHtml(): HtmlPosition {
     const open = endsRawText
       ? -1
       : foreign.findLastIndex((element) => {
-          return element.name === tagName;
+          return element.tagName_ === tagName;
         });
 
     if (open !== -1) {
       foreign.length = open;
-    } else if (tagName === "template" && templates > 0 && foreign.at(-1)?.html !== false) {
+    } else if (tagName === "template" && templates > 0 && foreign.at(-1)?.html_ !== false) {
       templates -= 1;
     }
   }
@@ -150,11 +150,11 @@ export function trackHtml(): HtmlPosition {
     const around = foreign.at(-1);
     const opensForeign = INTEGRATION_POINTS.has(tagName) && !selfClosing;
 
-    if (around !== undefined && !around.html) {
-      const html = !selfClosing && INTEGRATION_POINTS.get(around.name)?.has(tagName) === true;
+    if (around !== undefined && !around.html_) {
+      const html = !selfClosing && INTEGRATION_POINTS.get(around.tagName_)?.has(tagName) === true;
 
       if (html || opensForeign) {
-        foreign.push({ name: tagName, html });
+        foreign.push({ tagName_: tagName, html_: html });
       }
     } else if (tagName === "plaintext") {
       state = PLAINTEXT;
@@ -165,7 +165,7 @@ export function trackHtml(): HtmlPosition {
     } else if (tagName === "template") {
       templates += 1;
     } else if (opensForeign) {
-      foreign.push({ name: tagName, html: false });
+      foreign.push({ tagName_: tagName, html_: false });
     }
   }
 
@@ -360,16 +360,16 @@ export function trackHtml(): HtmlPosition {
   }
 
   return {
-    toSafePoint: (bytes, start) => {
+    toSafePoint_: (bytes, start) => {
       return readUntil(bytes, start, true);
     },
-    read: (bytes, start) => {
+    read_: (bytes, start) => {
       readUntil(bytes, start, false);
     },
-    headCloseOffset: () => {
+    headCloseOffset_: () => {
       return headCloseOffset;
     },
-    firstSafeOffset: () => {
+    firstSafeOffset_: () => {
       return firstSafeOffset;
     },
   };

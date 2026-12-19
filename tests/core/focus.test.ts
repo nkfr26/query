@@ -17,10 +17,10 @@ function showStaleEntry() {
   const labelQueries = defineQueries("labels", { list: fn });
   const client = createTestClient();
 
-  client[INTERNAL].observe(labelQueries.list(), {
-    deliver: vi.fn<() => void>(),
-    receive: vi.fn<() => void>(),
-    staleTime: () => {
+  client[INTERNAL].observe_(labelQueries.list(), {
+    onQueryUpdate_: vi.fn<() => void>(),
+    receive_: vi.fn<() => void>(),
+    staleTime_: () => {
       return 0;
     },
   });

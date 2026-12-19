@@ -19,7 +19,7 @@ const searchQueries = defineQueries("search", {
 });
 
 function keyOf(entry: QueryEntry): string {
-  return entry[ENTRY].key;
+  return entry[ENTRY].queryHash_;
 }
 
 describe("entry key", () => {

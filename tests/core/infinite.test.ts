@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { FETCH_NEXT_PAGE } from "../../src/core/query.ts";
 import { ENTRY, INTERNAL } from "../../src/core/types.ts";
 import { defineQueries, infinite } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
@@ -93,15 +94,15 @@ describe("infinite queries in the client", () => {
     const entry = queries.list("react");
 
     const fetchNextPage = async () => {
-      await entry[ENTRY].definition.behavior.fetchNextPage(client, entry);
+      await entry[ENTRY].definition_.behavior_.fetchNextPage_(client, entry);
     };
 
     await client.query(entry);
 
-    client[INTERNAL].observe(entry, {
-      deliver: vi.fn<() => void>(),
-      receive: vi.fn<() => void>(),
-      staleTime: () => {
+    client[INTERNAL].observe_(entry, {
+      onQueryUpdate_: vi.fn<() => void>(),
+      receive_: vi.fn<() => void>(),
+      staleTime_: () => {
         return 0;
       },
     });
@@ -153,12 +154,12 @@ describe("the behavior infinite gives a definition", () => {
   const firstPage = { pages: [{ items: ["react p0"], next: 1 }], pageParams: [0] };
 
   it("has no next page when the data holds no pages", () => {
-    expect(pagedDefinition()[INTERNAL].hasNextPage({ pages: [], pageParams: [] })).toBeFalsy();
+    expect(pagedDefinition()[INTERNAL].hasNextPage_({ pages: [], pageParams: [] })).toBeFalsy();
   });
 
   it("fetches the first page when asked for the next page without data", async () => {
     await expect(
-      pagedDefinition()[INTERNAL].fetch("react", contextOf(), undefined, "next-page")
+      pagedDefinition()[INTERNAL].fetch_("react", contextOf(), undefined, FETCH_NEXT_PAGE)
     ).resolves.toStrictEqual(firstPage);
   });
 });

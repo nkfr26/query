@@ -8,14 +8,14 @@ import { isNode, ownEntries, ownValue, parseJson, sameJson } from "../support/js
 
 function definitionNamed(namespace: string, name: string): DefinitionState {
   return {
-    namespace,
-    name,
-    fn: () => {
+    namespace_: namespace,
+    name_: name,
+    fn_: () => {
       return 0;
     },
-    staleTime: undefined,
-    gcTime: undefined,
-    behavior: undefined,
+    staleTime_: undefined,
+    gcTime_: undefined,
+    behavior_: undefined,
   };
 }
 

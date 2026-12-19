@@ -292,7 +292,7 @@ describe("what hydrate puts in the cache", () => {
 
     const browser = browserClient();
     hydrate(browser, structuredClone(dehydrate(server)));
-    await entry[ENTRY].definition.behavior.fetchNextPage(browser, entry);
+    await entry[ENTRY].definition_.behavior_.fetchNextPage_(browser, entry);
 
     expect(browser.get(entry)).toStrictEqual({
       pages: ["react page 0", "react page 1"],
@@ -323,10 +323,10 @@ describe("a client on the server", () => {
 
     const server = createTestClient();
 
-    const unobserve = server[INTERNAL].observe(queries.detail(3), {
-      deliver: vi.fn<() => void>(),
-      receive: vi.fn<() => void>(),
-      staleTime: () => {
+    const unobserve = server[INTERNAL].observe_(queries.detail(3), {
+      onQueryUpdate_: vi.fn<() => void>(),
+      receive_: vi.fn<() => void>(),
+      staleTime_: () => {
         return 0;
       },
     });

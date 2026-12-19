@@ -22,10 +22,13 @@ export interface InjectQueryDataOptions {
   readonly nonce?: string;
 }
 
+const PHASE_SHELL = 0;
+const PHASE_IN_FLUSH = 1;
+
 // React writes each flush as chunks in one macrotask, so a macrotask with no chunk ends a flush.
 type ApplicationPhase =
-  | { readonly kind: "shell"; readonly chunks: Uint8Array[] }
-  | { readonly kind: "inFlush" }
+  | { readonly kind_: typeof PHASE_SHELL; readonly chunks_: Uint8Array[] }
+  | { readonly kind_: typeof PHASE_IN_FLUSH }
   | undefined;
 
 // `<` in the data could close the script element.
@@ -83,7 +86,7 @@ export function injectQueryData(
       ? ""
       : ` nonce="${nonce.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`;
 
-  let applicationPhase: ApplicationPhase = { kind: "shell", chunks: [] };
+  let applicationPhase: ApplicationPhase = { kind_: PHASE_SHELL, chunks_: [] };
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function takeScript(): Uint8Array | undefined {
@@ -109,8 +112,8 @@ export function injectQueryData(
     chunks: Uint8Array[]
   ) {
     const bytes = concat(chunks);
-    html.read(bytes, 0);
-    const at = html.headCloseOffset() ?? html.firstSafeOffset();
+    html.read_(bytes, 0);
+    const at = html.headCloseOffset_() ?? html.firstSafeOffset_();
 
     if (at === undefined) {
       controller.enqueue(bytes);
@@ -124,13 +127,13 @@ export function injectQueryData(
     transform(chunk, controller) {
       clearTimeout(timer);
 
-      if (applicationPhase?.kind === "shell") {
-        const { chunks } = applicationPhase;
-        chunks.push(chunk);
+      if (applicationPhase?.kind_ === PHASE_SHELL) {
+        const { chunks_ } = applicationPhase;
+        chunks_.push(chunk);
 
         timer = setTimeout(() => {
           try {
-            emitShell(controller, chunks);
+            emitShell(controller, chunks_);
           } catch (error) {
             controller.error(error);
           }
@@ -141,18 +144,18 @@ export function injectQueryData(
         return;
       }
 
-      if (applicationPhase?.kind === "inFlush") {
-        html.read(chunk, 0);
+      if (applicationPhase?.kind_ === PHASE_IN_FLUSH) {
+        html.read_(chunk, 0);
         controller.enqueue(chunk);
       } else {
-        const at = html.toSafePoint(chunk, 0);
+        const at = html.toSafePoint_(chunk, 0);
 
         if (at === undefined) {
           controller.enqueue(chunk);
         } else {
-          html.read(chunk, at);
+          html.read_(chunk, at);
           enqueueAround(controller, chunk, at, takeScript());
-          applicationPhase = { kind: "inFlush" };
+          applicationPhase = { kind_: PHASE_IN_FLUSH };
         }
       }
 
@@ -163,8 +166,8 @@ export function injectQueryData(
     flush(controller) {
       clearTimeout(timer);
 
-      if (applicationPhase?.kind === "shell") {
-        emitShell(controller, applicationPhase.chunks);
+      if (applicationPhase?.kind_ === PHASE_SHELL) {
+        emitShell(controller, applicationPhase.chunks_);
       }
     },
     cancel() {

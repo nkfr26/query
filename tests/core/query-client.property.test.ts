@@ -26,10 +26,10 @@ function controlledFetches() {
 }
 
 function observe(client: QueryClient, entry: QueryEntry): () => void {
-  return client[INTERNAL].observe(entry, {
-    deliver: () => {},
-    receive: () => {},
-    staleTime: () => {
+  return client[INTERNAL].observe_(entry, {
+    onQueryUpdate_: () => {},
+    receive_: () => {},
+    staleTime_: () => {
       return 0;
     },
   });
@@ -49,7 +49,7 @@ const keepers: Record<Holder, (gcTime: number) => () => boolean> = {
     client.set(queries.detail(1), 1);
 
     return () => {
-      return client[INTERNAL].queries.has(queries.detail(1)[ENTRY].key);
+      return client[INTERNAL].queries_.has(queries.detail(1)[ENTRY].queryHash_);
     };
   },
   client: (gcTime) => {
@@ -59,7 +59,7 @@ const keepers: Record<Holder, (gcTime: number) => () => boolean> = {
     client.set(queries.detail(1), 1);
 
     return () => {
-      return client[INTERNAL].queries.has(queries.detail(1)[ENTRY].key);
+      return client[INTERNAL].queries_.has(queries.detail(1)[ENTRY].queryHash_);
     };
   },
   received: (gcTime) => {
@@ -67,7 +67,7 @@ const keepers: Record<Holder, (gcTime: number) => () => boolean> = {
     hydrate(client, [{ key: "received", data: 1, at: Date.now() }]);
 
     return () => {
-      return client[INTERNAL].received.has("received");
+      return client[INTERNAL].hooks_.hydration_?.received_.has("received") ?? false;
     };
   },
 };
@@ -366,7 +366,7 @@ const reactions = {
     void client.invalidate(entry);
   },
   fetch: (client: QueryClient, entry: QueryEntry) => {
-    client[INTERNAL].fetch(entry);
+    client[INTERNAL].fetch_(entry);
   },
 };
 
@@ -421,7 +421,7 @@ describe("a fetch that invalidate replaces, for any number of replacements", () 
           const unobserve = observe(client, entry);
 
           const first = watch(
-            client[INTERNAL].fetch(entry).promise.then(() => {
+            client[INTERNAL].fetch_(entry).promise_.then(() => {
               return last;
             }),
             undefined

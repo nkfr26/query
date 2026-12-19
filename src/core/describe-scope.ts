@@ -9,15 +9,15 @@ export interface ScopeDescription {
 
 export function describeScope(scope: QueryScope): ScopeDescription {
   if (ENTRY in scope) {
-    const { definition, input } = scope[ENTRY];
+    const { definition_, input_ } = scope[ENTRY];
 
-    return { namespace: definition.namespace, definition: definition.name, input };
+    return { namespace: definition_.namespace_, definition: definition_.name_, input: input_ };
   }
 
   if (DEFINITION in scope) {
-    const { namespace, name } = scope[DEFINITION];
+    const { namespace_, name_ } = scope[DEFINITION];
 
-    return { namespace, definition: name };
+    return { namespace: namespace_, definition: name_ };
   }
 
   return { namespace: scope[NAMESPACE] };

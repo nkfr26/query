@@ -17,9 +17,13 @@ type OnlyDefinitionOptions<D> = {
 };
 
 export function createEntry<T, I>(definition: DefinitionState<T, I>, input: I): QueryEntry<T, I> {
-  const entry = { [ENTRY]: { definition, input, key: hashKey(definition, input) } };
+  const entry = {
+    [ENTRY]: { definition_: definition, input_: input, queryHash_: hashKey(definition, input) },
+  };
 
-  return definition.staleTime === undefined ? entry : { ...entry, staleTime: definition.staleTime };
+  return definition.staleTime_ === undefined
+    ? entry
+    : { ...entry, staleTime: definition.staleTime_ };
 }
 
 function stateOf<T, I>(
@@ -30,12 +34,26 @@ function stateOf<T, I>(
   if (INTERNAL in input) {
     const { staleTime, gcTime, [INTERNAL]: behavior } = input;
 
-    return { namespace, name, staleTime, gcTime, fn: undefined, behavior };
+    return {
+      namespace_: namespace,
+      name_: name,
+      staleTime_: staleTime,
+      gcTime_: gcTime,
+      fn_: undefined,
+      behavior_: behavior,
+    };
   }
 
   const { fn, staleTime, gcTime }: DefinitionOptions<I, T> = "fn" in input ? input : { fn: input };
 
-  return { namespace, name, staleTime, gcTime, fn, behavior: undefined };
+  return {
+    namespace_: namespace,
+    name_: name,
+    staleTime_: staleTime,
+    gcTime_: gcTime,
+    fn_: fn,
+    behavior_: undefined,
+  };
 }
 
 function createDefinition<T, I>(

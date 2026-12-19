@@ -1,35 +1,40 @@
 import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { isStaleByTime } from "../../src/core/query.ts";
+import {
+  SETTLED_DATA,
+  SETTLED_EMPTY,
+  SETTLED_FAILED,
+  isStaleByTime,
+} from "../../src/core/query.ts";
 import type { Settled, Snapshot } from "../../src/core/query.ts";
 
 const AT = 1_000_000;
 
 const settledValues: fc.Arbitrary<Settled<number>> = fc.oneof(
-  fc.constant({ kind: "empty" } as const),
-  fc.constant({ kind: "failed", error: new Error("failed"), at: AT } as const),
-  fc.constant({ kind: "data", data: 1, at: AT } as const),
-  fc.constant({ kind: "data", data: 1, at: AT, invalidated: true } as const),
-  fc.constant({ kind: "data", data: 1, at: AT, removed: true } as const)
+  fc.constant({ kind_: SETTLED_EMPTY } as const),
+  fc.constant({ kind_: SETTLED_FAILED, error_: new Error("failed"), errorUpdatedAt_: AT } as const),
+  fc.constant({ kind_: SETTLED_DATA, data_: 1, dataUpdatedAt_: AT } as const),
+  fc.constant({ kind_: SETTLED_DATA, data_: 1, dataUpdatedAt_: AT, isInvalidated_: true } as const),
+  fc.constant({ kind_: SETTLED_DATA, data_: 1, dataUpdatedAt_: AT, removed_: true } as const)
 );
 
 const snapshots: fc.Arbitrary<Snapshot<number>> = fc.record({
-  settled: settledValues,
-  invalidated: fc.boolean(),
-  fetch: fc.constant(null),
+  settled_: settledValues,
+  isInvalidated_: fc.boolean(),
+  fetch_: fc.constant(null),
 });
 
 const failedSnapshot: Snapshot<number> = {
-  settled: { kind: "failed", error: new Error("failed"), at: AT },
-  invalidated: false,
-  fetch: null,
+  settled_: { kind_: SETTLED_FAILED, error_: new Error("failed"), errorUpdatedAt_: AT },
+  isInvalidated_: false,
+  fetch_: null,
 };
 
 const dataSnapshot: Snapshot<number> = {
-  settled: { kind: "data", data: 1, at: AT },
-  invalidated: false,
-  fetch: null,
+  settled_: { kind_: SETTLED_DATA, data_: 1, dataUpdatedAt_: AT },
+  isInvalidated_: false,
+  fetch_: null,
 };
 
 const staleTimes = fc.oneof(fc.integer({ min: 0, max: 10_000_000 }), fc.constant(Infinity));
@@ -40,18 +45,18 @@ function staleAt(snapshot: Snapshot<number>, staleTime: number, now: number): bo
   return isStaleByTime(snapshot, staleTime);
 }
 
-function isRemoved({ settled }: Snapshot<number>): boolean {
-  return settled.kind === "data" && settled.removed === true;
+function isRemoved({ settled_ }: Snapshot<number>): boolean {
+  return settled_.kind_ === SETTLED_DATA && settled_.removed_ === true;
 }
 
 function isMarked(snapshot: Snapshot<number>): boolean {
-  const { settled, invalidated } = snapshot;
+  const { settled_, isInvalidated_ } = snapshot;
 
   return (
     !isRemoved(snapshot) &&
-    (invalidated ||
-      settled.kind === "empty" ||
-      (settled.kind === "data" && settled.invalidated === true))
+    (isInvalidated_ ||
+      settled_.kind_ === SETTLED_EMPTY ||
+      (settled_.kind_ === SETTLED_DATA && settled_.isInvalidated_ === true))
   );
 }
 
@@ -102,7 +107,8 @@ describe("whether an entry is stale, for any state, staleTime, and time", () => 
         fc.integer({ min: 1000, max: 20_000_000 }),
         (snapshot, staleTime, elapsed) => {
           const due =
-            !isRemoved(snapshot) && (snapshot.settled.kind === "failed" || elapsed >= staleTime);
+            !isRemoved(snapshot) &&
+            (snapshot.settled_.kind_ === SETTLED_FAILED || elapsed >= staleTime);
 
           expect(staleAt(snapshot, staleTime, AT + elapsed)).toBe(isMarked(snapshot) || due);
         }

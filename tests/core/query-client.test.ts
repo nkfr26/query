@@ -2,7 +2,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vite-plus/test";
 
+import { observeFetching } from "../../src/core/fetching.ts";
+import { refetchStale } from "../../src/core/focus.ts";
 import { hydrate } from "../../src/core/hydration.ts";
+import { SETTLED_DATA, SETTLED_EMPTY } from "../../src/core/query.ts";
 import { ENTRY, INTERNAL } from "../../src/core/types.ts";
 import { defineMutation, defineQueries } from "../../src/index.ts";
 import type { QueryClient, QueryClientOptions, QueryEntry } from "../../src/index.ts";
@@ -51,16 +54,16 @@ function controlledFetches<T>() {
 function observe<T>(client: QueryClient, entry: QueryEntry<T>) {
   const notifications: { data: T | undefined; fetching: boolean; urgent: boolean }[] = [];
 
-  const unobserve = client[INTERNAL].observe(entry, {
-    deliver: ({ settled, fetch }, urgent) => {
+  const unobserve = client[INTERNAL].observe_(entry, {
+    onQueryUpdate_: ({ settled_, fetch_ }, urgent) => {
       notifications.push({
-        data: settled.kind === "data" ? settled.data : undefined,
-        fetching: fetch !== null,
+        data: settled_.kind_ === SETTLED_DATA ? settled_.data_ : undefined,
+        fetching: fetch_ !== null,
         urgent,
       });
     },
-    receive: vi.fn<() => void>(),
-    staleTime: () => {
+    receive_: vi.fn<() => void>(),
+    staleTime_: () => {
       return 0;
     },
   });
@@ -453,7 +456,9 @@ describe("client.remove", () => {
     const todoQueries = defineQueries("todos", { detail: { fn, staleTime: Infinity } });
     const client = createTestClient();
     client.set(todoQueries.detail(1), todo(1, "cached"));
-    hydrate(client, [{ key: todoQueries.detail(2)[ENTRY].key, data: todo(2), at: Date.now() }]);
+    hydrate(client, [
+      { key: todoQueries.detail(2)[ENTRY].queryHash_, data: todo(2), at: Date.now() },
+    ]);
 
     client.remove(todoQueries.detail(1));
     client.remove(todoQueries.detail(2));
@@ -481,7 +486,7 @@ describe("client.remove", () => {
 
     calls[0]?.resolve(todo(1, "deleted"));
     await client.invalidate();
-    client[INTERNAL].refetchStale();
+    refetchStale(client[INTERNAL]);
 
     await expect(client.query(todoQueries.detail(1))).resolves.toStrictEqual(todo(1));
     expect(fn).toHaveBeenCalledOnce();
@@ -496,7 +501,7 @@ describe("client.remove", () => {
     observe(client, todoQueries.detail(1));
 
     client.remove(todoQueries.detail(1));
-    client[INTERNAL].refetchStale();
+    refetchStale(client[INTERNAL]);
 
     expect(fn).not.toHaveBeenCalled();
   });
@@ -846,7 +851,7 @@ describe("gcTime", () => {
     vi.advanceTimersByTime(600);
 
     hydrate(client, [
-      { key: todoQueries.detail(1)[ENTRY].key, data: todo(1, "sent"), at: Date.now() },
+      { key: todoQueries.detail(1)[ENTRY].queryHash_, data: todo(1, "sent"), at: Date.now() },
     ]);
     vi.advanceTimersByTime(999);
     expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1, "sent"));
@@ -859,7 +864,7 @@ describe("gcTime", () => {
     vi.stubGlobal("window", {});
     const todoQueries = defineQueries("todos", { detail: { fn: fetchTodo, gcTime: 1000 } });
     const client = createTestClient({ queries: { gcTime: 5000 } });
-    const { key } = todoQueries.detail(1)[ENTRY];
+    const { queryHash_: key } = todoQueries.detail(1)[ENTRY];
 
     hydrate(client, [{ key, data: todo(1), at: Date.now() }]);
     expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
@@ -881,7 +886,7 @@ describe("notifications", () => {
     const { notifications } = observe(client, todoQueries.detail(1));
 
     hydrate(client, [
-      { key: todoQueries.detail(1)[ENTRY].key, data: todo(1, "sent"), at: Date.now() + 1 },
+      { key: todoQueries.detail(1)[ENTRY].queryHash_, data: todo(1, "sent"), at: Date.now() + 1 },
     ]);
     await Promise.resolve();
 
@@ -893,11 +898,11 @@ describe("notifications", () => {
   it("reads an entry with no data as empty, whether or not the cache holds it", () => {
     const todoQueries = defineQueries("todos", { detail: fetchTodo });
     const client = createTestClient();
-    const empty = { settled: { kind: "empty" }, invalidated: false, fetch: null };
+    const empty = { settled_: { kind_: SETTLED_EMPTY }, isInvalidated_: false, fetch_: null };
 
-    expect(client[INTERNAL].read(todoQueries.detail(1))).toStrictEqual(empty);
+    expect(client[INTERNAL].read_(todoQueries.detail(1))).toStrictEqual(empty);
     observe(client, todoQueries.detail(1));
-    expect(client[INTERNAL].read(todoQueries.detail(1))).toStrictEqual(empty);
+    expect(client[INTERNAL].read_(todoQueries.detail(1))).toStrictEqual(empty);
   });
 
   it("clear drops unshown entries from the cache and keeps shown ones", () => {
@@ -909,7 +914,9 @@ describe("notifications", () => {
 
     client.clear();
 
-    expect([...client[INTERNAL].queries.keys()]).toStrictEqual([todoQueries.detail(1)[ENTRY].key]);
+    expect([...client[INTERNAL].queries_.keys()]).toStrictEqual([
+      todoQueries.detail(1)[ENTRY].queryHash_,
+    ]);
   });
 
   it("keeps a shown entry empty and not invalidated after clear so it can fetch again", async () => {
@@ -921,13 +928,13 @@ describe("notifications", () => {
 
     client.clear();
 
-    expect(client[INTERNAL].read(todoQueries.detail(1))).toStrictEqual({
-      settled: { kind: "empty" },
-      invalidated: false,
-      fetch: null,
+    expect(client[INTERNAL].read_(todoQueries.detail(1))).toStrictEqual({
+      settled_: { kind_: SETTLED_EMPTY },
+      isInvalidated_: false,
+      fetch_: null,
     });
-    client[INTERNAL].fetch(todoQueries.detail(1));
-    await client[INTERNAL].read(todoQueries.detail(1)).fetch;
+    client[INTERNAL].fetch_(todoQueries.detail(1));
+    await client[INTERNAL].read_(todoQueries.detail(1)).fetch_;
     expect(client.get(todoQueries.detail(1))).toStrictEqual(todo(1));
   });
 });
@@ -939,8 +946,8 @@ describe("refetching stale shown entries", () => {
     const client = createTestClient();
     observe(client, todoQueries.detail(1));
 
-    client[INTERNAL].refetchStale();
-    client[INTERNAL].refetchStale();
+    refetchStale(client[INTERNAL]);
+    refetchStale(client[INTERNAL]);
 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.signal.aborted).toBeFalsy();
@@ -951,15 +958,17 @@ describe("refetching stale shown entries", () => {
     const todoQueries = defineQueries("todos", { detail: fn });
     const client = createTestClient();
 
-    hydrate(client, [{ key: todoQueries.detail(1)[ENTRY].key, data: todo(1), at: Date.now() }]);
-    client[INTERNAL].observe(todoQueries.detail(1), {
-      deliver: vi.fn<() => void>(),
-      receive: vi.fn<() => void>(),
-      staleTime: () => {
+    hydrate(client, [
+      { key: todoQueries.detail(1)[ENTRY].queryHash_, data: todo(1), at: Date.now() },
+    ]);
+    client[INTERNAL].observe_(todoQueries.detail(1), {
+      onQueryUpdate_: vi.fn<() => void>(),
+      receive_: vi.fn<() => void>(),
+      staleTime_: () => {
         return Infinity;
       },
     });
-    client[INTERNAL].refetchStale();
+    refetchStale(client[INTERNAL]);
 
     expect(fn).not.toHaveBeenCalled();
   });
@@ -993,10 +1002,10 @@ describe("optimistic updaters", () => {
     });
 
     const receive = vi.fn<() => void>();
-    client[INTERNAL].observe(todoQueries.detail(1), {
-      deliver: vi.fn<() => void>(),
-      receive,
-      staleTime: () => {
+    client[INTERNAL].observe_(todoQueries.detail(1), {
+      onQueryUpdate_: vi.fn<() => void>(),
+      receive_: receive,
+      staleTime_: () => {
         return 0;
       },
     });
@@ -1012,15 +1021,15 @@ describe("data notification channel", () => {
     const todoQueries = defineQueries("todos", { detail: fetchTodo });
     const client = createTestClient();
     const entry = todoQueries.detail(1);
-    const { key } = entry[ENTRY];
+    const { queryHash_: key } = entry[ENTRY];
 
     client.set(entry, todo(1, "Buy milk"));
     await Promise.resolve();
     const deliver = vi.fn<() => void>();
-    client[INTERNAL].observe(entry, {
-      deliver,
-      receive: vi.fn<() => void>(),
-      staleTime: () => {
+    client[INTERNAL].observe_(entry, {
+      onQueryUpdate_: deliver,
+      receive_: vi.fn<() => void>(),
+      staleTime_: () => {
         return 0;
       },
     });
@@ -1045,10 +1054,10 @@ describe("data notification channel", () => {
     const entry = todoQueries.detail(1);
     const deliver = vi.fn<(snapshot: unknown, urgent: boolean) => void>();
 
-    client[INTERNAL].observe(entry, {
-      deliver,
-      receive: vi.fn<() => void>(),
-      staleTime: () => {
+    client[INTERNAL].observe_(entry, {
+      onQueryUpdate_: deliver,
+      receive_: vi.fn<() => void>(),
+      staleTime_: () => {
         return 0;
       },
     });
@@ -1083,18 +1092,18 @@ describe("fetching notification channel", () => {
     const deliver1 = vi.fn<(fetching: boolean, urgent: boolean) => void>();
     const deliver2 = vi.fn<(fetching: boolean, urgent: boolean) => void>();
 
-    const unobserve1 = client[INTERNAL].observeFetching({
-      scope: entry,
-      value: false,
-      clears: client[INTERNAL].clears(),
-      deliver: deliver1,
+    const unobserve1 = observeFetching(client, {
+      scope_: entry,
+      value_: false,
+      clears_: client[INTERNAL].clears_(),
+      onQueryUpdate_: deliver1,
     });
 
-    const unobserve2 = client[INTERNAL].observeFetching({
-      scope: entry,
-      value: false,
-      clears: client[INTERNAL].clears(),
-      deliver: deliver2,
+    const unobserve2 = observeFetching(client, {
+      scope_: entry,
+      value_: false,
+      clears_: client[INTERNAL].clears_(),
+      onQueryUpdate_: deliver2,
     });
 
     const first = client.query(entry);
@@ -1126,11 +1135,11 @@ describe("fetching notification channel", () => {
     const entry = todoQueries.detail(1);
     const deliver = vi.fn<(fetching: boolean, urgent: boolean) => void>();
 
-    client[INTERNAL].observeFetching({
-      scope: entry,
-      value: false,
-      clears: client[INTERNAL].clears(),
-      deliver,
+    observeFetching(client, {
+      scope_: entry,
+      value_: false,
+      clears_: client[INTERNAL].clears_(),
+      onQueryUpdate_: deliver,
     });
 
     client.set(entry, todo(1, "Idle"));
@@ -1151,11 +1160,11 @@ describe("fetching notification channel", () => {
     const deliver = vi.fn<(fetching: boolean, urgent: boolean) => void>();
 
     const firstFetch = client.query(first);
-    client[INTERNAL].observeFetching({
-      scope: todoQueries.detail,
-      value: true,
-      clears: client[INTERNAL].clears(),
-      deliver,
+    observeFetching(client, {
+      scope_: todoQueries.detail,
+      value_: true,
+      clears_: client[INTERNAL].clears_(),
+      onQueryUpdate_: deliver,
     });
 
     const secondFetch = client.query(second);

@@ -27,14 +27,14 @@ interface Mutation<I, T, E> {
 
 export function useMutation<I, T, E>(mutation: MutationDefinition<I, T, E>): Mutation<I, T, E> {
   const client = useQueryClient();
-  const [escalated, setEscalated] = useState<{ readonly error: unknown } | null>(null);
+  const [escalated, setEscalated] = useState<{ readonly error_: unknown } | null>(null);
 
   const result = useMemo((): Mutation<I, T, E> => {
     const run = async (call: Partial<OptimisticMutationCall<I>> | undefined) => {
       try {
         return await mutation[INTERNAL](client, call);
       } catch (error) {
-        setEscalated({ error });
+        setEscalated({ error_: error });
         throw error;
       }
     };
@@ -50,7 +50,7 @@ export function useMutation<I, T, E>(mutation: MutationDefinition<I, T, E>): Mut
   }, [client, mutation]);
 
   if (escalated !== null) {
-    throw escalated.error;
+    throw escalated.error_;
   }
 
   return result;

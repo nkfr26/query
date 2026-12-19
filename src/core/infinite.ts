@@ -1,4 +1,5 @@
 import type { QueryClient } from "./query-client.ts";
+import { FETCH_NEXT_PAGE, FETCH_REFETCH, SETTLED_DATA } from "./query.ts";
 import type { FetchTarget } from "./query.ts";
 import { INTERNAL } from "./types.ts";
 import type { InfiniteDefinitionInput, QueryBehavior, QueryContext, QueryEntry } from "./types.ts";
@@ -87,7 +88,7 @@ export function infinite<I, P, Param>({
     data: Data | undefined,
     target: FetchTarget
   ): Promise<Data> {
-    if (target === "next-page" && data !== undefined) {
+    if (target === FETCH_NEXT_PAGE && data !== undefined) {
       return await fetchAfter(input, context, data, 1);
     }
 
@@ -103,33 +104,39 @@ export function infinite<I, P, Param>({
   async function fetchNextPage(
     client: QueryClient,
     entry: QueryEntry<Data, I>,
-    clears = client[INTERNAL].clears()
+    clears = client[INTERNAL].clears_()
   ): Promise<void> {
-    const { read, fetch } = client[INTERNAL];
-    const { settled, fetch: running } = read(entry);
+    const { read_, fetch_ } = client[INTERNAL];
+    const { settled_, fetch_: running } = read_(entry);
 
     if (
-      client[INTERNAL].clears() !== clears ||
+      client[INTERNAL].clears_() !== clears ||
       (running === null &&
-        (settled.kind !== "data" || settled.removed === true || !hasNextPage(settled.data)))
+        (settled_.kind_ !== SETTLED_DATA ||
+          settled_.removed_ === true ||
+          !hasNextPage(settled_.data_)))
     ) {
       return;
     }
 
-    const refetchFirst = settled.kind === "data" && settled.invalidated === true;
+    const refetchFirst = settled_.kind_ === SETTLED_DATA && settled_.isInvalidated_ === true;
 
-    const started = fetch(entry, refetchFirst ? "refetch" : "next-page");
-    await started.promise;
+    const started = fetch_(entry, refetchFirst ? FETCH_REFETCH : FETCH_NEXT_PAGE);
+    await started.promise_;
 
     if (
-      (started.controller.signal.aborted || started.target === "refetch") &&
-      !("error" in read(entry).settled)
+      (started.abortController_.signal.aborted || started.target_ === FETCH_REFETCH) &&
+      !("error_" in read_(entry).settled_)
     ) {
       await fetchNextPage(client, entry, clears);
     }
   }
 
-  const behavior: QueryBehavior<Data, I> = { fetch: fetchPages, hasNextPage, fetchNextPage };
+  const behavior: QueryBehavior<Data, I> = {
+    fetch_: fetchPages,
+    hasNextPage_: hasNextPage,
+    fetchNextPage_: fetchNextPage,
+  };
 
   return { ...options, [INTERNAL]: behavior };
 }

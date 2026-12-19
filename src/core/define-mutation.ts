@@ -1,5 +1,6 @@
+import { hold } from "./optimistic.ts";
 import type { OptimisticLayer, OptimisticWrite } from "./optimistic.ts";
-import { isUpdater } from "./query-client.ts";
+import { INVALIDATE_AWAIT, INVALIDATE_ONLY, INVALIDATE_SKIP, isUpdater } from "./query-client.ts";
 import type { QueryClient, QueryClientInternals, ToError } from "./query-client.ts";
 import { attempt } from "./report-global-error.ts";
 import { ENTRY, INTERNAL } from "./types.ts";
@@ -78,11 +79,11 @@ function predict(
         // SAFETY: the updater only ever runs on the data and input of the entries in its scope,
         // which have the types it was written for.
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-        sets.push({ scope, updater: updater as OptimisticWrite["updater"] });
+        sets.push({ scope_: scope, updater_: updater as OptimisticWrite["updater_"] });
       },
     });
 
-    return { sets, clears, done, keys: "all" };
+    return { sets_: sets, clears_: clears, done_: done };
   });
 }
 
@@ -96,21 +97,21 @@ async function invalidateAfter<I, R>(
   const written = new Set<string>();
 
   const targets =
-    prediction?.sets.map(({ scope }) => {
-      return scope;
+    prediction?.sets_.map(({ scope_ }) => {
+      return scope_;
     }) ?? [];
 
   const scopes = attempt((): readonly QueryScope[] | undefined => {
     updates?.({
       ...context,
       set: (scope, value) => {
-        for (const key of internals.set(scope, value)) {
+        for (const key of internals.set_(scope, value)) {
           written.add(key);
         }
       },
       remove: (entry) => {
         client.remove(entry);
-        written.add(entry[ENTRY].key);
+        written.add(entry[ENTRY].queryHash_);
       },
     });
 
@@ -124,28 +125,28 @@ async function invalidateAfter<I, R>(
           return resolveScopes(awaits, context);
         });
 
-  const refetches = internals.invalidate([...(scopes ?? [undefined]), ...targets], (entry) => {
-    const { key, definition } = entry[ENTRY];
+  const refetches = internals.invalidate_([...(scopes ?? [undefined]), ...targets], (entry) => {
+    const { queryHash_, definition_ } = entry[ENTRY];
 
-    if (written.has(key)) {
-      return "skip";
+    if (written.has(queryHash_)) {
+      return INVALIDATE_SKIP;
     }
 
     if (matchesAny(targets, entry)) {
-      return "await";
+      return INVALIDATE_AWAIT;
     }
 
-    if (scopes === undefined && definition.staleTime === Infinity) {
-      return "skip";
+    if (scopes === undefined && definition_.staleTime_ === Infinity) {
+      return INVALIDATE_SKIP;
     }
 
-    return waits === undefined || matchesAny(waits, entry) ? "await" : "invalidate";
+    return waits === undefined || matchesAny(waits, entry) ? INVALIDATE_AWAIT : INVALIDATE_ONLY;
   });
 
   const awaiting = new Set(refetches.keys());
 
   if (prediction !== undefined) {
-    prediction.keys = awaiting;
+    prediction.keys_ = awaiting;
   }
 
   await Promise.all(
@@ -167,7 +168,7 @@ async function execute<I, R, E>(
     // SAFETY: without the definition's toError, E is MutationError, which the client's toError
     // returns, and which is Error when no client toError can be given.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    const toError = (definition.toError ?? internals.toError ?? toErrorByDefault) as ToError<E>;
+    const toError = (definition.toError ?? internals.toError_ ?? toErrorByDefault) as ToError<E>;
 
     try {
       return { success: false, error: toError(error) };
@@ -192,18 +193,18 @@ export function defineMutation<I, R, E>(
   return {
     [INTERNAL]: async (client, call) => {
       const internals = client[INTERNAL];
-      const clears = internals.clears();
+      const clears = internals.clears_();
       // SAFETY: MutationArgs lets a call leave out `input` only when undefined is an I.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
       const input = call?.input as I;
       const { promise: done, resolve: end } = Promise.withResolvers<undefined>();
       const prediction = predict(call?.optimistic, clears, done);
-      const release = prediction === undefined ? undefined : internals.hold(prediction);
+      const release = prediction === undefined ? undefined : hold(client, prediction);
 
       try {
         const result = await execute(definition, internals, input);
 
-        if (result.success && internals.clears() === clears) {
+        if (result.success && internals.clears_() === clears) {
           await invalidateAfter(client, definition, { input, data: result.data }, prediction);
         }
 

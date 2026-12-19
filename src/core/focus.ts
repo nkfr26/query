@@ -1,30 +1,42 @@
 import type { QueryClientInternals } from "./query-client.ts";
+import { getSnapshot, isStaleByTime } from "./query.ts";
 
-export function mount({
-  refetchOnWindowFocus,
-  refetchOnReconnect,
-  refetchStale,
-}: QueryClientInternals): () => void {
+export function refetchStale({ queries_, fetch_ }: QueryClientInternals): void {
+  for (const query of queries_.values()) {
+    const snapshot = getSnapshot(query);
+
+    for (const observer of query.observers_) {
+      if (isStaleByTime(snapshot, observer.staleTime_())) {
+        fetch_(query.entry_);
+
+        break;
+      }
+    }
+  }
+}
+
+export function mount(internals: QueryClientInternals): () => void {
+  const { refetchOnWindowFocus_, refetchOnReconnect_ } = internals;
   const controller = new AbortController();
   const { signal } = controller;
 
-  if (refetchOnWindowFocus) {
+  if (refetchOnWindowFocus_) {
     document.addEventListener(
       "visibilitychange",
       () => {
         if (document.visibilityState === "visible") {
-          refetchStale();
+          refetchStale(internals);
         }
       },
       { signal }
     );
   }
 
-  if (refetchOnReconnect) {
+  if (refetchOnReconnect_) {
     window.addEventListener(
       "online",
       () => {
-        refetchStale();
+        refetchStale(internals);
       },
       { signal }
     );

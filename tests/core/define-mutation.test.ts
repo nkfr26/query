@@ -27,10 +27,10 @@ function todo(id: number, title = "Do Laundry"): Todo {
 }
 
 function show(client: QueryClient, entry: QueryEntry) {
-  client[INTERNAL].observe(entry, {
-    deliver: vi.fn<() => void>(),
-    receive: vi.fn<() => void>(),
-    staleTime: () => {
+  client[INTERNAL].observe_(entry, {
+    onQueryUpdate_: vi.fn<() => void>(),
+    receive_: vi.fn<() => void>(),
+    staleTime_: () => {
       return 0;
     },
   });
@@ -698,7 +698,7 @@ describe("mutation errors", () => {
 
 function heldCounts(client: QueryClient, ...entries: QueryEntry[]) {
   return entries.map((entry) => {
-    return client[INTERNAL].held(entry).length;
+    return client[INTERNAL].hooks_.optimistic_?.held_(entry).length ?? 0;
   });
 }
 

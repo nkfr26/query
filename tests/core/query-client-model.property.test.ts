@@ -3,7 +3,9 @@ import { setImmediate as flushPromises } from "node:timers/promises";
 import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { refetchStale } from "../../src/core/focus.ts";
 import { hydrate } from "../../src/core/hydration.ts";
+import { SETTLED_DATA } from "../../src/core/query.ts";
 import { ENTRY, INTERNAL } from "../../src/core/types.ts";
 import { matchQuery } from "../../src/core/utils.ts";
 import { defineQueries } from "../../src/index.ts";
@@ -119,34 +121,34 @@ const absent: View = {
 };
 
 function viewOf(client: QueryClient, entry: QueryEntry): View {
-  const query = client[INTERNAL].queries.get(entry[ENTRY].key);
+  const query = client[INTERNAL].queries_.get(entry[ENTRY].queryHash_);
 
   if (query === undefined) {
     return absent;
   }
 
-  const { settled, invalidated, fetch } = query;
+  const { settled_, isInvalidated_, fetch_ } = query;
 
-  if (settled.kind !== "data") {
-    return { ...absent, marked: invalidated, fetching: fetch !== null };
+  if (settled_.kind_ !== SETTLED_DATA) {
+    return { ...absent, marked: isInvalidated_, fetching: fetch_ !== null };
   }
 
   return {
     // SAFETY: every value this test writes to the cache is a number.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    data: settled.data as number,
-    marked: invalidated || settled.invalidated === true,
-    markable: settled.removed !== true,
-    removed: settled.removed === true,
-    fetching: fetch !== null,
+    data: settled_.data_ as number,
+    marked: isInvalidated_ || settled_.isInvalidated_ === true,
+    markable: settled_.removed_ !== true,
+    removed: settled_.removed_ === true,
+    fetching: fetch_ !== null,
   };
 }
 
 function observe(client: QueryClient, entry: QueryEntry): () => void {
-  return client[INTERNAL].observe(entry, {
-    deliver: () => {},
-    receive: () => {},
-    staleTime: () => {
+  return client[INTERNAL].observe_(entry, {
+    onQueryUpdate_: () => {},
+    receive_: () => {},
+    staleTime_: () => {
       return 0;
     },
   });
@@ -164,19 +166,22 @@ interface Moment {
 }
 
 function violations(client: QueryClient, world: World, moment: Moment): string[] {
-  const { queries, received } = client[INTERNAL];
+  const { queries_, hooks_ } = client[INTERNAL];
+  const received = hooks_.hydration_?.received_;
   const { step, invalidated, before, after, shown, resolved } = moment;
 
-  const misplaced = [...queries].flatMap(([key, query]) => {
-    return received.has(key) || query.entry[ENTRY].key !== key ? [`${key} misplaced`] : [];
+  const misplaced = [...queries_].flatMap(([key, query]) => {
+    return received?.has(key) === true || query.entry_[ENTRY].queryHash_ !== key
+      ? [`${key} misplaced`]
+      : [];
   });
 
   const keys = world.entries.map((entry) => {
-    return entry[ENTRY].key;
+    return entry[ENTRY].queryHash_;
   });
 
   const unshown = keys.flatMap((key, index) => {
-    const dropped = !queries.has(key);
+    const dropped = !queries_.has(key);
 
     const emptied =
       step.kind !== "clear" &&
@@ -195,7 +200,7 @@ function violations(client: QueryClient, world: World, moment: Moment): string[]
     const stray =
       invalidated !== undefined && !inScope && after[index]?.marked !== before[index]?.marked;
 
-    return missed || stray ? [`${entry[ENTRY].key} invalidated wrongly`] : [];
+    return missed || stray ? [`${entry[ENTRY].queryHash_} invalidated wrongly`] : [];
   });
 
   const stale = after.flatMap(({ data }, index) => {
@@ -216,11 +221,13 @@ function violations(client: QueryClient, world: World, moment: Moment): string[]
 
   const definitions = world.definitions.flatMap((definition) => {
     const listed = client.get(definition).map(([entry]) => {
-      return entry[ENTRY].key;
+      return entry[ENTRY].queryHash_;
     });
 
-    const covered = [...queries.values()].flatMap(({ entry, settled }) => {
-      return matchQuery(definition, entry) && settled.kind === "data" ? [entry[ENTRY].key] : [];
+    const covered = [...queries_.values()].flatMap(({ entry_, settled_ }) => {
+      return matchQuery(definition, entry_) && settled_.kind_ === SETTLED_DATA
+        ? [entry_[ENTRY].queryHash_]
+        : [];
     });
 
     return listed.join(",") === covered.join(",")
@@ -230,8 +237,8 @@ function violations(client: QueryClient, world: World, moment: Moment): string[]
 
   const unmarked =
     step.kind === "invalidate" || step.kind === "setDefinition"
-      ? [...received].flatMap(([key, { settled }]) => {
-          return settled.invalidated === true ? [] : [`received ${key} left fresh`];
+      ? [...(received ?? [])].flatMap(([key, { settled_ }]) => {
+          return settled_.isInvalidated_ === true ? [] : [`received ${key} left fresh`];
         })
       : [];
 
@@ -314,14 +321,14 @@ describe("the cache, for any sequence of operations on several entries", () => {
             shown[entry]?.pop()?.();
           },
           hydrate: ({ entry, age }) => {
-            const { key } = world.entries[entry][ENTRY];
-            hydrate(client, [{ key, data: value(), at: Date.now() - age }]);
+            const { queryHash_ } = world.entries[entry][ENTRY];
+            hydrate(client, [{ key: queryHash_, data: value(), at: Date.now() - age }]);
           },
           remove: ({ entry }) => {
             client.remove(world.entries[entry]);
           },
           refetchStale: () => {
-            client[INTERNAL].refetchStale();
+            refetchStale(client[INTERNAL]);
           },
           advance: ({ ms }) => {
             vi.advanceTimersByTime(ms);

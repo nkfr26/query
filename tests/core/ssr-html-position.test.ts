@@ -10,12 +10,12 @@ function markSafePoints(html: string): string {
   let marked = "";
 
   for (let index = 0; index <= bytes.length; index += 1) {
-    if (position.toSafePoint(bytes.subarray(index, index), 0) === 0) {
+    if (position.toSafePoint_(bytes.subarray(index, index), 0) === 0) {
       marked += "|";
     }
 
     marked += html.charAt(index);
-    position.read(bytes.subarray(index, index + 1), 0);
+    position.read_(bytes.subarray(index, index + 1), 0);
   }
 
   return marked;
@@ -189,11 +189,11 @@ describe("the points where a script can go", () => {
 
   it("stop at the first safe point, and find it across chunks", () => {
     const position = trackHtml();
-    position.read(encoder.encode("<p>x</p><div"), 0);
+    position.read_(encoder.encode("<p>x</p><div"), 0);
     const rest = encoder.encode(` id="a>">y</div>`);
 
-    expect(position.toSafePoint(rest, 0)).toBe(` id="a>">`.length);
-    expect(position.toSafePoint(rest, ` id="a>">`.length)).toBe(` id="a>">`.length);
+    expect(position.toSafePoint_(rest, 0)).toBe(` id="a>">`.length);
+    expect(position.toSafePoint_(rest, ` id="a>">`.length)).toBe(` id="a>">`.length);
   });
 
   it("are not inside the elements whose content the browser reads as text", () => {
@@ -215,9 +215,9 @@ describe("the points where a script can go", () => {
   it("reports where `</head>` starts, outside template and svg", () => {
     const position = trackHtml();
     const html = `<html><head><script>"</head>"</script><template></head></template><svg></head></svg><title>Todos</title></head><body>`;
-    position.read(encoder.encode(html), 0);
+    position.read_(encoder.encode(html), 0);
 
-    expect(position.headCloseOffset()).toBe(html.indexOf("</head><body>"));
+    expect(position.headCloseOffset_()).toBe(html.indexOf("</head><body>"));
   });
 
   it("reports the same offsets when the HTML arrives in chunks that end inside text", () => {
@@ -226,10 +226,10 @@ describe("the points where a script can go", () => {
     const position = trackHtml();
 
     for (let index = 0; index < bytes.length; index += 1) {
-      position.read(bytes.subarray(index, index + 1), 0);
+      position.read_(bytes.subarray(index, index + 1), 0);
     }
 
-    expect([position.headCloseOffset(), position.firstSafeOffset()]).toStrictEqual([
+    expect([position.headCloseOffset_(), position.firstSafeOffset_()]).toStrictEqual([
       html.indexOf("</head>"),
       html.indexOf("<title>"),
     ]);
@@ -237,15 +237,15 @@ describe("the points where a script can go", () => {
 
   it("reports the first safe point: the start of an element's HTML, or the inside of a document's head", () => {
     const element = trackHtml();
-    element.read(encoder.encode(`<!--$--><div>`), 0);
+    element.read_(encoder.encode(`<!--$--><div>`), 0);
     const document = trackHtml();
     const html = `<!DOCTYPE html><html><head><meta/>`;
-    document.read(encoder.encode(html), 0);
+    document.read_(encoder.encode(html), 0);
     const undecided = trackHtml();
-    undecided.read(encoder.encode(`<!DOCTYPE html><html>`), 0);
+    undecided.read_(encoder.encode(`<!DOCTYPE html><html>`), 0);
 
-    expect(element.firstSafeOffset()).toBe(0);
-    expect(document.firstSafeOffset()).toBe(html.indexOf("<meta/>"));
-    expect(undecided.firstSafeOffset()).toBeUndefined();
+    expect(element.firstSafeOffset_()).toBe(0);
+    expect(document.firstSafeOffset_()).toBe(html.indexOf("<meta/>"));
+    expect(undecided.firstSafeOffset_()).toBeUndefined();
   });
 });

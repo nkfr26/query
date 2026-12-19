@@ -1,33 +1,91 @@
-import type { Updater } from "./query-client.ts";
-import { ENTRY } from "./types.ts";
+import type { QueryClient, Updater } from "./query-client.ts";
+import type { Query } from "./query.ts";
+import { ENTRY, INTERNAL } from "./types.ts";
 import type { QueryEntry, QueryScope } from "./types.ts";
 import { matchQuery } from "./utils.ts";
 
 export interface OptimisticWrite {
-  readonly scope: QueryScope;
-  readonly updater: Updater<unknown, unknown>;
+  readonly scope_: QueryScope;
+  readonly updater_: Updater<unknown, unknown>;
 }
 
 export interface OptimisticLayer {
-  readonly sets: readonly OptimisticWrite[];
-  readonly clears: number;
-  readonly done: Promise<undefined>;
-  keys: "all" | ReadonlySet<string>;
+  readonly sets_: readonly OptimisticWrite[];
+  readonly clears_: number;
+  readonly done_: Promise<undefined>;
+  keys_?: ReadonlySet<string>;
 }
 
 export interface Prediction {
-  readonly call: OptimisticLayer;
-  readonly updaters: readonly Updater<unknown, unknown>[];
+  readonly call_: OptimisticLayer;
+  readonly updaters_: readonly Updater<unknown, unknown>[];
 }
 
-export function predictionFor(call: OptimisticLayer, entry: QueryEntry): Prediction | undefined {
-  if (call.keys !== "all" && !call.keys.has(entry[ENTRY].key)) {
+export interface OptimisticHook {
+  readonly layers_: Set<OptimisticLayer>;
+  readonly held_: (entry: QueryEntry) => Prediction[];
+  readonly clear_: () => void;
+}
+
+function predictionFor(call: OptimisticLayer, entry: QueryEntry): Prediction | undefined {
+  if (call.keys_ !== undefined && !call.keys_.has(entry[ENTRY].queryHash_)) {
     return undefined;
   }
 
-  const updaters = call.sets.flatMap(({ scope, updater }) => {
-    return matchQuery(scope, entry) ? [updater] : [];
+  const updaters = call.sets_.flatMap(({ scope_, updater_ }) => {
+    return matchQuery(scope_, entry) ? [updater_] : [];
   });
 
-  return updaters.length === 0 ? undefined : { call, updaters };
+  return updaters.length === 0 ? undefined : { call_: call, updaters_: updaters };
+}
+
+function createOptimisticHook(): OptimisticHook {
+  const layers = new Set<OptimisticLayer>();
+
+  return {
+    layers_: layers,
+    held_: (entry) => {
+      const predictions: Prediction[] = [];
+
+      for (const call of layers) {
+        const prediction = predictionFor(call, entry);
+
+        if (prediction !== undefined) {
+          predictions.push(prediction);
+        }
+      }
+
+      return predictions;
+    },
+    clear_: () => {
+      layers.clear();
+    },
+  };
+}
+
+export function hold(client: QueryClient, call: OptimisticLayer): () => void {
+  const { queries_, hooks_ } = client[INTERNAL];
+  hooks_.optimistic_ ??= createOptimisticHook();
+  const { layers_ } = hooks_.optimistic_;
+  layers_.add(call);
+  const reached = new Map<Query<unknown, unknown>, Prediction>();
+
+  for (const { scope_, updater_ } of call.sets_) {
+    for (const query of queries_.values()) {
+      if (matchQuery(scope_, query.entry_)) {
+        const updaters = reached.get(query)?.updaters_ ?? [];
+        reached.set(query, { call_: call, updaters_: [...updaters, updater_] });
+      }
+    }
+  }
+
+  for (const [{ observers_ }, prediction] of reached) {
+    for (const observer of observers_) {
+      observer.receive_(prediction);
+    }
+  }
+
+  return () => {
+    layers_.delete(call);
+  };
 }

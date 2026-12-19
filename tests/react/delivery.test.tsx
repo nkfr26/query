@@ -696,18 +696,6 @@ describe("delivering cache changes", () => {
     const { calls, letters } = controlledQueries();
     const client = createTestClient();
     const entry = letters.letter(1);
-    const deliveries: boolean[] = [];
-    const { observeFetching } = client[INTERNAL];
-
-    vi.spyOn(client[INTERNAL], "observeFetching").mockImplementation((observer) => {
-      return observeFetching({
-        ...observer,
-        deliver: (fetching, urgent) => {
-          deliveries.push(fetching);
-          observer.deliver(fetching, urgent);
-        },
-      });
-    });
 
     function Indicator() {
       const fetching = useIsFetching(entry);
@@ -739,15 +727,19 @@ describe("delivering cache changes", () => {
       expect(container.querySelector("p")?.textContent).toBe("idle");
     });
 
+    expect(client[INTERNAL].hooks_.fetching_?.observers_.size).toBe(1);
+
     container.querySelector("button")?.click();
 
     await vi.waitFor(() => {
       expect(container.querySelector("p")).toBeNull();
     });
 
+    expect(client[INTERNAL].hooks_.fetching_?.observers_.size).toBe(0);
+
     const fetch = client.query(entry);
     await sleep(20);
-    expect(deliveries).toStrictEqual([]);
+    expect(client[INTERNAL].hooks_.fetching_?.observers_.size).toBe(0);
 
     calls[0]?.resolve("A");
     await fetch;

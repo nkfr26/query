@@ -79,14 +79,14 @@ async function fetchNextPage(
   client: QueryClient,
   entry: QueryEntry<InfiniteData<Page, number>>
 ): Promise<void> {
-  await entry[ENTRY].definition.behavior?.fetchNextPage(client, entry);
+  await entry[ENTRY].definition_.behavior_?.fetchNextPage_(client, entry);
 }
 
 function observe(client: QueryClient, entry: QueryEntry): () => void {
-  return client[INTERNAL].observe(entry, {
-    deliver: () => {},
-    receive: () => {},
-    staleTime: () => {
+  return client[INTERNAL].observe_(entry, {
+    onQueryUpdate_: () => {},
+    receive_: () => {},
+    staleTime_: () => {
       return 0;
     },
   });

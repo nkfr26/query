@@ -13,7 +13,7 @@ import {
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { INTERNAL } from "../../src/core/types.ts";
+import { isFetching as isClientFetching } from "../../src/core/fetching.ts";
 import {
   defineQueries,
   QueryProvider,
@@ -531,7 +531,7 @@ describe("useIsFetching that mounts during an Action and sees its fetch end befo
           click(1);
           await sleep(20);
           expect(shown()).toBe("fetching");
-          expect(client[INTERNAL].isFetching(entry)).toBeFalsy();
+          expect(isClientFetching(client, entry)).toBeFalsy();
 
           client.clear();
           void Promise.allSettled([client.query(entry)]);
@@ -547,7 +547,7 @@ describe("useIsFetching that mounts during an Action and sees its fetch end befo
           }
 
           await sleep(20);
-          expect(shown()).toBe(client[INTERNAL].isFetching(entry) ? "fetching" : "idle");
+          expect(shown()).toBe(isClientFetching(client, entry) ? "fetching" : "idle");
         } finally {
           action.resolve(undefined);
           unmountAll();

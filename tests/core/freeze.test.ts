@@ -35,7 +35,9 @@ describe("cache data in development", () => {
     await client.query(todoQueries.detail(1));
     const written = todo(2);
     client.set(todoQueries.detail(2), written);
-    hydrate(client, [{ key: todoQueries.detail(3)[ENTRY].key, data: todo(3), at: Date.now() }]);
+    hydrate(client, [
+      { key: todoQueries.detail(3)[ENTRY].queryHash_, data: todo(3), at: Date.now() },
+    ]);
 
     expect(
       [1, 2, 3].map((id) => {

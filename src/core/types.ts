@@ -29,9 +29,9 @@ type QueryFn<I, T> = {
 
 /* oxlint-disable typescript/method-signature-style -- the method form makes the data and input bivariant, so a behavior of any definition fits `DefinitionState<unknown, unknown>` */
 export interface QueryBehavior<T = unknown, I = unknown> {
-  fetch(input: I, context: QueryContext, data: T | undefined, target: FetchTarget): Promise<T>;
-  hasNextPage(data: T): boolean;
-  fetchNextPage(client: QueryClient, entry: QueryEntry<T, I>): Promise<void>;
+  fetch_(input: I, context: QueryContext, data: T | undefined, target: FetchTarget): Promise<T>;
+  hasNextPage_(data: T): boolean;
+  fetchNextPage_(client: QueryClient, entry: QueryEntry<T, I>): Promise<void>;
 }
 /* oxlint-enable typescript/method-signature-style */
 
@@ -52,29 +52,29 @@ export interface InfiniteDefinitionInput<I, T> {
 }
 
 export type DefinitionState<T = unknown, I = unknown> = {
-  readonly namespace: string;
-  readonly name: string;
-  readonly staleTime: number | undefined;
-  readonly gcTime: number | undefined;
+  readonly namespace_: string;
+  readonly name_: string;
+  readonly staleTime_: number | undefined;
+  readonly gcTime_: number | undefined;
 } & (
-  | { readonly fn: QueryFn<I, T>; readonly behavior: undefined }
-  | { readonly fn: undefined; readonly behavior: QueryBehavior<T, I> }
+  | { readonly fn_: QueryFn<I, T>; readonly behavior_: undefined }
+  | { readonly fn_: undefined; readonly behavior_: QueryBehavior<T, I> }
 );
 
 export interface QueryEntry<T = unknown, I = unknown> {
   readonly [ENTRY]: {
-    readonly definition: DefinitionState<T, I>;
-    readonly input: I;
-    readonly key: string;
+    readonly definition_: DefinitionState<T, I>;
+    readonly input_: I;
+    readonly queryHash_: string;
   };
   readonly staleTime?: number;
 }
 
 export interface InfiniteQueryEntry<T = unknown, I = unknown> extends QueryEntry<T, I> {
   readonly [ENTRY]: {
-    readonly definition: DefinitionState<T, I> & { readonly behavior: QueryBehavior<T, I> };
-    readonly input: I;
-    readonly key: string;
+    readonly definition_: DefinitionState<T, I> & { readonly behavior_: QueryBehavior<T, I> };
+    readonly input_: I;
+    readonly queryHash_: string;
   };
 }
 

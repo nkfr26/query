@@ -14,8 +14,8 @@ import type { Dispatch, RefObject, SetStateAction, TransitionStartFunction } fro
 
 import type { Prediction } from "../core/optimistic.ts";
 import type { QueryClient, QueryClientInternals } from "../core/query-client.ts";
-import { isStaleByTime } from "../core/query.ts";
-import type { Fetch, Settled, Snapshot } from "../core/query.ts";
+import { SETTLED_DATA, SETTLED_FAILED, isStaleByTime } from "../core/query.ts";
+import type { Fetch, SettledData, Snapshot } from "../core/query.ts";
 import { reportGlobalError } from "../core/report-global-error.ts";
 import { ENTRY, INTERNAL } from "../core/types.ts";
 import type { QueryBehavior, QueryEntry } from "../core/types.ts";
@@ -31,33 +31,32 @@ export interface InfiniteQueryResult<T> extends QueryResult<T> {
   readonly hasNextPage: boolean;
 }
 
-type DataSnapshot = Snapshot<unknown> & {
-  readonly settled: Extract<Settled<unknown>, { readonly kind: "data" }>;
-};
+type DataSnapshot = Snapshot<unknown> & { readonly settled_: SettledData<unknown> };
 
 interface Delivered {
-  readonly key: string;
-  readonly snapshot: Snapshot<unknown>;
+  readonly queryHash_: string;
+  readonly snapshot_: Snapshot<unknown>;
 }
 
 interface Rendered {
-  readonly entry: QueryEntry;
-  readonly key: string;
-  readonly snapshot: DataSnapshot;
+  readonly entry_: QueryEntry;
+  readonly queryHash_: string;
+  readonly snapshot_: DataSnapshot;
 }
 
 interface Layer extends Prediction {
-  readonly key: string;
+  readonly queryHash_: string;
 }
 
-type Updater = Prediction["updaters"][number];
+type Updater = Prediction["updaters_"][number];
 
 interface Failure {
-  readonly updater: Updater;
-  readonly error: unknown;
+  readonly updater_: Updater;
+  readonly error_: unknown;
 }
 
 const noLayers: readonly Layer[] = [];
+const noPredictions: readonly Prediction[] = [];
 
 function noop(): void {
   // useSyncExternalStore checks snapshots before committing a transition without subscribing.
@@ -68,8 +67,8 @@ export function noSubscription(): () => void {
 }
 
 function reducer(layers: readonly Layer[], layer: Layer): readonly Layer[] {
-  const received = layers.some(({ key, call }) => {
-    return key === layer.key && call === layer.call;
+  const received = layers.some(({ queryHash_, call_ }) => {
+    return queryHash_ === layer.queryHash_ && call_ === layer.call_;
   });
 
   return received ? layers : [...layers, layer];
@@ -80,8 +79,8 @@ const reportedUpdaters =
   new WeakSet<Updater>();
 
 interface Predicted {
-  readonly value: unknown;
-  readonly failures: readonly Failure[];
+  readonly value_: unknown;
+  readonly failures_: readonly Failure[];
 }
 
 function predict(
@@ -92,36 +91,36 @@ function predict(
   let value = confirmed;
   const failures: Failure[] = [];
 
-  for (const { updaters } of predictions) {
-    for (const updater of updaters) {
+  for (const { updaters_ } of predictions) {
+    for (const updater of updaters_) {
       try {
         value = updater(value, { input });
       } catch (error) {
-        failures.push({ updater, error });
+        failures.push({ updater_: updater, error_: error });
       }
     }
   }
 
-  return { value, failures };
+  return { value_: value, failures_: failures };
 }
 
 function predicted(
-  { entry, key, snapshot }: Rendered,
+  { entry_, queryHash_, snapshot_ }: Rendered,
   layers: readonly Layer[],
   held: readonly Prediction[],
   generation: number
 ): Predicted {
   const received = layers.filter((layer) => {
-    return layer.key === key && layer.call.clears === generation;
+    return layer.queryHash_ === queryHash_ && layer.call_.clears_ === generation;
   });
 
-  const arriving = held.filter(({ call }) => {
+  const arriving = held.filter(({ call_ }) => {
     return !received.some((layer) => {
-      return layer.call === call;
+      return layer.call_ === call_;
     });
   });
 
-  return predict([...received, ...arriving], snapshot.settled.data, entry[ENTRY].input);
+  return predict([...received, ...arriving], snapshot_.settled_.data_, entry_[ENTRY].input_);
 }
 
 const fulfilled: Promise<void> =
@@ -129,16 +128,16 @@ const fulfilled: Promise<void> =
   Object.assign(Promise.resolve(), { status: "fulfilled" });
 
 function keyOf(entry: QueryEntry): string {
-  return entry[ENTRY].key;
+  return entry[ENTRY].queryHash_;
 }
 
 function behaviorOf(entry: QueryEntry): QueryBehavior | undefined {
-  return entry[ENTRY].definition.behavior;
+  return entry[ENTRY].definition_.behavior_;
 }
 
 interface NextPage {
-  readonly behavior: QueryBehavior;
-  readonly fetchNextPage: () => Promise<void>;
+  readonly behavior_: QueryBehavior;
+  readonly fetchNextPage_: () => Promise<void>;
 }
 
 type NextPages = ReadonlyMap<string, NextPage>;
@@ -152,33 +151,35 @@ function nextPagesOf(
   entries: readonly QueryEntry[],
   previous: NextPages
 ): NextPages {
-  return new Map(
-    entries.flatMap((entry) => {
-      const behavior = behaviorOf(entry);
+  let next: Map<string, NextPage> | undefined;
+
+  for (const entry of entries) {
+    const behavior = behaviorOf(entry);
+
+    if (behavior !== undefined) {
       const key = keyOf(entry);
+      next ??= new Map();
+      next.set(
+        key,
+        previous.get(key) ?? {
+          behavior_: behavior,
+          fetchNextPage_: async () => {
+            await behavior.fetchNextPage_(client, entry);
+          },
+        }
+      );
+    }
+  }
 
-      if (behavior === undefined) {
-        return [];
-      }
-
-      const nextPage = previous.get(key) ?? {
-        behavior,
-        fetchNextPage: async () => {
-          await behavior.fetchNextPage(client, entry);
-        },
-      };
-
-      return [[key, nextPage] as const];
-    })
-  );
+  return next ?? noNextPages;
 }
 
 function hasData(snapshot: Snapshot<unknown>): snapshot is DataSnapshot {
-  return snapshot.settled.kind === "data";
+  return snapshot.settled_.kind_ === SETTLED_DATA;
 }
 
 function identityOf(snapshot: Snapshot<unknown>): unknown {
-  return hasData(snapshot) ? snapshot.settled.data : snapshot.settled;
+  return hasData(snapshot) ? snapshot.settled_.data_ : snapshot.settled_;
 }
 
 function sameData(a: Snapshot<unknown>, b: Snapshot<unknown>): boolean {
@@ -188,16 +189,16 @@ function sameData(a: Snapshot<unknown>, b: Snapshot<unknown>): boolean {
 function fetchOptimistic(
   entry: QueryEntry,
   snapshot: Snapshot<unknown>,
-  fetch: QueryClientInternals["fetch"]
-): Pick<Fetch, "promise"> {
-  const { settled } = snapshot;
+  fetch: QueryClientInternals["fetch_"]
+): Pick<Fetch, "promise_"> {
+  const { settled_ } = snapshot;
 
-  if (snapshot.fetch !== null) {
-    return { promise: snapshot.fetch };
+  if (snapshot.fetch_ !== null) {
+    return { promise_: snapshot.fetch_ };
   }
 
-  if (settled.kind === "failed" && !isStaleByTime(snapshot, 0)) {
-    throw settled.error;
+  if (settled_.kind_ === SETTLED_FAILED && !isStaleByTime(snapshot, 0)) {
+    throw settled_.error_;
   }
 
   return fetch(entry);
@@ -208,15 +209,15 @@ function createResult(
   data: unknown,
   nextPage: NextPage | undefined
 ): QueryResult<unknown> | InfiniteQueryResult<unknown> {
-  const confirmed = snapshot.settled.data;
+  const confirmed = snapshot.settled_.data_;
 
   return nextPage === undefined
     ? { data, confirmed }
     : {
         data,
         confirmed,
-        fetchNextPage: nextPage.fetchNextPage,
-        hasNextPage: nextPage.behavior.hasNextPage(confirmed),
+        fetchNextPage: nextPage.fetchNextPage_,
+        hasNextPage: nextPage.behavior_.hasNextPage_(confirmed),
       };
 }
 
@@ -233,15 +234,15 @@ function deliverSnapshot(
     const updated = items.map((item) => {
       // React renders an update made while a Suspense boundary hides the component in a render of
       // its own after the component shows again.
-      const readsCacheEitherWay = !visible && !hasData(item.snapshot) && !hasData(snapshot);
+      const readsCacheEitherWay = !visible && !hasData(item.snapshot_) && !hasData(snapshot);
 
-      if (item.key !== key || sameData(item.snapshot, snapshot) || readsCacheEitherWay) {
+      if (item.queryHash_ !== key || sameData(item.snapshot_, snapshot) || readsCacheEitherWay) {
         return item;
       }
 
       changed = true;
 
-      return { key, snapshot };
+      return { queryHash_: key, snapshot_: snapshot };
     });
 
     return changed ? updated : items;
@@ -267,16 +268,16 @@ function receivePrediction(
   prediction: Prediction
 ): void {
   startPrediction(async () => {
-    setOptimistic({ ...prediction, key });
-    await prediction.call.done;
+    setOptimistic({ ...prediction, queryHash_: key });
+    await prediction.call_.done_;
   });
 }
 
 function reportFailures(failures: readonly Failure[]): void {
-  for (const { updater, error } of failures) {
-    if (!reportedUpdaters.has(updater)) {
-      reportedUpdaters.add(updater);
-      reportGlobalError(error);
+  for (const { updater_, error_ } of failures) {
+    if (!reportedUpdaters.has(updater_)) {
+      reportedUpdaters.add(updater_);
+      reportGlobalError(error_);
     }
   }
 }
@@ -288,20 +289,20 @@ function isFulfilled(promise: Promise<void> | undefined): promise is Promise<voi
 function useRendered(
   entries: readonly QueryEntry[],
   state: readonly Delivered[],
-  { read, fetch }: QueryClientInternals,
+  { read_, fetch_ }: QueryClientInternals,
   thenables: RefObject<readonly Promise<void>[]>
 ): Rendered[] {
   const delivered = entries.map((entry, index) => {
     const item = state[index];
-    const cached = read(entry);
+    const cached = read_(entry);
 
     const snapshot =
-      item?.key === keyOf(entry) && hasData(item.snapshot) && hasData(cached)
-        ? item.snapshot
+      item?.queryHash_ === keyOf(entry) && hasData(item.snapshot_) && hasData(cached)
+        ? item.snapshot_
         : cached;
 
     if (!hasData(snapshot)) {
-      fetchOptimistic(entry, snapshot, fetch);
+      fetchOptimistic(entry, snapshot, fetch_);
     }
 
     return hasData(snapshot) ? snapshot : undefined;
@@ -313,7 +314,7 @@ function useRendered(
   thenables.current = thenableState;
 
   for (const [index, entry] of entries.entries()) {
-    const latest = read(entry);
+    const latest = read_(entry);
     let snapshot = hasData(latest) ? (delivered[index] ?? latest) : latest;
 
     // When React renders a suspended mount again, `use` is where it starts to create the hooks that
@@ -321,7 +322,10 @@ function useRendered(
     // suspended component again with the promises it saw before, position by position: when a
     // position gets another promise, React warns and uses the old one.
     for (;;) {
-      const next = hasData(snapshot) ? fulfilled : fetchOptimistic(entry, snapshot, fetch).promise;
+      const next = hasData(snapshot)
+        ? fulfilled
+        : fetchOptimistic(entry, snapshot, fetch_).promise_;
+
       const previous = previousState[thenableState.length];
       const promise = isFulfilled(previous) ? previous : next;
       thenableState.push(promise);
@@ -331,16 +335,16 @@ function useRendered(
         break;
       }
 
-      snapshot = read(entry);
+      snapshot = read_(entry);
     }
 
-    rendered.push({ entry, key: keyOf(entry), snapshot });
+    rendered.push({ entry_: entry, queryHash_: keyOf(entry), snapshot_: snapshot });
   }
 
   return rendered;
 }
 
-function usePresent(entries: readonly QueryEntry[], read: QueryClientInternals["read"]): void {
+function usePresent(entries: readonly QueryEntry[], read: QueryClientInternals["read_"]): void {
   const present = () => {
     return entries.every((entry) => {
       return hasData(read(entry));
@@ -356,86 +360,96 @@ function useNextPages(
   keyList: string
 ): NextPages {
   const [nextPages, setNextPages] = useState(() => {
-    return { client, keyList, fetches: nextPagesOf(client, entries, noNextPages) };
+    return {
+      client_: client,
+      keyList_: keyList,
+      fetches_: nextPagesOf(client, entries, noNextPages),
+    };
   });
 
-  if (nextPages.client !== client || nextPages.keyList !== keyList) {
-    const previous = nextPages.client === client ? nextPages.fetches : noNextPages;
-    setNextPages({ client, keyList, fetches: nextPagesOf(client, entries, previous) });
+  if (nextPages.client_ !== client || nextPages.keyList_ !== keyList) {
+    const previous = nextPages.client_ === client ? nextPages.fetches_ : noNextPages;
+
+    setNextPages({
+      client_: client,
+      keyList_: keyList,
+      fetches_: nextPagesOf(client, entries, previous),
+    });
   }
 
-  return nextPages.fetches;
+  return nextPages.fetches_;
 }
 
 export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknown>[] {
   const client = useQueryClient();
-  const { read, fetch, held, clears } = client[INTERNAL];
+  const internals = client[INTERNAL];
+  const { read_, fetch_, clears_ } = internals;
   const [optimisticState, setOptimistic] = useOptimistic(noLayers, reducer);
   const [, startPrediction] = useTransition();
 
   const [state, setState] = useState<readonly Delivered[]>(() => {
     return entries.map((entry) => {
-      return { key: keyOf(entry), snapshot: read(entry) };
+      return { queryHash_: keyOf(entry), snapshot_: read_(entry) };
     });
   });
 
   const thenables = useRef<readonly Promise<void>[]>([]);
 
   const rendered = useRendered(entries, state, client[INTERNAL], thenables);
-  usePresent(entries, read);
+  usePresent(entries, read_);
   const visible = useRef(false);
 
   const keyList = rendered
-    .map(({ key }) => {
-      return key;
+    .map(({ queryHash_ }) => {
+      return queryHash_;
     })
     .join("\n");
 
   const nextPages = useNextPages(client, entries, keyList);
 
   const staleTimeAt = useEffectEvent((index: number) => {
-    return entries[index]?.staleTime ?? client[INTERNAL].staleTime;
+    return entries[index]?.staleTime ?? client[INTERNAL].staleTime_;
   });
 
-  const subscribe = useEffectEvent(({ observe }: QueryClientInternals, keys: string) => {
-    const unobserves = rendered.map(({ entry, key }, index) => {
-      return observe(entry, {
-        deliver: (snapshot, urgent) => {
-          deliverSnapshot(setState, key, snapshot, urgent, visible.current);
+  const subscribe = useEffectEvent(({ observe_ }: QueryClientInternals, keys: string) => {
+    const unobserves = rendered.map(({ entry_, queryHash_ }, index) => {
+      return observe_(entry_, {
+        onQueryUpdate_: (snapshot, urgent) => {
+          deliverSnapshot(setState, queryHash_, snapshot, urgent, visible.current);
         },
-        receive: (prediction) => {
+        receive_: (prediction) => {
           // React keeps an optimistic update made while the component suspends, and commits it
           // when the component shows again, before the revert, even after the Action ended.
           const waiting = rendered.some((item) => {
-            return !hasData(read(item.entry));
+            return !hasData(read_(item.entry_));
           });
 
           if (!waiting) {
-            receivePrediction(startPrediction, setOptimistic, key, prediction);
+            receivePrediction(startPrediction, setOptimistic, queryHash_, prediction);
           }
         },
-        staleTime: () => {
+        staleTime_: () => {
           return staleTimeAt(index);
         },
       });
     });
 
-    const latest = rendered.map(({ entry, key, snapshot }) => {
-      return { entry, key, rendered: snapshot, snapshot: read(entry) };
+    const latest = rendered.map(({ entry_, queryHash_, snapshot_ }) => {
+      return { entry_, queryHash_, rendered_: snapshot_, snapshot_: read_(entry_) };
     });
 
     const cleared = new Map(
-      latest.flatMap(({ key, snapshot }) => {
-        return hasData(snapshot) ? [] : [[key, snapshot] as const];
+      latest.flatMap(({ queryHash_, snapshot_ }) => {
+        return hasData(snapshot_) ? [] : [[queryHash_, snapshot_] as const];
       })
     );
 
     if (cleared.size > 0) {
       setState((previous) => {
         return previous.map((item) => {
-          const empty = cleared.get(item.key);
+          const empty = cleared.get(item.queryHash_);
 
-          return empty === undefined ? item : { key: item.key, snapshot: empty };
+          return empty === undefined ? item : { queryHash_: item.queryHash_, snapshot_: empty };
         });
       });
     }
@@ -443,28 +457,28 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     const reordered =
       keys !==
       state
-        .map(({ key }) => {
-          return key;
+        .map(({ queryHash_ }) => {
+          return queryHash_;
         })
         .join("\n");
 
-    const changed = latest.some(({ rendered: shown, snapshot }) => {
-      return !sameData(shown, snapshot);
+    const changed = latest.some(({ rendered_: shown, snapshot_ }) => {
+      return !sameData(shown, snapshot_);
     });
 
     if (reordered || changed) {
       startTransition(() => {
         setState(
-          latest.map(({ key, snapshot }) => {
-            return { key, snapshot };
+          latest.map(({ queryHash_, snapshot_ }) => {
+            return { queryHash_, snapshot_ };
           })
         );
       });
     }
 
     for (const [index, item] of latest.entries()) {
-      if (isStaleByTime(item.snapshot, staleTimeAt(index))) {
-        fetch(item.entry);
+      if (isStaleByTime(item.snapshot_, staleTimeAt(index))) {
+        fetch_(item.entry_);
       }
     }
 
@@ -481,9 +495,15 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
   }, [client, keyList]);
 
   const receiveHeld = useEffectEvent(() => {
-    for (const { entry, key } of rendered) {
-      for (const prediction of held(entry)) {
-        receivePrediction(startPrediction, setOptimistic, key, prediction);
+    const { optimistic_ } = internals.hooks_;
+
+    if (optimistic_ === undefined) {
+      return;
+    }
+
+    for (const { entry_, queryHash_ } of rendered) {
+      for (const prediction of optimistic_.held_(entry_)) {
+        receivePrediction(startPrediction, setOptimistic, queryHash_, prediction);
       }
     }
   });
@@ -499,20 +519,26 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     };
   }, []);
 
-  const generation = clears();
+  const generation = clears_();
+  const { optimistic_ } = internals.hooks_;
 
   const views = rendered.map((item) => {
-    const prediction = predicted(item, optimisticState, held(item.entry), generation);
+    const prediction = predicted(
+      item,
+      optimisticState,
+      optimistic_?.held_(item.entry_) ?? noPredictions,
+      generation
+    );
 
-    return { ...item, prediction };
+    return { ...item, prediction_: prediction };
   });
 
-  const failures = views.flatMap(({ prediction }) => {
-    return prediction.failures;
+  const failures = views.flatMap(({ prediction_ }) => {
+    return prediction_.failures_;
   });
 
   const results = views.map((item) => {
-    return createResult(item.snapshot, item.prediction.value, nextPages.get(item.key));
+    return createResult(item.snapshot_, item.prediction_.value_, nextPages.get(item.queryHash_));
   });
 
   useLayoutEffect(() => {

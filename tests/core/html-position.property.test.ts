@@ -12,8 +12,8 @@ function safePoints(bytes: Uint8Array): number[] {
   const position = trackHtml();
 
   return Array.from({ length: bytes.length + 1 }, (_, index) => {
-    const safe = position.toSafePoint(bytes.subarray(index, index), 0) === 0;
-    position.read(bytes.subarray(index, index + 1), 0);
+    const safe = position.toSafePoint_(bytes.subarray(index, index), 0) === 0;
+    position.read_(bytes.subarray(index, index + 1), 0);
 
     return safe ? [index] : [];
   }).flat();

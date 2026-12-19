@@ -18,22 +18,22 @@ function sortKeys(_: string, value: unknown) {
   );
 }
 
-export function hashKey<I>({ namespace, name }: DefinitionState<unknown, I>, input: I): string {
+export function hashKey<I>({ namespace_, name_ }: DefinitionState<unknown, I>, input: I): string {
   return JSON.stringify(
-    input === undefined ? [namespace, name] : [namespace, name, input],
+    input === undefined ? [namespace_, name_] : [namespace_, name_, input],
     Object(input) === input ? sortKeys : undefined
   );
 }
 
 export function matchQuery(scope: QueryScope, entry: QueryEntry): boolean {
   if (ENTRY in scope) {
-    return scope[ENTRY].key === entry[ENTRY].key;
+    return scope[ENTRY].queryHash_ === entry[ENTRY].queryHash_;
   }
 
   const { namespace, definition } = describeScope(scope);
-  const { namespace: entryNamespace, name } = entry[ENTRY].definition;
+  const { namespace_, name_ } = entry[ENTRY].definition_;
 
-  return entryNamespace === namespace && (definition === undefined || name === definition);
+  return namespace_ === namespace && (definition === undefined || name_ === definition);
 }
 
 const MAX_DEPTH = 500;

@@ -63,7 +63,16 @@ export default defineConfig({
       },
     ],
   },
-  pack: { dts: { generator: "tsgo" }, exports: true },
+  pack: {
+    dts: { generator: "tsgo" },
+    exports: true,
+    minify: {
+      compress: false,
+      mangle: false,
+      codegen: { removeWhitespace: false },
+      mangleProps: { include: /_$/u, quoted: true },
+    },
+  },
   lint: {
     env: core.env,
     extends: [core, react, vitest, jsPlugins, antiSlop],
