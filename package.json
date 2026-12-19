@@ -28,6 +28,7 @@
     "build": "vp pack",
     "dev": "vp pack --watch",
     "test": "vp test",
+    "test:dist": "vp run build && vp test --config vitest.dist.config.ts",
     "check": "vp check",
     "prepublishOnly": "vp run build",
     "prepare": "vp config",
