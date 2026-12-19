@@ -285,25 +285,11 @@ function isFulfilled(promise: Promise<void> | undefined): promise is Promise<voi
   return promise !== undefined && "status" in promise && promise.status === "fulfilled";
 }
 
-// React renders a suspended component again with the promises it saw before, position by position:
-// when a position gets another promise, React warns and uses the old one.
-function trackUsedThenable(
-  thenableState: Promise<void>[],
-  position: number,
-  next: Promise<void>
-): PromiseLike<void> {
-  const previous = thenableState[position];
-  const promise = isFulfilled(previous) ? previous : next;
-  thenableState[position] = promise;
-
-  return promise;
-}
-
 function useRendered(
   entries: readonly QueryEntry[],
   state: readonly Delivered[],
   { read, fetch }: QueryClientInternals,
-  thenableState: RefObject<Promise<void>[]>
+  thenables: RefObject<readonly Promise<void>[]>
 ): Rendered[] {
   const delivered = entries.map((entry, index) => {
     const item = state[index];
@@ -322,19 +308,24 @@ function useRendered(
   });
 
   const rendered: Rendered[] = [];
-  let position = 0;
+  const previousState = thenables.current;
+  const thenableState: Promise<void>[] = [];
+  thenables.current = thenableState;
 
   for (const [index, entry] of entries.entries()) {
-    // Starting the fetches above runs each fn up to its first await, which can write this entry.
-    const cached = read(entry);
-    let snapshot = hasData(cached) ? (delivered[index] ?? cached) : cached;
+    const latest = read(entry);
+    let snapshot = hasData(latest) ? (delivered[index] ?? latest) : latest;
 
     // When React renders a suspended mount again, `use` is where it starts to create the hooks that
-    // the suspended render did not reach, so each entry calls it, also with data.
+    // the suspended render did not reach, so each entry calls it, also with data. React renders a
+    // suspended component again with the promises it saw before, position by position: when a
+    // position gets another promise, React warns and uses the old one.
     for (;;) {
       const next = hasData(snapshot) ? fulfilled : fetchOptimistic(entry, snapshot, fetch).promise;
-      use(trackUsedThenable(thenableState.current, position, next));
-      position += 1;
+      const previous = previousState[thenableState.length];
+      const promise = isFulfilled(previous) ? previous : next;
+      thenableState.push(promise);
+      use(promise);
 
       if (hasData(snapshot)) {
         break;
@@ -388,9 +379,9 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     });
   });
 
-  const thenableState = useRef<Promise<void>[]>([]);
+  const thenables = useRef<readonly Promise<void>[]>([]);
 
-  const rendered = useRendered(entries, state, client[INTERNAL], thenableState);
+  const rendered = useRendered(entries, state, client[INTERNAL], thenables);
   usePresent(entries, read);
   const visible = useRef(false);
 
