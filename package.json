@@ -36,9 +36,6 @@
     "fallow": "fallow",
     "fallow:coverage": "vp test --project node --project dom --coverage --coverage.reporter=json --coverage.reportsDirectory=.fallow/coverage",
     "fallow:audit": "vp run fallow:coverage && fallow audit --base main --coverage .fallow/coverage/coverage-final.json",
-    "mutation": "git diff main...HEAD -- src | fallow mutation --diff-stdin --verdicts mutation-verdicts.json",
-    "mutation:uncommitted": "git diff HEAD -- src | fallow mutation --diff-stdin --allow-dirty --verdicts mutation-verdicts.json",
-    "mutation:all": "fallow mutation src --verdicts mutation-verdicts.json",
     "oracle:gaps": "oracle-gaps --package . --config vitest.oracle.config.ts --no-store"
   },
   "devDependencies": {
