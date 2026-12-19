@@ -71,15 +71,19 @@ Limits: time does not pass; components read `data` and `confirmed`; one definiti
 two entries; four definitions of mutations that differ in `invalidates` and `awaits`, called with
 `mutate` inside or outside a transition, or the first through `action` and `useActionState`; no
 mutation is called after one escalated, and none is queued behind one that escalates; no render
-throws to an Error Boundary but the caller's (a fetch without data never fails); after `clear()`
-while an Action runs, or once it shows again during one, a component that showed its entry is not
-checked until the Action ends (with a prediction it keeps its fallback until then, unless React
-renders it outside a transition; whether React renders it again before then depends on how the
-Action started, so the fetches of its entries are not checked either), and reports are not checked
-after any `clear()`; after a mutation escalates while an Action runs, no component and no fetch is checked
-until the Action ends, and reports are not checked again (React recovers from the caller's throw by
-rendering every pending update at once: a component with updates in the Action may show its
-fallback, and the root may hold every render until the Action ends).
+throws to an Error Boundary but the caller's (a fetch without data never fails); a component
+cleared during an Action does not restart a fetch removed by `updates` while it stays in its
+fallback (whether React renders it again depends on how the Action started, also after the Action
+ends); after `clear()` while an Action runs, or once it shows again during one, a component that
+showed its entry is not checked until the Action ends (with a prediction it keeps its fallback
+until then, unless React renders it outside a transition; whether React renders it again before
+then depends on how the Action started, so the fetches of its entries are not checked either), and
+reports are not checked after any `clear()`; after a mutation escalates while an Action runs, only
+the mutations' promises right after it and the caller once every mutation has settled are checked
+(React recovers from the caller's throw by rendering every pending update at once: a component with
+updates in the Action may show its fallback, and the root may hold every render until the Action
+ends, also one that mounts or unmounts a component; which entries the client observes, and so which
+it refetches and which refetches a mutation waits for, follows the renders React commits).
 */
 
 import { differs, oracleProperty, pass, violation } from "@tanstack/oracles";
@@ -302,6 +306,7 @@ interface Expected {
   readonly steps: readonly Step[];
   readonly reach: readonly string[];
   readonly leftOut: boolean;
+  readonly escalated: boolean;
 }
 
 type CacheSettled =
@@ -355,6 +360,7 @@ interface SlotModel {
   // The mutations whose updaters it received, per entry, in the order they arrived.
   received: Map<Input, number[]>;
   unknown: boolean;
+  clearedInAction: boolean;
   catchUpAtActionEnd: boolean;
 }
 
@@ -383,9 +389,8 @@ function model(history: History): Expected {
   let leftOut = false;
   const reports: string[] = [];
   let cleared = false;
-  // A mutation escalated while an Action ran: what renders until the Action ends is React's to
-  // decide, and so is when an updater that throws is first rendered.
-  let recovering = false;
+  // A mutation escalated while an Action ran: what renders from then on is React's to decide, and
+  // what the client observes follows it, so the model records no step after that one.
   let recovered = false;
   let escalated = false;
 
@@ -413,6 +418,7 @@ function model(history: History): Expected {
       base: undefined,
       received: new Map(),
       unknown: false,
+      clearedInAction: false,
       catchUpAtActionEnd: false,
     };
   });
@@ -476,7 +482,7 @@ function model(history: History): Expected {
   // they reached.
   const closeWindow = () => {
     for (const slot of slots) {
-      if (slot.mounted && (recovering || slot.catchUpAtActionEnd)) {
+      if (slot.mounted && slot.catchUpAtActionEnd) {
         catchUp.push(slot.index);
       }
 
@@ -485,8 +491,6 @@ function model(history: History): Expected {
       slot.unknown = false;
       slot.catchUpAtActionEnd = false;
     }
-
-    recovering = false;
   };
 
   const touch = (id: Input, data: Item) => {
@@ -744,6 +748,7 @@ function model(history: History): Expected {
     const revealed = slot.phase === "hidden";
     slot.phase = "shown";
     slot.waitingFor = [];
+    slot.clearedInAction = false;
 
     if (windowOpen() && revealed) {
       slot.unknown = true;
@@ -796,10 +801,33 @@ function model(history: History): Expected {
     ];
   };
 
+  const needsFetch = (slot: SlotModel): boolean => {
+    return slot.inputs.some((id) => {
+      const entry = cache.get(id);
+
+      return entry?.settled.kind !== "data" && entry?.fetch === undefined;
+    });
+  };
+
+  // React renders a component that waits in its fallback again when the root renders, so it starts
+  // the fetches of its entries that have none.
   const renderRoot = () => {
     for (const slot of slots) {
-      if (slot.mounted && slot.phase === "pending") {
-        renderSlot(slot);
+      const asked = calls.length;
+      const waiting = slot.phase === "hidden";
+
+      if (slot.mounted && slot.phase !== "shown") {
+        // Whether React renders a component cleared during an Action again when the root renders
+        // depends on how the Action started, also after the Action ends (left out of the histories).
+        if (slot.clearedInAction && needsFetch(slot)) {
+          leftOut = true;
+        } else {
+          renderSlot(slot);
+        }
+      }
+
+      if (waiting && calls.length > asked) {
+        reach.add("a component in its fallback starts a fetch as the root renders");
       }
     }
   };
@@ -817,6 +845,11 @@ function model(history: History): Expected {
       });
 
       if (ready === undefined || leftOut) {
+        break;
+      }
+
+      if (ready.unknown && needsFetch(ready)) {
+        leftOut = true;
         break;
       }
 
@@ -941,7 +974,7 @@ function model(history: History): Expected {
 
     // A component with a prediction keeps its fallback after clear() until the Action ends, unless
     // React renders it outside a transition; when it shows again is React's to decide.
-    if (open && (slot.unknown || recovering)) {
+    if (open && (slot.unknown || recovered)) {
       return undefined;
     }
 
@@ -989,7 +1022,7 @@ function model(history: History): Expected {
   const askedOf = (id: Input) => {
     const undecided =
       windowOpen() &&
-      (recovering ||
+      (recovered ||
         slots.some((slot) => {
           return slot.mounted && slot.unknown && slot.inputs.includes(id);
         }));
@@ -1001,7 +1034,13 @@ function model(history: History): Expected {
         }).length;
   };
 
+  let reachAtStop: readonly string[] | undefined;
+
   const record = () => {
+    if (reachAtStop !== undefined) {
+      return;
+    }
+
     steps.push({
       views: slots.map(viewOf),
       asked: [askedOf(1), askedOf(2)],
@@ -1016,6 +1055,10 @@ function model(history: History): Expected {
     });
     catchUp = [];
     mounting = undefined;
+
+    if (recovered) {
+      reachAtStop = [...reach];
+    }
   };
 
   setData(1, itemOf(1));
@@ -1130,7 +1173,6 @@ function model(history: History): Expected {
       // every render until the Action ends.
       if (windowOpen()) {
         reach.add("a mutation escalates during an Action");
-        recovering = true;
         recovered = true;
       }
 
@@ -1203,6 +1245,7 @@ function model(history: History): Expected {
       slot.base = undefined;
       slot.received = new Map();
       slot.unknown = false;
+      slot.clearedInAction = false;
     } else {
       slot.mounted = true;
       slot.phase = "pending";
@@ -1243,6 +1286,7 @@ function model(history: History): Expected {
     for (const slot of slots) {
       if (slot.mounted && slot.observing) {
         slot.unknown ||= windowOpen();
+        slot.clearedInAction ||= windowOpen();
         renderSlot(slot);
       }
     }
@@ -1313,7 +1357,7 @@ function model(history: History): Expected {
     record();
   }
 
-  return { steps, reach: [...reach], leftOut };
+  return { steps, reach: reachAtStop ?? [...reach], leftOut, escalated };
 }
 
 const histories: fc.Arbitrary<History> = generated.filter((history) => {
@@ -2277,6 +2321,32 @@ function checkRefetches(
     }
   }
 
+  if (expected.escalated) {
+    for (const [index, step] of actual.entries()) {
+      if (index < expected.steps.length) {
+        continue;
+      }
+
+      if (
+        step.outcomes.every((outcome) => {
+          return outcome !== "pending";
+        })
+      ) {
+        const verdict = differs(
+          "step",
+          REFETCHES,
+          step.caller,
+          "escalated: escalation",
+          `the caller ${where(index)}`
+        );
+
+        if (verdict !== undefined) {
+          return verdict;
+        }
+      }
+    }
+  }
+
   return pass;
 }
 
@@ -2423,6 +2493,7 @@ const STATES = [
   "a mutation starts while a component it predicts waits for data",
   "a mutation a component received ends while another Action runs",
   "a mutation starts in the commit that mounts a component it predicts",
+  "a component in its fallback starts a fetch as the root renders",
 ] as const;
 
 const slot = (overrides: Partial<SlotConfig> = {}): SlotConfig => {
@@ -2905,6 +2976,26 @@ const constructed = [
       };
     },
   },
+  {
+    name: "updates removes an entry of a component in its fallback, then another component mounts",
+    enters: [
+      "updates removes an observed empty entry",
+      "a component in its fallback starts a fetch as the root renders",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot({ mounted: false }), slot({ kind: "queries", mounted: false })],
+        actions: [
+          { kind: "toggle", slot: 1 },
+          { kind: "clear" },
+          mutateStep({ target: 2, updates: "remove" }),
+          succeed,
+          { kind: "toggle", slot: 0 },
+        ],
+      };
+    },
+  },
 ] as const;
 
 function historiesFor() {
@@ -2943,7 +3034,7 @@ oracleProperty({
     authority:
       'SPEC.md, "楽観的更新": "楽観的な値は、ミューテーションが終わるまで useQuery の中の useOptimistic で持つ", "updater が受け取る old は、そのエントリのデータに、先に始まったミューテーションの updater を重ねた値になる", "confirmed には、元のデータが入る", "クライアントは updater をエントリごとに持ち、ミューテーションの実行中に表示した useQuery に当てる"; "アプリが渡した関数の例外": "その updater を当てずに、ミューテーションを続ける".',
     limits:
-      "Time does not pass; components read data and confirmed; no render throws to an Error Boundary but the caller's (no failed fetch without data while mounted, no mutation after escalation, no queued action behind an escalating mutation); after clear() or after a mutation escalates while an Action runs, affected components are not checked until the Action ends.",
+      "Time does not pass; components read data and confirmed; no render throws to an Error Boundary but the caller's (no failed fetch without data while mounted, no mutation after escalation, no queued action behind an escalating mutation); a component cleared during an Action does not restart a fetch removed by updates while in its fallback; after clear() while an Action runs, affected components are not checked until the Action ends; after a mutation escalates while an Action runs, no component is checked again.",
   },
   histories: historiesFor(),
   model,
@@ -3005,7 +3096,7 @@ oracleProperty({
     authority:
       'SPEC.md, "楽観的更新": "楽観的な値は画面にだけ出し、キャッシュには書かない…最後に画面に出るのはいつもサーバーの値になり", "ロールバックの処理は持たない。失敗しても、Action が終わると React が楽観的な値を消す", "再取得に失敗したエントリは、ミューテーションが終わると、楽観的な値を当てる前の値に戻る".',
     limits:
-      "Time does not pass; components read data and confirmed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation.",
+      "Time does not pass; components read data and confirmed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; after a mutation escalates while an Action runs, no component is checked again.",
   },
   histories: historiesFor(),
   model,
@@ -3076,7 +3167,7 @@ oracleProperty({
     authority:
       'SPEC.md, "楽観的更新": "optimistic の set が指すエントリは、updates が書いたものと消したものを除いて必ず invalidate し、始めた再取得を待つ。invalidates や awaits の範囲から外れていても、定義に staleTime: Infinity を書いていても同じ"; "アプリが渡した関数の例外": "optimistic…updater がないので、対象のエントリを必ず invalidate する扱いもしない"; "ミューテーション": "useActionState は順番待ちの間 Action を呼ばない"; "ミューテーションのエラー": "toError が throw すると、ライブラリはエスカレートとして扱い、元のエラーのまま Error Boundary に届ける", "あわせて promise も元のエラーで reject する".',
     limits:
-      "No failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; fetches are counted per entry, except while an Action runs for an entry that a component shows whose renders React decides (after clear(), or after a mutation escalates); a mutation's promise is seen settled or pending after each action.",
+      "No failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; fetches are counted per entry, except while an Action runs for an entry that a component shows whose renders React decides after clear(); after a mutation escalates while an Action runs, only the mutations' promises right after it and the caller once every mutation has settled are checked; a mutation's promise is seen settled or pending after each action.",
   },
   histories: historiesFor(),
   model,
@@ -3091,6 +3182,29 @@ oracleProperty({
       corrupt: (trace) => {
         return corruptStep(trace, 2, (value) => {
           return { ...value, outcomes: ["success"] };
+        });
+      },
+    },
+    {
+      name: "a component in its fallback starts no fetch as the root renders",
+      law: REFETCHES,
+      history: {
+        constructed:
+          "updates removes an entry of a component in its fallback, then another component mounts",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 5, (value) => {
+          return { ...value, asked: [2, 1] };
+        });
+      },
+    },
+    {
+      name: "the caller stays alive after a mutation escalates during an Action and every mutation settles",
+      law: REFETCHES,
+      history: { constructed: "a mutation escalates while another runs" },
+      corrupt: (trace) => {
+        return corruptStep(trace, 6, (value) => {
+          return { ...value, caller: "alive" };
         });
       },
     },
@@ -3116,7 +3230,7 @@ oracleProperty({
     authority:
       'SPEC.md, "アプリが渡した関数の例外": "optimistic の updater は描画の中で呼ばれる…同じ updater の報告は1回にする", "ほかにアプリが渡した関数が throw した場合は…エラーは reportError で報告する".',
     limits:
-      "No failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; reports are not checked after any clear(), or after a mutation escalates while an Action runs.",
+      "No failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; reports are not checked after any clear(), or after a mutation escalates while an Action runs.",
   },
   histories: historiesFor(),
   model,
@@ -3156,7 +3270,7 @@ oracleProperty({
     authority:
       'SPEC.md, "再描画を減らす仕組み": "構造共有の結果が前の data と同じオブジェクト (Object.is) であれば、クライアントは useQuery と useQueries の購読者へ通知しない", "React は Action が止めた更新を Action の終わりにまとめて当てるので、Action の実行中に data が変わってから元と同じ中身に戻ったコンポーネントは、Action が終わるときに描画する"; "楽観的更新": "楽観的な値は、ミューテーションが終わるまで useQuery の中の useOptimistic で持つ".',
     limits:
-      "Renders are observed through commits, so a render React discards without committing is not observed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; after clear() or after a mutation escalates while an Action runs, affected components are not checked until the Action ends.",
+      "Renders are observed through commits, so a render React discards without committing is not observed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; after clear() while an Action runs, affected components are not checked until the Action ends; after a mutation escalates while an Action runs, no component is checked again.",
   },
   histories: historiesFor(),
   model,
