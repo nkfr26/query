@@ -62,7 +62,8 @@ export function dehydrate(client: QueryClient): DehydratedQuery[] {
     if (
       settled_.kind_ === SETTLED_DATA &&
       !("error_" in settled_) &&
-      settled_.isInvalidated_ !== true
+      settled_.isInvalidated_ !== true &&
+      settled_.removed_ !== true
     ) {
       dehydrated.push({ key, data: settled_.data_, at: settled_.dataUpdatedAt_ });
     }

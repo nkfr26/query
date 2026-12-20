@@ -663,7 +663,8 @@ function evaluate(history: History): Expected {
     };
   });
 
-  let turnUrgentFetching: boolean[] | undefined;
+  let turnStartedFetching: boolean[] | undefined;
+  let turnClearedFetching: boolean[] | undefined;
 
   const contentOf = (id: Input): Content => {
     const current = server.get(id) ?? { title: "", rev: 0 };
@@ -770,18 +771,18 @@ function evaluate(history: History): Expected {
     return slot.phase === "shown";
   };
 
-  const markUrgentFetchingForEntry = (id: Input) => {
+  const markUrgentFetchingForEntry = (id: Input, scopeWasFetching: readonly boolean[]) => {
     for (const fSlot of fetchingSlots) {
       if (!fSlot.mounted || !matchesFetchingScope(fSlot.scope, id)) {
         continue;
       }
 
-      if (turnUrgentFetching !== undefined) {
-        turnUrgentFetching[fSlot.index] = true;
+      if (turnStartedFetching !== undefined) {
+        turnStartedFetching[fSlot.index] = true;
       } else if (inAction && fSlot.base !== undefined) {
         reach.add("a fetch starts during an Action");
 
-        if (shownFetchingOf(fSlot) && fSlot.heldChange) {
+        if (scopeWasFetching[fSlot.index] !== true && shownFetchingOf(fSlot) && fSlot.heldChange) {
           catchUp.push(fSlot.slotId);
         }
 
@@ -791,6 +792,10 @@ function evaluate(history: History): Expected {
   };
 
   const startFetch = (id: Input) => {
+    const scopeWasFetching = fetchingSlots.map((fSlot) => {
+      return fSlot.mounted && currentFetching(fSlot.scope);
+    });
+
     const entry = build(id);
     const previous = entry.fetch;
     const wasFetching = previous !== undefined;
@@ -813,7 +818,7 @@ function evaluate(history: History): Expected {
     }
 
     if (!wasFetching) {
-      markUrgentFetchingForEntry(id);
+      markUrgentFetchingForEntry(id, scopeWasFetching);
     }
   };
 
@@ -1330,8 +1335,8 @@ function evaluate(history: History): Expected {
     }
 
     for (const fSlot of fetchingSlots) {
-      if (fSlot.mounted && currentFetching(fSlot.scope) && turnUrgentFetching !== undefined) {
-        turnUrgentFetching[fSlot.index] = true;
+      if (fSlot.mounted && currentFetching(fSlot.scope) && turnClearedFetching !== undefined) {
+        turnClearedFetching[fSlot.index] = true;
       }
     }
 
@@ -1409,54 +1414,74 @@ function evaluate(history: History): Expected {
     }
   };
 
-  const flushTurnUrgentFetching = (urgentFlags: readonly boolean[]) => {
-    for (const fSlot of fetchingSlots) {
-      if (
-        fSlot.mounted &&
-        !inAction &&
-        urgentFlags[fSlot.index] === true &&
-        fSlot.switchOutsideAction?.step === steps.length - 1 &&
-        fSlot.switchOutsideAction.scopeFetching === currentFetching(fSlot.scope)
-      ) {
+  const flushFetchingSlot = (fSlot: FetchingSlotModel, started: boolean, cleared: boolean) => {
+    if (!fSlot.mounted) {
+      return;
+    }
+
+    const next = currentFetching(fSlot.scope);
+
+    if (
+      !inAction &&
+      (started || cleared) &&
+      fSlot.switchOutsideAction?.step === steps.length - 1 &&
+      fSlot.switchOutsideAction.scopeFetching === next
+    ) {
+      reach.add(
+        "useIsFetching switches scopes, then the next step starts and ends a fetch of its new scope in one turn"
+      );
+    }
+
+    if (!inAction || fSlot.base === undefined) {
+      return;
+    }
+
+    if ((started && next) || cleared) {
+      if (shownFetchingOf(fSlot) === next && fSlot.heldChange) {
+        catchUp.push(fSlot.slotId);
+      }
+
+      if (shownFetchingOf(fSlot) !== next && fSlot.heldChange) {
         reach.add(
-          "useIsFetching switches scopes, then the next step starts and ends a fetch of its new scope in one turn"
+          "one turn starts and ends a fetch while an Action holds a change of useIsFetching"
         );
       }
 
-      if (
-        fSlot.mounted &&
-        inAction &&
-        fSlot.base !== undefined &&
-        urgentFlags[fSlot.index] === true
-      ) {
-        const next = currentFetching(fSlot.scope);
+      fSlot.urgent = next;
+    } else if (started && !next && shownFetchingOf(fSlot)) {
+      reach.add(
+        "one turn starts and ends a fetch without clear() while useIsFetching shows true during an Action"
+      );
+    }
+  };
 
-        if (shownFetchingOf(fSlot) === next && fSlot.heldChange) {
-          catchUp.push(fSlot.slotId);
-        }
-
-        if (shownFetchingOf(fSlot) !== next && fSlot.heldChange) {
-          reach.add(
-            "one turn starts and ends a fetch while an Action holds a change of useIsFetching"
-          );
-        }
-
-        fSlot.urgent = next;
-      }
+  const flushTurnUrgentFetching = (
+    startedFlags: readonly boolean[],
+    clearedFlags: readonly boolean[]
+  ) => {
+    for (const fSlot of fetchingSlots) {
+      flushFetchingSlot(
+        fSlot,
+        startedFlags[fSlot.index] === true,
+        clearedFlags[fSlot.index] === true
+      );
     }
   };
 
   const withTurnCoalescing = (run: () => void) => {
-    const flags = [false, false];
-    turnUrgentFetching = flags;
+    const started = [false, false];
+    const cleared = [false, false];
+    turnStartedFetching = started;
+    turnClearedFetching = cleared;
 
     try {
       run();
     } finally {
-      turnUrgentFetching = undefined;
+      turnStartedFetching = undefined;
+      turnClearedFetching = undefined;
     }
 
-    flushTurnUrgentFetching(flags);
+    flushTurnUrgentFetching(started, cleared);
   };
 
   const toggleBoth = () => {
@@ -1913,11 +1938,15 @@ function evaluate(history: History): Expected {
   };
 
   const syncFail = (id: Input) => {
+    const scopeWasFetching = fetchingSlots.map((fSlot) => {
+      return fSlot.mounted && currentFetching(fSlot.scope);
+    });
+
     const entry = build(id);
     const wasFetching = entry.fetch !== undefined;
 
     if (!wasFetching) {
-      markUrgentFetchingForEntry(id);
+      markUrgentFetchingForEntry(id, scopeWasFetching);
     }
 
     const ordinal =
@@ -3924,6 +3953,7 @@ const STATES = [
   "clear() turns useIsFetching false during an Action",
   "clear() starts a fetch while useIsFetching shows true and an Action holds its change",
   "one turn starts and ends a fetch while an Action holds a change of useIsFetching",
+  "one turn starts and ends a fetch without clear() while useIsFetching shows true during an Action",
   "useIsFetching stays passive without query observers",
   "an entry a component waits on is removed",
   "a shown entry is removed",
@@ -4237,7 +4267,7 @@ const constructed = [
         ],
         actions: [
           { kind: "switch fetching", slot: 0, scope: 1 },
-          { kind: "client query", input: 1, mode: "clear, fail, then remove" },
+          { kind: "client query", input: 1, mode: "clear and set while it waits" },
         ],
       };
     },
@@ -4643,7 +4673,51 @@ const constructed = [
         actions: [
           { kind: "action starts" },
           { kind: "toggle fetching", slot: 0, writeBeforeSubscribe: "set" },
-          { kind: "client query", input: 1, mode: "clear then set" },
+          { kind: "client query", input: 1, mode: "clear and set while it waits" },
+        ],
+      };
+    },
+  },
+  {
+    name: "one turn starts and ends a fetch without clear() while an Action holds useIsFetching true",
+    enters: [
+      "one turn starts and ends a fetch without clear() while useIsFetching shows true during an Action",
+    ],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [1],
+        slots: [querySlot({ input: 1 }), querySlot({ input: 2, mounted: false })],
+        fetchingSlots: [fetchingSlot({ scope: 1 }), fetchingSlot({ scope: 2, mounted: false })],
+        actions: [
+          { kind: "action starts" },
+          { kind: "invalidate", scope: 1 },
+          answerAction(1),
+          { kind: "burst", input: 1, pattern: "invalidate then set" },
+          { kind: "action ends" },
+        ],
+      };
+    },
+  },
+  {
+    name: "a second fetch starts in a scope that already turned urgent true while an Action holds a change",
+    enters: ["a fetch starts during an Action"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [1, 2],
+        slots: [querySlot({ input: 1 }), querySlot({ input: 2 })],
+        fetchingSlots: [
+          fetchingSlot({ scope: "definition" }),
+          fetchingSlot({ scope: 2, mounted: false }),
+        ],
+        actions: [
+          { kind: "action starts" },
+          { kind: "invalidate", scope: 1 },
+          answerAction(1),
+          { kind: "invalidate", scope: 1 },
+          { kind: "invalidate", scope: 2 },
+          { kind: "action ends" },
         ],
       };
     },

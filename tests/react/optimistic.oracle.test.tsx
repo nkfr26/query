@@ -168,6 +168,7 @@ type Action =
   | { readonly kind: "toggle"; readonly slot: 0 | 1 }
   // The component renders again outside a transition, for a reason of its own.
   | { readonly kind: "rerender"; readonly slot: 0 | 1 }
+  | { readonly kind: "reorder"; readonly slot: 0 | 1 }
   | { readonly kind: "clear" };
 
 type ActionOf<K extends Action["kind"]> = Extract<Action, { readonly kind: K }>;
@@ -242,6 +243,13 @@ const action: fc.Arbitrary<Action> = fc.oneof(
     weight: 2,
     arbitrary: fc.record({
       kind: fc.constant("rerender" as const),
+      slot: fc.constantFrom<0 | 1>(0, 1),
+    }),
+  },
+  {
+    weight: 1,
+    arbitrary: fc.record({
+      kind: fc.constant("reorder" as const),
       slot: fc.constantFrom<0 | 1>(0, 1),
     }),
   },
@@ -349,7 +357,7 @@ interface MutationModel {
 interface SlotModel {
   readonly index: number;
   readonly config: SlotConfig;
-  readonly inputs: readonly Input[];
+  inputs: readonly Input[];
   mounted: boolean;
   phase: "pending" | "hidden" | "shown";
   observing: boolean;
@@ -1230,6 +1238,46 @@ function model(history: History): Expected {
     endFetch(step.input, call);
   };
 
+  const rerender = (slot: SlotModel) => {
+    if (slot.mounted && slot.phase === "shown") {
+      catchUp.push(slot.index);
+
+      if (windowOpen()) {
+        reach.add("a component renders again during an Action");
+      }
+    }
+  };
+
+  const reorder = (slot: SlotModel) => {
+    if (!slot.mounted || slot.config.kind !== "queries") {
+      return;
+    }
+
+    slot.inputs = slot.inputs.toReversed();
+
+    if (slot.base !== undefined) {
+      slot.base = slot.base.toReversed();
+    }
+
+    if (slot.phase !== "shown") {
+      return;
+    }
+
+    catchUp.push(slot.index);
+
+    if (windowOpen()) {
+      slot.catchUpAtActionEnd = true;
+
+      if (
+        mutations.some((mutation) => {
+          return mutation.phase === "awaiting";
+        })
+      ) {
+        reach.add("a useQueries component reorders its entries while a mutation awaits refetches");
+      }
+    }
+  };
+
   const toggle = (slot: SlotModel) => {
     if (slot.mounted) {
       if (slot.observing) {
@@ -1241,6 +1289,7 @@ function model(history: History): Expected {
       slot.mounted = false;
       slot.observing = false;
       slot.phase = "pending";
+      slot.inputs = inputsOf(slot.config);
       slot.waitingFor = [];
       slot.base = undefined;
       slot.received = new Map();
@@ -1322,12 +1371,18 @@ function model(history: History): Expected {
       case "rerender": {
         const slot = slots[step.slot];
 
-        if (slot?.mounted === true && slot.phase === "shown") {
-          catchUp.push(slot.index);
+        if (slot !== undefined) {
+          rerender(slot);
+        }
 
-          if (windowOpen()) {
-            reach.add("a component renders again during an Action");
-          }
+        break;
+      }
+
+      case "reorder": {
+        const slot = slots[step.slot];
+
+        if (slot !== undefined) {
+          reorder(slot);
         }
 
         break;
@@ -1457,19 +1512,29 @@ function PairView({
   entries,
   recorder,
   rerendersRef,
+  reordersRef,
 }: {
   readonly slot: number;
   readonly entries: readonly [QueryEntry<Item, Input>, QueryEntry<Item, Input>];
   readonly recorder: Recorder;
   readonly rerendersRef: RerendersRef;
+  readonly reordersRef: RerendersRef;
 }): ReactNode {
   const [, setRenders] = useState(0);
-  const results = useQueries(entries);
+  const [reversed, setReversed] = useState(false);
+  const ordered = reversed ? ([entries[1], entries[0]] as const) : entries;
+  const results = useQueries(ordered);
 
   useLayoutEffect(() => {
     rerendersRef.current[slot] = () => {
       setRenders((renders) => {
         return renders + 1;
+      });
+    };
+
+    reordersRef.current[slot] = () => {
+      setReversed((current) => {
+        return !current;
       });
     };
 
@@ -1680,6 +1745,7 @@ async function render(
   let commits: { readonly slot: number; readonly results: readonly ResultView[] }[] = [];
   let events: RenderEvent[] = [];
   const rerendersRef: RerendersRef = { current: [] };
+  const reordersRef: RerendersRef = { current: [] };
   const codes = new WeakMap<WeakKey, string>();
   let nextCode = 0;
 
@@ -1739,6 +1805,7 @@ async function render(
         entries={[items.item(1), items.item(2)]}
         recorder={recorder}
         rerendersRef={rerendersRef}
+        reordersRef={reordersRef}
       />
     ) : (
       <Single
@@ -2003,6 +2070,14 @@ async function render(
           case "rerender": {
             if (mounted[step.slot] === true) {
               rerendersRef.current[step.slot]?.();
+            }
+
+            break;
+          }
+
+          case "reorder": {
+            if (mounted[step.slot] === true) {
+              reordersRef.current[step.slot]?.();
             }
 
             break;
@@ -2494,6 +2569,7 @@ const STATES = [
   "a mutation a component received ends while another Action runs",
   "a mutation starts in the commit that mounts a component it predicts",
   "a component in its fallback starts a fetch as the root renders",
+  "a useQueries component reorders its entries while a mutation awaits refetches",
 ] as const;
 
 const slot = (overrides: Partial<SlotConfig> = {}): SlotConfig => {
@@ -2528,6 +2604,24 @@ const answer = (id: Input, result: "data" | "failure" = "data"): Action => {
 };
 
 const constructed = [
+  {
+    name: "a useQueries component reorders its entries while a mutation awaits another entry's refetch",
+    enters: ["a useQueries component reorders its entries while a mutation awaits refetches"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot({ mounted: false }), slot({ kind: "queries" })],
+        actions: [
+          answer(1),
+          answer(2),
+          mutateStep({ target: 1, by: 1, optimistic: "definition", updates: "set" }),
+          succeed,
+          { kind: "reorder", slot: 1 },
+          answer(2),
+        ],
+      };
+    },
+  },
   {
     name: "a mutation starts in a layout effect of the commit that mounts a component it predicts",
     enters: ["a mutation starts in the commit that mounts a component it predicts"],

@@ -1185,14 +1185,19 @@ describe("fetching notification channel", () => {
     client.set(first, todo(1, "Cancelled"));
     await thirdFetch;
     await Promise.resolve();
+
+    const fourthFetch = client.query(first);
+    client.clear();
+    await fourthFetch.catch(() => {});
+    await Promise.resolve();
     expect(deliver.mock.calls).toStrictEqual([
       [false, false],
       [false, true],
     ]);
 
-    const fourthFetch = client.query(first);
-    client.set(first, todo(1, "Cancelled again"));
-    await fourthFetch;
+    const fifthFetch = client.query(first);
+    client.clear();
+    await fifthFetch.catch(() => {});
     await Promise.resolve();
     expect(deliver).toHaveBeenCalledTimes(2);
   });

@@ -382,7 +382,7 @@ export function createQueryClient(
     clearTimeout(query.gcTimeout_);
 
     if (!wasFetching) {
-      hooks.fetching_?.notify_(query.entry_, true);
+      hooks.fetching_?.notify_(query.entry_, false);
     }
 
     void run(query, fetch).finally(done);
@@ -589,6 +589,9 @@ export function createQueryClient(
       },
       queries_: queries,
       changed_: (query, dataChanged) => {
+        cancel(query);
+        hooks.fetching_?.notify_(query.entry_, false);
+
         if (dataChanged) {
           notifyData(query, false);
         }

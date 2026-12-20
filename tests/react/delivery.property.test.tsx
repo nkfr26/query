@@ -535,6 +535,7 @@ describe("useIsFetching that mounts during an Action and sees its fetch end befo
 
           client.clear();
           void Promise.allSettled([client.query(entry)]);
+          let clearedRunningFetch = false;
 
           for (const step of rest) {
             if (step === "query") {
@@ -542,12 +543,15 @@ describe("useIsFetching that mounts during an Action and sees its fetch end befo
             } else if (step === "set") {
               client.set(entry, "S");
             } else {
+              clearedRunningFetch ||= isClientFetching(client, entry);
               client.clear();
             }
           }
 
           await sleep(20);
-          expect(shown()).toBe(isClientFetching(client, entry) ? "fetching" : "idle");
+          expect(shown()).toBe(
+            isClientFetching(client, entry) || !clearedRunningFetch ? "fetching" : "idle"
+          );
         } finally {
           action.resolve(undefined);
           unmountAll();
@@ -557,7 +561,7 @@ describe("useIsFetching that mounts during an Action and sees its fetch end befo
           }
         }
       }),
-      { numRuns: 20, examples: [[["set"]]] }
+      { numRuns: 20, examples: [[["set"]], [["clear"]]] }
     );
   }, 180_000);
 });

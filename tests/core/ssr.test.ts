@@ -73,6 +73,25 @@ describe("what dehydrate sends", () => {
     expect(dehydrate(server)).toStrictEqual([]);
   });
 
+  it("leaves out an entry that was removed while observed", () => {
+    const { queries } = todoQueries();
+    const server = createTestClient();
+    const entry = queries.detail(1);
+    server.set(entry, todo(1));
+
+    const unobserve = server[INTERNAL].observe_(entry, {
+      onQueryUpdate_: vi.fn<() => void>(),
+      receive_: vi.fn<() => void>(),
+      staleTime_: () => {
+        return 0;
+      },
+    });
+
+    server.remove(entry);
+    expect(dehydrate(server)).toStrictEqual([]);
+    unobserve();
+  });
+
   it("leaves out an entry that is still being fetched", () => {
     const queries = defineQueries("todos", {
       detail: async (id: number) => {

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { DefinitionState } from "../../src/core/types.ts";
 import { hashKey, replaceEqualDeep } from "../../src/core/utils.ts";
-import { isNode, ownEntries, ownValue, parseJson, sameJson } from "../support/json.ts";
+import { isNode, ownEntries, parseJson, sameJson } from "../support/json.ts";
 
 function definitionNamed(namespace: string, name: string): DefinitionState {
   return {
@@ -81,67 +81,149 @@ describe("the key of an entry, for any namespace, name, and JSON input", () => {
   });
 });
 
-// JSON text with keys that name properties of Object.prototype. JSON.parse makes each of them an
-// own property, as a response body can.
-const jsonText: fc.Arbitrary<string> = fc.letrec<{ value: string }>((tie) => {
+type PlainValue =
+  | null
+  | boolean
+  | number
+  | string
+  | readonly PlainValue[]
+  | { readonly [key: string]: PlainValue };
+
+function isPlainNode(
+  value: PlainValue | undefined
+): value is readonly PlainValue[] | { readonly [key: string]: PlainValue } {
+  return value !== null && value !== undefined && typeof value === "object";
+}
+
+function isPlainArray(value: PlainValue): value is readonly PlainValue[] {
+  return Array.isArray(value);
+}
+
+function ownPlainEntries(value: PlainValue): [string, PlainValue][] {
+  if (!isPlainNode(value)) {
+    return [];
+  }
+
+  if (isPlainArray(value)) {
+    return value.map((item, index): [string, PlainValue] => {
+      return [String(index), item];
+    });
+  }
+
+  return Object.keys(value).flatMap((key): [string, PlainValue][] => {
+    const item = value[key];
+
+    return item === undefined ? [] : [[key, item]];
+  });
+}
+
+function ownPlainValue(value: PlainValue, key: string): PlainValue | undefined {
+  return ownPlainEntries(value).find(([name]) => {
+    return name === key;
+  })?.[1];
+}
+
+function samePlainValue(a: PlainValue, b: PlainValue): boolean {
+  if (!isPlainNode(a) || !isPlainNode(b)) {
+    return Object.is(a, b);
+  }
+
+  const entries = ownPlainEntries(a);
+
+  return (
+    Array.isArray(a) === Array.isArray(b) &&
+    Object.getPrototypeOf(a) === Object.getPrototypeOf(b) &&
+    entries.length === ownPlainEntries(b).length &&
+    entries.every(([key, item]) => {
+      const other = ownPlainValue(b, key);
+
+      return other !== undefined && samePlainValue(item, other);
+    })
+  );
+}
+
+function clonePlainValue(value: PlainValue): PlainValue {
+  if (!isPlainNode(value)) {
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    return value.map(clonePlainValue);
+  }
+
+  const copy = Object.fromEntries(
+    ownPlainEntries(value).map(([key, item]) => {
+      return [key, clonePlainValue(item)];
+    })
+  );
+
+  if (Object.getPrototypeOf(value) === null) {
+    Object.setPrototypeOf(copy, null);
+  }
+
+  return copy;
+}
+
+const plainValue: fc.Arbitrary<PlainValue> = fc.letrec<{ value: PlainValue }>((tie) => {
   return {
     value: fc.oneof(
       { depthSize: "small", withCrossShrink: true },
-      fc.constantFrom("null", "true", "false", "0", "-0", "1", '"a"', '"b"', "[]", "{}"),
-      fc.array(tie("value"), { maxLength: 3 }).map((items) => {
-        return `[${items.join(",")}]`;
-      }),
+      fc.constantFrom<PlainValue>(null, true, false, 0, -0, 1, Number.NaN, "a", "b"),
+      fc.array(tie("value"), { maxLength: 3 }),
       fc
-        .uniqueArray(
-          fc.tuple(
-            fc.constantFrom("a", "b", "c", "__proto__", "constructor", "toString"),
-            tie("value")
-          ),
-          {
-            maxLength: 3,
-            selector: ([key]) => {
-              return key;
-            },
-          }
+        .tuple(
+          fc.boolean(),
+          fc.uniqueArray(
+            fc.tuple(
+              fc.constantFrom("a", "b", "c", "__proto__", "constructor", "toString"),
+              tie("value")
+            ),
+            {
+              maxLength: 3,
+              selector: ([key]) => {
+                return key;
+              },
+            }
+          )
         )
-        .map((members) => {
-          return `{${members
-            .map(([key, value]) => {
-              return `"${key}":${value}`;
-            })
-            .join(",")}}`;
+        .map(([nullProto, members]): PlainValue => {
+          const object = Object.fromEntries(members);
+
+          if (nullProto) {
+            Object.setPrototypeOf(object, null);
+          }
+
+          return object;
         })
     ),
   };
 }).value;
 
-const json = jsonText.map(parseJson);
-
 function reusedWhereEqual(
-  previous: JsonValue | undefined,
-  next: JsonValue,
-  result: JsonValue
+  previous: PlainValue | undefined,
+  next: PlainValue,
+  result: PlainValue
 ): boolean {
-  if (previous !== undefined && sameJson(previous, next)) {
-    return result === previous || !isNode(result);
+  if (previous !== undefined && samePlainValue(previous, next)) {
+    return Object.is(result, previous) || !isPlainNode(result);
   }
 
-  if (!isNode(result) || result === next || previous === undefined) {
+  if (!isPlainNode(result) || result === next || previous === undefined) {
     return true;
   }
 
-  return ownEntries(next).every(([key, item]) => {
-    const shared = ownValue(result, key);
+  return ownPlainEntries(next).every(([key, item]) => {
+    const shared = ownPlainValue(result, key);
 
-    return shared !== undefined && reusedWhereEqual(ownValue(previous, key), item, shared);
+    return shared !== undefined && reusedWhereEqual(ownPlainValue(previous, key), item, shared);
   });
 }
 
-describe("structural sharing, for any JSON data before and after", () => {
-  it("gives data equal to the new data, prototypes included", () => {
+describe("structural sharing, for any plain data before and after", () => {
+  it("gives data equal to the new data, prototypes and -0/NaN included", () => {
     fc.assert(
-      fc.property(json, json, (previous, next) => {
-        expect(sameJson(replaceEqualDeep(previous, next), next)).toBeTruthy();
+      fc.property(plainValue, plainValue, (previous, next) => {
+        expect(samePlainValue(replaceEqualDeep(previous, next), next)).toBeTruthy();
       }),
       { numRuns: 2000 }
     );
@@ -149,7 +231,7 @@ describe("structural sharing, for any JSON data before and after", () => {
 
   it("keeps each part of the old data that equals the new data", () => {
     fc.assert(
-      fc.property(json, json, (previous, next) => {
+      fc.property(plainValue, plainValue, (previous, next) => {
         expect(reusedWhereEqual(previous, next, replaceEqualDeep(previous, next))).toBeTruthy();
       }),
       { numRuns: 2000 }
@@ -158,14 +240,14 @@ describe("structural sharing, for any JSON data before and after", () => {
 
   it("changes neither input, and gives the same result when shared again", () => {
     fc.assert(
-      fc.property(jsonText, jsonText, (previousText, nextText) => {
-        const previous = parseJson(previousText);
-        const next = parseJson(nextText);
+      fc.property(plainValue, plainValue, (previous, next) => {
+        const previousSnapshot = clonePlainValue(previous);
+        const nextSnapshot = clonePlainValue(next);
         const result = replaceEqualDeep(previous, next);
 
-        expect(sameJson(previous, parseJson(previousText))).toBeTruthy();
-        expect(sameJson(next, parseJson(nextText))).toBeTruthy();
-        expect(replaceEqualDeep(result, next)).toBe(result);
+        expect(samePlainValue(previous, previousSnapshot)).toBeTruthy();
+        expect(samePlainValue(next, nextSnapshot)).toBeTruthy();
+        expect(Object.is(replaceEqualDeep(result, next), result)).toBeTruthy();
       }),
       { numRuns: 2000 }
     );

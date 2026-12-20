@@ -292,14 +292,17 @@ function useRendered(
   { read_, fetch_ }: QueryClientInternals,
   thenables: RefObject<readonly Promise<void>[]>
 ): Rendered[] {
-  const delivered = entries.map((entry, index) => {
-    const item = state[index];
+  const delivered = entries.map((entry) => {
+    const key = keyOf(entry);
+
+    const item = state.find((candidate) => {
+      return candidate.queryHash_ === key;
+    });
+
     const cached = read_(entry);
 
     const snapshot =
-      item?.queryHash_ === keyOf(entry) && hasData(item.snapshot_) && hasData(cached)
-        ? item.snapshot_
-        : cached;
+      item !== undefined && hasData(item.snapshot_) && hasData(cached) ? item.snapshot_ : cached;
 
     if (!hasData(snapshot)) {
       fetchOptimistic(entry, snapshot, fetch_);

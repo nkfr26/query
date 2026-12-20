@@ -50,6 +50,12 @@ function innermostList(value: NestedList): NestedList {
   return current;
 }
 
+function withoutPrototype<T extends object>(value: T): T {
+  Object.setPrototypeOf(value, null);
+
+  return value;
+}
+
 describe(replaceEqualDeep, () => {
   it("takes a Date from the new value even when the old value holds an equal-looking one", () => {
     const next = { at: new Date(2) };
@@ -65,6 +71,51 @@ describe(replaceEqualDeep, () => {
     expect(replaceEqualDeep(previous, { owner: { __proto__: null, id: 1 } }).owner).toBe(
       previous.owner
     );
+  });
+
+  it("preserves the new value's prototype when Object.prototype and null-prototype objects meet", () => {
+    const child = { id: 1 };
+    const plain = { child };
+    const nullProto = withoutPrototype({ child: { id: 1 } });
+
+    const plainToNull = replaceEqualDeep(plain, nullProto);
+    const nullToPlain = replaceEqualDeep(nullProto, plain);
+
+    expect(Object.getPrototypeOf(plainToNull)).toBeNull();
+    expect(plainToNull.child).toBe(child);
+    expect(Object.getPrototypeOf(nullToPlain)).toBe(Object.prototype);
+    expect(nullToPlain.child).toBe(nullProto.child);
+  });
+
+  it("preserves a null prototype and own __proto__ property when a null-prototype object changes", () => {
+    const previous = withoutPrototype(Object.fromEntries([["a", 1]]));
+
+    const next = withoutPrototype(
+      Object.fromEntries([
+        ["a", 1],
+        ["__proto__", 2],
+      ])
+    );
+
+    const result = replaceEqualDeep(previous, next);
+
+    expect(Object.getPrototypeOf(result)).toBeNull();
+    expect(Object.hasOwn(result, "__proto__")).toBeTruthy();
+    expect(Object.getOwnPropertyDescriptor(result, "__proto__")?.value).toBe(2);
+  });
+
+  it("distinguishes -0 from +0 and reuses equal NaN containers", () => {
+    const prevObj = { value: 0 };
+    const nextObj = replaceEqualDeep(prevObj, { value: -0 });
+    const prevArr = [0];
+    const nextArr = replaceEqualDeep(prevArr, [-0]);
+    const nanObj = { value: Number.NaN };
+    const nanArr = [Number.NaN];
+
+    expect(Object.is(nextObj.value, -0)).toBeTruthy();
+    expect(Object.is(nextArr[0], -0)).toBeTruthy();
+    expect(replaceEqualDeep(nanObj, { value: Number.NaN })).toBe(nanObj);
+    expect(replaceEqualDeep(nanArr, [Number.NaN])).toBe(nanArr);
   });
 
   it("replaces null with the new object", () => {

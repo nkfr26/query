@@ -58,9 +58,10 @@ The laws, from SPEC.md, "SSR":
   data was sent before; nothing is sent twice ("シェルを描画する間に取得したデータは、</head> の前
   に入れる"; "後から取得したデータは、React が次に HTML を書き出すときに、その先頭に入れる"; "区切
   りとみなした場所の後で最初に来る、差し込める位置に入れる").
-- Failures. For every entry whose latest server fetch failed, or that the server invalidated after
-  its latest successful fetch, no script carries its data until a later fetch succeeds ("サーバーで
-  失敗したエントリは送らない"; the invalidated case is a decision, below).
+- Failures. For every entry whose latest server fetch failed, or that the server invalidated or
+  removed after its latest successful fetch, no script carries its data until a later fetch
+  succeeds ("サーバーで失敗したエントリは送らない"; "remove はサーバーで消したデータのエントリを
+  消す"; the invalidated case is a decision, below).
 - The HTML. For every response, the output without the injected scripts is the input byte for byte
   and parses via `parse5` to the same DOM tree and parser mode; each script carries the nonce; no
   output chunk is empty; the stream ends without an error, also when the reader cancels it, leaving
@@ -138,7 +139,7 @@ interface ServerEvent {
   readonly id: number;
   // The chunk this event comes before; past the last chunk means before the response ends.
   readonly before: number;
-  readonly kind: "fetch" | "fail" | "invalidate";
+  readonly kind: "fetch" | "fail" | "invalidate" | "remove";
   readonly response: JsonTree;
   // Milliseconds since the server's previous event; -5000 is a server clock that goes back.
   readonly gap: number;
@@ -187,6 +188,7 @@ interface History {
   readonly definitionGcTime: "absent" | 7000;
   readonly watch: "none" | 0 | 1 | 2;
   readonly watchDuringAction: boolean;
+  readonly watchRefetch: boolean;
 }
 
 const IDS = [0, 1, 2] as const;
@@ -252,7 +254,8 @@ const histories: fc.Arbitrary<History> = fc.record({
         "fetch" as const,
         "fetch" as const,
         "fail" as const,
-        "invalidate" as const
+        "invalidate" as const,
+        "remove" as const
       ),
       response: jsonTree,
       gap: fc.oneof(fc.integer({ min: 1, max: 2000 }), fc.constant(-5000)),
@@ -288,6 +291,7 @@ const histories: fc.Arbitrary<History> = fc.record({
   definitionGcTime: fc.constantFrom("absent" as const, 7000 as const),
   watch: fc.constantFrom("none" as const, "none" as const, ...IDS),
   watchDuringAction: fc.boolean(),
+  watchRefetch: fc.boolean(),
 });
 
 const T0 = 1_700_000_000_000;
@@ -304,7 +308,7 @@ const FRAGMENT_END = "</div>";
 interface PlannedEvent {
   readonly id: number;
   readonly before: number;
-  readonly kind: "fetch" | "fail" | "invalidate";
+  readonly kind: "fetch" | "fail" | "invalidate" | "remove";
   readonly text: string;
   readonly at: number;
 }
@@ -387,6 +391,41 @@ function chunksOf(history: History): string[] {
   return [...cut(shell, [history.shellSplit]), ...flushes.flat()];
 }
 
+function shouldWatchRefetch(
+  history: History,
+  watch: number | undefined,
+  ending: "close" | "cancel",
+  events: readonly PlannedEvent[],
+  priors: readonly BrowserPrior[]
+): boolean {
+  if (watch === undefined) {
+    return false;
+  }
+
+  if (history.watchDuringAction && history.write.kind === "remove entry") {
+    return true;
+  }
+
+  if (!history.watchRefetch || history.write.kind !== "none") {
+    return false;
+  }
+
+  if (history.serialize !== "default" || ending !== "close") {
+    return false;
+  }
+
+  const priorAt = priors[watch]?.at ?? 0;
+
+  return (
+    events.some((event) => {
+      return event.id === watch && event.kind === "fetch" && event.at > priorAt;
+    }) &&
+    !events.some((event) => {
+      return event.id === watch && event.kind !== "fetch";
+    })
+  );
+}
+
 // Legality lives here. Events run in chunk order. A cancelled response needs a macrotask after its
 // shell, or the shell was never written: such a history ends by closing instead.
 function resolve(history: History): Plan {
@@ -431,11 +470,13 @@ function resolve(history: History): Plan {
       ? history.watch
       : undefined;
 
+  const ending = pauses.includes(true) ? history.ending : "close";
+
   return {
     document: history.document,
     chunks,
     pauses,
-    ending: pauses.includes(true) ? history.ending : "close",
+    ending,
     nonce: history.nonce === "none" ? undefined : history.nonce,
     serialize: history.serialize,
     events,
@@ -448,8 +489,7 @@ function resolve(history: History): Plan {
     queryGcTime: history.definitionGcTime === "absent" ? GC_TIME : history.definitionGcTime,
     watch,
     watchDuringAction: watch !== undefined && history.watchDuringAction,
-    watchRefetch:
-      watch !== undefined && history.watchDuringAction && history.write.kind === "remove entry",
+    watchRefetch: shouldWatchRefetch(history, watch, ending, events, priors),
   };
 }
 
@@ -1004,6 +1044,19 @@ function planReach(plan: Plan, failing: Script | undefined, reach: Set<string>):
   ) {
     reach.add("failed on the server");
   }
+
+  const fetched = new Set<number>();
+
+  for (const event of plan.events) {
+    if (event.kind === "fetch") {
+      fetched.add(event.id);
+    } else if (event.kind === "remove" && fetched.has(event.id)) {
+      reach.add("removed while observed on the server");
+      fetched.delete(event.id);
+    } else {
+      fetched.delete(event.id);
+    }
+  }
 }
 
 // What the browser holds before the first script: its own writes and failed fetches.
@@ -1345,6 +1398,10 @@ function watchedAfter(
       if (plan.watchDuringAction) {
         reach.add("received data held during an Action");
       }
+
+      if (plan.watchRefetch && plan.write.kind === "none") {
+        reach.add("received data cancels an in-flight refetch");
+      }
     }
 
     if (record.removed) {
@@ -1555,7 +1612,59 @@ async function readAll(
   }
 }
 
-async function serverEvents(server: QueryClient, plan: Plan, before: number): Promise<void> {
+function ServerObserved({ id }: { readonly id: number }): ReactNode {
+  useQuery({ ...serverQueries.detail(id), staleTime: Infinity });
+
+  return null;
+}
+
+async function observeOnServer(
+  server: QueryClient,
+  id: number,
+  serverRoots: Map<number, Root>
+): Promise<void> {
+  if (serverRoots.has(id)) {
+    return;
+  }
+
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  serverRoots.set(id, root);
+
+  await act(async () => {
+    root.render(
+      <QueryProvider client={server}>
+        <Suspense fallback={null}>
+          <ServerObserved id={id} />
+        </Suspense>
+      </QueryProvider>
+    );
+    await flushMicrotasks();
+  });
+}
+
+function unobserveOnServer(server: QueryClient, id: number, serverRoots: Map<number, Root>): void {
+  const root = serverRoots.get(id);
+
+  if (root === undefined) {
+    return;
+  }
+
+  serverRoots.delete(id);
+  act(() => {
+    root.unmount();
+  });
+  server.remove(serverQueries.detail(id));
+}
+
+async function serverEvents(
+  server: QueryClient,
+  plan: Plan,
+  before: number,
+  serverRoots: Map<number, Root>,
+  validData: Set<number>
+): Promise<void> {
   const due = plan.events.filter((event) => {
     return event.before === before;
   });
@@ -1564,11 +1673,31 @@ async function serverEvents(server: QueryClient, plan: Plan, before: number): Pr
     vi.setSystemTime(event.at);
     const entry = serverQueries.detail(event.id);
 
+    if (event.kind === "remove") {
+      if (validData.has(event.id)) {
+        await observeOnServer(server, event.id, serverRoots);
+      }
+
+      server.remove(entry);
+      validData.delete(event.id);
+
+      return;
+    }
+
+    unobserveOnServer(server, event.id, serverRoots);
+
     if (event.kind === "invalidate") {
       await server.invalidate(entry);
+      validData.delete(event.id);
     } else {
       responses.set(event.id, event.kind === "fetch" ? event.text : null);
       await server.query({ ...entry, staleTime: 0 }).catch(() => {});
+
+      if (event.kind === "fetch") {
+        validData.add(event.id);
+      } else {
+        validData.delete(event.id);
+      }
     }
   });
 }
@@ -1619,43 +1748,57 @@ async function serve(plan: Plan): Promise<Served> {
   const reading = readToEnd();
 
   const writer = writable.getWriter();
+  const serverRoots = new Map<number, Root>();
+  const validData = new Set<number>();
 
-  await inOrder(plan.chunks.entries(), async ([index, chunk]) => {
-    await serverEvents(server, plan, index);
-    void writer.write(encoder.encode(chunk)).catch(() => {});
-    await flushMicrotasks();
-
-    if (plan.pauses[index] === true) {
-      vi.advanceTimersByTime(0);
+  try {
+    await inOrder(plan.chunks.entries(), async ([index, chunk]) => {
+      await serverEvents(server, plan, index, serverRoots, validData);
+      void writer.write(encoder.encode(chunk)).catch(() => {});
       await flushMicrotasks();
+
+      if (plan.pauses[index] === true) {
+        vi.advanceTimersByTime(0);
+        await flushMicrotasks();
+      }
+    });
+
+    await serverEvents(server, plan, plan.chunks.length, serverRoots, validData);
+
+    if (plan.ending === "cancel") {
+      await reader.cancel().catch(() => {});
+    } else {
+      void writer.close().catch(() => {});
     }
-  });
 
-  await serverEvents(server, plan, plan.chunks.length);
+    const settled = await withinTurns(reading, 50);
+    const ended = settled ? await reading : "stuck";
 
-  if (plan.ending === "cancel") {
-    await reader.cancel().catch(() => {});
-  } else {
-    void writer.close().catch(() => {});
+    return {
+      html: decoder.decode(
+        new Uint8Array(
+          parts.flatMap((part) => {
+            return [...part];
+          })
+        )
+      ),
+      ended,
+      emptyChunks: parts.filter((part) => {
+        return part.length === 0;
+      }).length,
+      timers: vi.getTimerCount(),
+    };
+  } finally {
+    for (const root of serverRoots.values()) {
+      act(() => {
+        root.unmount();
+      });
+    }
+
+    serverRoots.clear();
+    server.clear();
+    document.body.replaceChildren();
   }
-
-  const settled = await withinTurns(reading, 50);
-  const ended = settled ? await reading : "stuck";
-
-  return {
-    html: decoder.decode(
-      new Uint8Array(
-        parts.flatMap((part) => {
-          return [...part];
-        })
-      )
-    ),
-    ended,
-    emptyChunks: parts.filter((part) => {
-      return part.length === 0;
-    }).length,
-    timers: vi.getTimerCount(),
-  };
 }
 
 function advanceTo(time: number): void {
@@ -2051,6 +2194,14 @@ async function drive(
       });
     }
 
+    if (plan.watchRefetch && plan.write.kind === "none") {
+      await act(async () => {
+        browserPendingCancel?.();
+        browserPendingCancel = undefined;
+        await flushMicrotasks();
+      });
+    }
+
     if (watchRoot !== undefined) {
       observe("watched", watched);
       act(() => {
@@ -2430,6 +2581,8 @@ const STATES = [
   "failed prior expires before arrival",
   "clear() drops a browser prior before arrival",
   "received data held during an Action",
+  "received data cancels an in-flight refetch",
+  "removed while observed on the server",
   "a cached entry receives equal server data again",
 ] as const;
 
@@ -2471,6 +2624,7 @@ function plain(history: History, changes: Partial<History>): History {
     definitionGcTime: "absent",
     watch: "none",
     watchDuringAction: false,
+    watchRefetch: false,
     ...changes,
   };
 }
@@ -2520,6 +2674,19 @@ const constructed = [
       return plain(history, {
         events: [{ ...fetchOf(1, 0, literal('"a"')), gap: 2000 }],
         priors: [none, { kind: "data", at: 0 }, none],
+      });
+    },
+  },
+  {
+    name: "newer received data cancels an in-flight browser refetch",
+    enters: ["received data cancels an in-flight refetch"],
+    build: (history: History): History => {
+      return plain(history, {
+        events: [{ ...fetchOf(1, 0, literal('"a"')), gap: 2000 }],
+        priors: [none, { kind: "data", at: 0 }, none],
+        watch: 1,
+        watchDuringAction: true,
+        watchRefetch: true,
       });
     },
   },
@@ -2688,6 +2855,15 @@ const constructed = [
           { ...fetchOf(1, 0), kind: "fail" },
           fetchOf(2, 0),
         ],
+      });
+    },
+  },
+  {
+    name: "the server removes an observed entry before the shell goes out",
+    enters: ["held back before it was sent", "removed while observed on the server"],
+    build: (history: History): History => {
+      return plain(history, {
+        events: [fetchOf(0, 0), { ...fetchOf(0, 0), kind: "remove" }, fetchOf(1, 0)],
       });
     },
   },
@@ -3175,10 +3351,11 @@ oracleProperty({
   id: "ssr-transfer/failures",
   law: {
     statement:
-      "For every entry whose latest server fetch failed, or that the server invalidated after its latest successful fetch, no script carries its data until a later fetch succeeds.",
+      "For every entry whose latest server fetch failed, or that the server invalidated or removed after its latest successful fetch, no script carries its data until a later fetch succeeds.",
     authority:
-      'SPEC.md, "SSR": "サーバーで失敗したエントリは送らない". The invalidated case: decision by nkfr26 (GitHub nkfr26), 2026-12-10: data the server invalidated is not sent, so the browser fetches it, as it would refetch data that TanStack Query sends marked invalidated.',
-    limits: "The server has no component, so an invalidate only marks the data.",
+      'SPEC.md, "SSR": "サーバーで失敗したエントリは送らない"; "キャッシュを消す操作": "remove はサーバーで消したデータのエントリを消す". The invalidated case: decision by nkfr26 (GitHub nkfr26), 2026-12-10: data the server invalidated is not sent, so the browser fetches it, as it would refetch data that TanStack Query sends marked invalidated.',
+    limits:
+      "The server mounts an observer only around a remove event so the removed_ state is exercised; invalidates run without a mounted observer so they only mark the data.",
   },
   histories: historiesFor(),
   resolve,

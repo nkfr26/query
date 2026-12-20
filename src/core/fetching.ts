@@ -4,6 +4,15 @@ import { INTERNAL } from "./types.ts";
 import type { QueryEntry, QueryScope } from "./types.ts";
 import { matchQuery } from "./utils.ts";
 
+const DELIVERED_IDLE = 0;
+const DELIVERED_PENDING_IDLE = 1;
+const DELIVERED_ACTIVE = 2;
+
+type DeliveredState =
+  | typeof DELIVERED_IDLE
+  | typeof DELIVERED_PENDING_IDLE
+  | typeof DELIVERED_ACTIVE;
+
 export interface FetchingObserver {
   readonly scope_: QueryScope | undefined;
   readonly value_: boolean;
@@ -12,11 +21,16 @@ export interface FetchingObserver {
 }
 
 export interface FetchingHook {
-  readonly observers_: Map<
-    FetchingObserver,
-    { readonly value_: boolean; readonly urgent_: boolean }
-  >;
-  readonly notify_: (entry: QueryEntry, urgent: boolean) => void;
+  readonly observers_: Map<FetchingObserver, { state_: DeliveredState }>;
+  readonly notify_: (entry: QueryEntry, cleared: boolean) => void;
+}
+
+function deliveredState(fetching: boolean, urgent: boolean): DeliveredState {
+  if (fetching) {
+    return DELIVERED_ACTIVE;
+  }
+
+  return urgent ? DELIVERED_IDLE : DELIVERED_PENDING_IDLE;
 }
 
 export function isFetching(client: QueryClient, scope?: QueryScope): boolean {
@@ -30,12 +44,9 @@ export function isFetching(client: QueryClient, scope?: QueryScope): boolean {
 }
 
 function createFetchingHook(client: QueryClient): FetchingHook {
-  const observers = new Map<
-    FetchingObserver,
-    { readonly value_: boolean; readonly urgent_: boolean }
-  >();
+  const observers = new Map<FetchingObserver, { state_: DeliveredState }>();
 
-  const notifyObserver = createNotifier((observer: FetchingObserver, urgent) => {
+  const notifyObserver = createNotifier((observer: FetchingObserver, cleared) => {
     const state = observers.get(observer);
 
     if (state === undefined) {
@@ -43,19 +54,21 @@ function createFetchingHook(client: QueryClient): FetchingHook {
     }
 
     const next = isFetching(client, observer.scope_);
+    const urgent = next || cleared;
+    const delivery = deliveredState(next, urgent);
 
-    if (next !== state.value_ || (urgent && !state.urgent_)) {
-      observers.set(observer, { value_: next, urgent_: urgent });
+    if (delivery !== state.state_ && (urgent || state.state_ === DELIVERED_ACTIVE)) {
+      state.state_ = delivery;
       observer.onQueryUpdate_(next, urgent);
     }
   });
 
   return {
     observers_: observers,
-    notify_: (entry, urgent) => {
+    notify_: (entry, cleared) => {
       for (const observer of observers.keys()) {
         if (observer.scope_ === undefined || matchQuery(observer.scope_, entry)) {
-          notifyObserver(observer, urgent);
+          notifyObserver(observer, cleared);
         }
       }
     },
@@ -69,7 +82,7 @@ export function observeFetching(client: QueryClient, observer: FetchingObserver)
   const value = isFetching(client, observer.scope_);
   const urgent = value === observer.value_ || value || observer.clears_ !== internals.clears_();
 
-  observers_.set(observer, { value_: value, urgent_: urgent });
+  observers_.set(observer, { state_: deliveredState(value, urgent) });
 
   if (value !== observer.value_) {
     observer.onQueryUpdate_(value, urgent);

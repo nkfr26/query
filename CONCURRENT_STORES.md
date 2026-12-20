@@ -12,7 +12,7 @@ React が外部のストアを並行機能に対応させる API を出したと
 
 データ経路 (`notifyData`) はエントリのデータが変わったとき、データのない状態で取得に失敗したとき、または `clear()` でデータが消えたときだけデータ観測者 (`query.observers_`) へ通知する (`INVARIANTS.md` N2)。`setData` と既存記録への `hydrate` は前のデータがないか、構造共有 (`replaceEqualDeep`) の結果が `!Object.is(previous, next)` のときだけ `urgent: false` で通知し、`run` はデータを持たない記録 (`current.kind_ !== SETTLED_DATA`) の取得が失敗したときだけ `urgent: false` で通知する。`clear()` は記録のデータを空にして `urgent: true` で通知する。`startFetch`、データ保持中の再取得失敗 (`run`)、`remove` はデータ参照が変わらないため通知しない。
 
-取得状態経路 (`src/core/fetching.ts`) は `useIsFetching(scope?)` が登録する受動的な観測者 (`observers`) へ通知する。`startFetch` で記録の取得状態が `false -> true` になったときと `clear()` で取得を中断したときは対象スコープに一致する観測者へ `urgent: true` で通知し、取得の終了 (`run`) や書き込み (`setData`)・削除 (`remove`) による中断で `true -> false` になったときは `urgent: false` で通知する。配送時に最新の `isFetching(scope)` を計算して渡すため、同じ microtask 内の往復 (`false -> true -> false`) は最新値 1 回にまとまる。観測者ごとに最後に届けた値と `urgent` を覚えておき、値が変わらない通知は届けない。ただし、前に `urgent: false` で届けた値は transition の中で待っていることがあるため、今回の通知が `urgent: true` なら同じ値でも届ける。
+取得状態経路 (`src/core/fetching.ts`) は `useIsFetching(scope?)` が登録する受動的な観測者 (`observers`) へ通知する。`clear()` で取得を中断したときは `cleared: true`、取得の開始 (`startFetch`) や終了 (`run`)・書き込み (`setData` / `hydrate`)・削除 (`remove`) による中断は `cleared: false` で対象スコープの観測者へ通知する。配送時に最新の `isFetching(scope)` を計算し、`next || cleared` を `urgent` として渡すため、同じ microtask 内の往復 (`false -> true -> false`) は最新値 1 回にまとまり、`clear()` を伴わない通常の終了が `urgent: true` になることはない。観測者ごとに最後に届けた状態 (`DELIVERED_IDLE` / `DELIVERED_PENDING_IDLE` / `DELIVERED_ACTIVE`) を覚えておき、値が変わらない通知は届けない。ただし、前に `urgent: false` で届けた値は transition の中で待っていることがあるため、今回の通知が `urgent: true` なら同じ値でも届ける。
 
 ### React 配送層 (`src/react/`)
 

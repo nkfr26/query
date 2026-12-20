@@ -24,7 +24,7 @@ export function ownEntries(value: JsonValue): [string, JsonValue][] {
   });
 }
 
-export function ownValue(value: JsonValue, key: string): JsonValue | undefined {
+function ownValue(value: JsonValue, key: string): JsonValue | undefined {
   return ownEntries(value).find(([name]) => {
     return name === key;
   })?.[1];
