@@ -8,11 +8,11 @@ React が外部のストアを並行機能に対応させる API を出したと
 
 ### コア層 (`src/core/`)
 
-キャッシュ本体 (`src/core/query-client.ts`) は `createNotifier` (`src/core/notify.ts`) を通して次の microtask で各購読先へ通知を届ける。同じ microtask 内の複数回の通知は通知先ごとに 1 回にまとまり、1 回でも `urgent: true` が含まれれば `urgent: true` で届く (`INVARIANTS.md` N1)。
+キャッシュ本体 (`src/core/query-client.ts`) は `createNotifier` (`src/core/notify.ts`) を通して次の microtask で各購読先へ通知を届ける。同じ microtask 内の複数回の通知は通知先ごとに 1 回にまとまり、1 回でも `urgent: true` が含まれれば `urgent: true` で届く。
 
-データ経路 (`notifyData`) はエントリのデータが変わったとき、データのない状態で取得に失敗したとき、または `clear()` でデータが消えたときだけデータ観測者 (`query.observers_`) へ通知する (`INVARIANTS.md` N2)。`setData` と既存記録への `hydrate` は前のデータがないか、構造共有 (`replaceEqualDeep`) の結果が `!Object.is(previous, next)` のときだけ `urgent: false` で通知し、`run` はデータを持たない記録 (`current.kind_ !== SETTLED_DATA`) の取得が失敗したときだけ `urgent: false` で通知する。`clear()` は記録のデータを空にして `urgent: true` で通知する。`startFetch`、データ保持中の再取得失敗 (`run`)、`remove` はデータ参照が変わらないため通知しない。
+データ経路 (`notifyData`) はエントリのデータが変わったとき、データのない状態で取得に失敗したとき、または `clear()` でデータが消えたときだけデータ観測者 (`query.observers_`) へ通知する。`setData` と既存記録への `hydrate` は前のデータがないか、構造共有 (`replaceEqualDeep`) の結果が `!Object.is(previous, next)` のときだけ `urgent: false` で通知し、`run` はデータを持たない記録 (`current.kind_ !== SETTLED_DATA`) の取得が失敗したときだけ `urgent: false` で通知する。`clear()` は記録のデータを空にして `urgent: true` で通知する。`startFetch`、データ保持中の再取得失敗 (`run`)、`remove` はデータ参照が変わらないため通知しない。
 
-取得状態経路 (`src/core/fetching.ts`) は `useIsFetching(scope?)` が登録する受動的な観測者 (`observers`) へ通知する。`clear()` で取得を中断したときは `cleared: true`、取得の開始 (`startFetch`) や終了 (`run`)・書き込み (`setData` / `hydrate`)・削除 (`remove`) による中断は `cleared: false` で対象スコープの観測者へ通知する。配送時に最新の `isFetching(scope)` を計算し、`next || cleared` を `urgent` として渡すため、同じ microtask 内の往復 (`false -> true -> false`) は最新値 1 回にまとまり、`clear()` を伴わない通常の終了が `urgent: true` になることはない。観測者ごとに最後に届けた状態 (`DELIVERED_IDLE` / `DELIVERED_PENDING_IDLE` / `DELIVERED_ACTIVE`) を覚えておき、値が変わらない通知は届けない。ただし、前に `urgent: false` で届けた値は transition の中で待っていることがあるため、今回の通知が `urgent: true` なら同じ値でも届ける。
+取得状態経路 (`src/core/fetching.ts`) は `useIsFetching(scope?)` が登録する受動的な観測者 (`observers`) へ通知する。`clear()` で取得を中断したときは `cleared: true`、取得の開始 (`startFetch`)、終了 (`run`)、書き込み (`setData` / `hydrate`) や削除 (`remove`) による中断のときは `cleared: false` で対象スコープの観測者へ通知する。配送時に最新の `isFetching(scope)` を計算し、`next || cleared` を `urgent` として渡すため、同じ microtask 内の往復 (`false -> true -> false`) は最新値 1 回にまとまり、`clear()` を伴わない通常の終了が `urgent: true` になることはない。観測者ごとに最後に届けた状態 (`DELIVERED_IDLE` / `DELIVERED_PENDING_IDLE` / `DELIVERED_ACTIVE`) を覚えておき、値が変わらない通知は届けない。ただし、前に `urgent: false` で届けた値は transition の中で待っていることがあるため、今回の通知が `urgent: true` なら同じ値でも届ける。
 
 ### React 配送層 (`src/react/`)
 
@@ -89,7 +89,6 @@ PR `#38728` のストアでは、描画が読む値はその描画の lane で�
 - `SPEC.md`「キャッシュの変更の届け方」の節の、Action の実行中に transition の外でマウントした `useQuery` の表示の違いの表と、この表を参照する「楽観的更新」の節の `confirmed` の説明
 - `tests/react/delivery.oracle.test.tsx` の法則 `delivery/held`。Action の途中に初めてコミットしたコンポーネントが、そのときの値を出すことを前提にしている
 - `tests/react/delivery.test.tsx` の「reads the latest cache after clear() until the Action ends, also once a fetch starts」と「reads the refetched data during an Action after clear() runs between render and mount」
-- `tests/react/delivery.property.test.tsx` の「a component whose data clear() removed during an Action, for any later changes」。正解が「その描画の時点のキャッシュ」から「React が決める値」に変わるので、描画の中でキャッシュを読む `useCacheInRender` と、その `"use no memo"` も要らなくなる
 
 ## 見直すきっかけ
 
@@ -101,7 +100,7 @@ PR `#38728` のストアでは、描画が読む値はその描画の lane で�
 ## 関連ファイル
 
 - 仕様: `SPEC.md` (「キャッシュの変更の届け方」「再描画を減らす仕組み」「React Compiler」「クエリのエラー」)
-- 不変条件: `INVARIANTS.md` (C2、N1、N2、U1〜U4)
+- 形式検証: `tests/tla/fetching-delivery.tla.ts`、`tests/tla/query-client-hydration.tla.ts`
 - コア通知: `src/core/query.ts`、`src/core/query-client.ts`、`src/core/fetching.ts`、`src/core/notify.ts`
 - React 配送層: `src/react/use-base-query.ts`、`src/react/use-is-fetching.ts`
-- 配送テスト: `tests/react/delivery.oracle.test.tsx`、`tests/react/delivery.property.test.tsx`、`tests/react/delivery.test.tsx`
+- 配送テスト: `tests/react/delivery.oracle.test.tsx`、`tests/react/delivery.test.tsx`

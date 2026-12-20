@@ -33,10 +33,10 @@
     "check": "vp check",
     "prepublishOnly": "vp run build",
     "prepare": "vp config",
-    "fix": "ultracite fix",
     "fallow": "fallow",
     "fallow:coverage": "vp test --project node --project dom --coverage --coverage.reporter=json --coverage.reportsDirectory=.fallow/coverage",
     "fallow:audit": "vp run fallow:coverage && fallow audit --base main --coverage .fallow/coverage/coverage-final.json",
+    "tla": "vpx scripts/tla.ts",
     "oracle:gaps": "oracle-gaps --package . --config vitest.oracle.config.ts --no-store"
   },
   "devDependencies": {
@@ -64,6 +64,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-error-boundary": "^6.1.7",
+    "tla": "^0.0.22",
     "typescript": "^7.1.2",
     "ultracite": "8.3.2",
     "valibot": "^1.6.0",

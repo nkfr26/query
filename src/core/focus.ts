@@ -1,7 +1,7 @@
 import type { QueryClientInternals } from "./query-client.ts";
 import { getSnapshot, isStaleByTime } from "./query.ts";
 
-export function refetchStale({ queries_, fetch_ }: QueryClientInternals): void {
+function refetchStale({ queries_, fetch_ }: QueryClientInternals): void {
   for (const query of queries_.values()) {
     const snapshot = getSnapshot(query);
 

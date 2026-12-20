@@ -9,10 +9,6 @@ type ChildNode = DefaultTreeAdapterMap["childNode"];
 
 type Verdict = "run" | "inert";
 
-const MARKER = "/*injected*/";
-
-export const INJECTED_SCRIPT = `<script>${MARKER}</script>`;
-
 export interface InjectedScript {
   readonly verdict: Verdict;
   readonly text: string;
@@ -29,7 +25,7 @@ function injectedScriptOf(node: ChildNode, inHtml: boolean): InjectedScript | un
     node.childNodes.length !== 1 ||
     content === undefined ||
     !("value" in content) ||
-    (content.value !== MARKER && !content.value.startsWith(`(self.${INBOX}||=[]).push(`))
+    !content.value.startsWith(`(self.${INBOX}||=[]).push(`)
   ) {
     return undefined;
   }

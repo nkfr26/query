@@ -17,7 +17,7 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        test: { name: "node", include: ["tests/{core,bundle}/**/*.test.{ts,tsx}"] },
+        test: { name: "node", include: ["tests/{core,bundle,types}/**/*.test.{ts,tsx}"] },
       },
       {
         extends: true,

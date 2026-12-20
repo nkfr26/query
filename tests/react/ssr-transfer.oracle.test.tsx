@@ -66,7 +66,7 @@ The laws, from SPEC.md, "SSR":
   and parses via `parse5` to the same DOM tree and parser mode; each script carries the nonce; no
   output chunk is empty; the stream ends without an error, also when the reader cancels it, leaving
   no timer; and when `serialize` throws, the response fails with that error and ends before the
-  chunk that would have held the script (INVARIANTS.md H2, H4; "差し込む <script> にその nonce を付
+  chunk that would have held the script ("差し込む <script> にその nonce を付
   ける").
 
 How the oracle knows: the model replays the server's fetches against the chunks and macrotasks to
@@ -389,108 +389,6 @@ function chunksOf(history: History): string[] {
   });
 
   return [...cut(shell, [history.shellSplit]), ...flushes.flat()];
-}
-
-function shouldWatchRefetch(
-  history: History,
-  watch: number | undefined,
-  ending: "close" | "cancel",
-  events: readonly PlannedEvent[],
-  priors: readonly BrowserPrior[]
-): boolean {
-  if (watch === undefined) {
-    return false;
-  }
-
-  if (history.watchDuringAction && history.write.kind === "remove entry") {
-    return true;
-  }
-
-  if (!history.watchRefetch || history.write.kind !== "none") {
-    return false;
-  }
-
-  if (history.serialize !== "default" || ending !== "close") {
-    return false;
-  }
-
-  const priorAt = priors[watch]?.at ?? 0;
-
-  return (
-    events.some((event) => {
-      return event.id === watch && event.kind === "fetch" && event.at > priorAt;
-    }) &&
-    !events.some((event) => {
-      return event.id === watch && event.kind !== "fetch";
-    })
-  );
-}
-
-// Legality lives here. Events run in chunk order. A cancelled response needs a macrotask after its
-// shell, or the shell was never written: such a history ends by closing instead.
-function resolve(history: History): Plan {
-  const chunks = chunksOf(history);
-
-  const pauses = chunks.map((_, index) => {
-    return history.pauses[index] ?? false;
-  });
-
-  let at = T0;
-
-  const events = history.events
-    .map((event) => {
-      return { ...event, before: Math.min(event.before, chunks.length) };
-    })
-    .toSorted((a, b) => {
-      return a.before - b.before;
-    })
-    .map((event): PlannedEvent => {
-      at += event.gap;
-
-      return {
-        id: event.id,
-        before: event.before,
-        kind: event.kind,
-        text: jsonText(event.response),
-        at,
-      };
-    });
-
-  const priors = history.priors.map((prior) => {
-    return { kind: prior.kind, at: T0 + prior.at };
-  });
-
-  const watch =
-    history.watch !== "none" &&
-    priors[history.watch]?.kind === "data" &&
-    (history.write.kind === "none" ||
-      (history.watchDuringAction &&
-        history.write.kind === "remove entry" &&
-        history.write.id === history.watch))
-      ? history.watch
-      : undefined;
-
-  const ending = pauses.includes(true) ? history.ending : "close";
-
-  return {
-    document: history.document,
-    chunks,
-    pauses,
-    ending,
-    nonce: history.nonce === "none" ? undefined : history.nonce,
-    serialize: history.serialize,
-    events,
-    priors,
-    receiveBefore: history.receiveBefore,
-    write: history.write,
-    scriptGap: history.scriptGap,
-    readAfter: history.readAfter,
-    mountAfter: history.mountAfter,
-    queryGcTime: history.definitionGcTime === "absent" ? GC_TIME : history.definitionGcTime,
-    watch,
-    watchDuringAction: watch !== undefined && history.watchDuringAction,
-    watchRefetch: shouldWatchRefetch(history, watch, ending, events, priors),
-  };
 }
 
 // Records: how the oracle records a value. Own enumerable keys in sorted order, prototypes by
@@ -943,6 +841,103 @@ function scriptsOf(plan: Plan, reach: Set<string>): Planned {
   }
 
   return { scripts, blocked: splitBlocked(allStopped, sentScriptIndex) };
+}
+
+function shouldWatchRefetch(history: History, draft: Plan): boolean {
+  const { watch } = draft;
+
+  if (watch === undefined) {
+    return false;
+  }
+
+  if (history.watchDuringAction && history.write.kind === "remove entry") {
+    return true;
+  }
+
+  if (!history.watchRefetch || history.write.kind !== "none") {
+    return false;
+  }
+
+  if (history.serialize !== "default" || draft.ending !== "close") {
+    return false;
+  }
+
+  const priorAt = draft.priors[watch]?.at ?? 0;
+
+  return scriptsOf(draft, new Set()).scripts.some((script) => {
+    return script.items.some((item) => {
+      return item.id === watch && item.at > priorAt;
+    });
+  });
+}
+
+// Legality lives here. Events run in chunk order. A cancelled response needs a macrotask after its
+// shell, or the shell was never written: such a history ends by closing instead.
+function resolve(history: History): Plan {
+  const chunks = chunksOf(history);
+
+  const pauses = chunks.map((_, index) => {
+    return history.pauses[index] ?? false;
+  });
+
+  let at = T0;
+
+  const events = history.events
+    .map((event) => {
+      return { ...event, before: Math.min(event.before, chunks.length) };
+    })
+    .toSorted((a, b) => {
+      return a.before - b.before;
+    })
+    .map((event): PlannedEvent => {
+      at += event.gap;
+
+      return {
+        id: event.id,
+        before: event.before,
+        kind: event.kind,
+        text: jsonText(event.response),
+        at,
+      };
+    });
+
+  const priors = history.priors.map((prior) => {
+    return { kind: prior.kind, at: T0 + prior.at };
+  });
+
+  const watch =
+    history.watch !== "none" &&
+    priors[history.watch]?.kind === "data" &&
+    (history.write.kind === "none" ||
+      (history.watchDuringAction &&
+        history.write.kind === "remove entry" &&
+        history.write.id === history.watch))
+      ? history.watch
+      : undefined;
+
+  const ending = pauses.includes(true) ? history.ending : "close";
+
+  const draft: Plan = {
+    document: history.document,
+    chunks,
+    pauses,
+    ending,
+    nonce: history.nonce === "none" ? undefined : history.nonce,
+    serialize: history.serialize,
+    events,
+    priors,
+    receiveBefore: history.receiveBefore,
+    write: history.write,
+    scriptGap: history.scriptGap,
+    readAfter: history.readAfter,
+    mountAfter: history.mountAfter,
+    queryGcTime: history.definitionGcTime === "absent" ? GC_TIME : history.definitionGcTime,
+    watch,
+    watchDuringAction: watch !== undefined && history.watchDuringAction,
+    watchRefetch: false,
+  };
+
+  return { ...draft, watchRefetch: shouldWatchRefetch(history, draft) };
 }
 
 interface Held {
@@ -3302,9 +3297,9 @@ oracleProperty({
     statement:
       "For every sequence of flushes, each flush's script sits at the flush's first place where a script may go (before </head> for a document's shell, at the start of a page that is not a document) and carries the data that each entry holds when the script is written, unless that same data was sent before; nothing is sent twice.",
     authority:
-      'SPEC.md, "SSR": "シェルを描画する間に取得したデータは、</head> の前に入れる…document ではなく要素に描画する場合は、ストリームの先頭に入れる", "後から取得したデータは、React が次に HTML を書き出すときに、その先頭に入れる" and "区切りとみなした場所の後で最初に来る、差し込める位置に入れる"; INVARIANTS.md H3.',
+      'SPEC.md, "SSR": "シェルを描画する間に取得したデータは、</head> の前に入れる…document ではなく要素に描画する場合は、ストリームの先頭に入れる", "後から取得したデータは、React が次に HTML を書き出すときに、その先頭に入れる" and "区切りとみなした場所の後で最初に来る、差し込める位置に入れる".',
     limits:
-      "The HTML has no raw text, template, svg, or math; tests/core/html-position.property.test.ts checks those places.",
+      "The HTML has no raw text, template, svg, or math; tests/core/html-position.oracle.test.ts checks those places.",
   },
   histories: historiesFor(),
   resolve,
@@ -3421,9 +3416,9 @@ oracleProperty({
     statement:
       "For every response, the output with the injected scripts removed equals the input byte for byte and parses via parse5 to the same DOM tree and parser mode, each script carries the nonce, no chunk of the output is empty, and the stream ends without an error, also when its reader cancels it, leaving no timer; when serialize throws, the response fails with that error and ends before the chunk that would have held the script.",
     authority:
-      'SPEC.md, "SSR": "injectQueryData(client) は HTML のストリームにつなぐ TransformStream を返す…<script> にして HTML に差し込む" and "injectQueryData は差し込む <script> にその nonce を付ける"; INVARIANTS.md H2 and H4; tests/core/ssr-transfer.property.test.ts, "fails the response with what serialize threw, in the shell or any later flush, and lets nothing escape". No empty chunk: decision by nkfr26 (GitHub nkfr26), 2026-12-10: the stream passes on only chunks with bytes, as React writes them.',
+      'SPEC.md, "SSR": "injectQueryData(client) は HTML のストリームにつなぐ TransformStream を返す…<script> にして HTML に差し込む" and "injectQueryData は差し込む <script> にその nonce を付ける". Serialize error and no empty chunk: decision by nkfr26 (GitHub nkfr26), 2026-12-10: serialize failures abort the response before the chunk that would have held the script, and the stream passes on only chunks with bytes, as React writes them.',
     limits:
-      "A small document or fragment; cancelled responses require a macrotask after the shell (shell-phase cancel() and arbitrary React HTML cut anywhere are in tests/core/ssr-transfer.property.test.ts).",
+      "A small document or fragment; cancelled responses require a macrotask after the shell (shell-phase cancel() and arbitrary React HTML cut anywhere are in tests/core/ssr-transfer.test.tsx and tests/core/html-position.oracle.test.ts).",
   },
   histories: historiesFor(),
   resolve,

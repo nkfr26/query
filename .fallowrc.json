@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
-  "supportEntry": ["scripts/**/*.ts", "examples/todos/main.tsx"],
+  "supportEntry": ["scripts/**/*.ts", "tests/tla/**/*.tla.ts", "examples/todos/main.tsx"],
   "overrides": [{ "files": [".agents/skills/**"], "rules": { "added-suppression": "off" } }],
   "ignoreDependencies": ["oxlint-plugin-react-doctor"]
 }

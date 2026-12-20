@@ -112,7 +112,6 @@ export function injectQueryData(
     chunks: Uint8Array[]
   ) {
     const bytes = concat(chunks);
-    html.read_(bytes, 0);
     const at = html.headCloseOffset_() ?? html.firstSafeOffset_();
 
     if (at === undefined) {
@@ -130,6 +129,7 @@ export function injectQueryData(
       if (applicationPhase?.kind_ === PHASE_SHELL) {
         const { chunks_ } = applicationPhase;
         chunks_.push(chunk);
+        html.read_(chunk, 0);
 
         timer = setTimeout(() => {
           try {

@@ -32,7 +32,7 @@ passive: it never suspends, never starts a fetch, never blocks GC, and always re
 the server.
 
 The laws, from SPEC.md ("データを読む", "キャッシュの変更の届け方", "Suspense 前提", "クエリのエラー",
-"キャッシュを消す操作", "再描画を減らす仕組み") and INVARIANTS.md (C2, N1, N2, U3, U4):
+"キャッシュを消す操作", "再描画を減らす仕組み"):
 
 - Shown. For every history, once no Action runs, each `useQuery` and `useQueries` component shows
   `{ data, confirmed }` as a plain object with no getters and no extra properties, shows the
@@ -1968,7 +1968,7 @@ function evaluate(history: History): Expected {
     scheduleGc(entry);
   };
 
-  // clear() makes the turn's delivery urgent ("どれかが急ぎなら急ぎになる", INVARIANTS.md N1), so a
+  // clear() makes the turn's delivery urgent ("どれかが急ぎなら急ぎになる"), so a
   // component whose entries have data again by the end of the turn renders outside the transition
   // with that data ("消したデータを残さないようすぐに suspend させる"), and an Action holds it like
   // any data the component shows.
@@ -5011,7 +5011,7 @@ oracleProperty({
     statement:
       "For every history, while an Action runs, a useQuery/useQueries component keeps showing the { data, confirmed } it showed when the Action started (or first committed during it) and suspends at once on clear(); a useIsFetching component reflects false -> true (including a fetch started between render and mount) and clear() at once, while holding normal true -> false until the Action ends.",
     authority:
-      'SPEC.md, "キャッシュの変更の届け方": "実行中の Action があると、transition の中で届けた変更は、実行中の Action がすべて終わるまで画面に出ない", "useIsFetching は対象スコープに取得中のエントリがあるかどうか (boolean) を購読し…"; INVARIANTS.md, U3, U4.',
+      'SPEC.md, "キャッシュの変更の届け方": "実行中の Action があると、transition の中で届けた変更は、実行中の Action がすべて終わるまで画面に出ない", "useIsFetching は対象スコープに取得中のエントリがあるかどうか (boolean) を購読し…".',
     limits:
       "One Action at a time; during an Action, a component shown again after a clear() that left its entries empty at the end of its turn is checked, until the next clear(), only to show data they held since that clear(), and one that switches entries only to show data; both are checked in full once the Action ends.",
   },
@@ -5178,7 +5178,7 @@ oracleProperty({
     statement:
       "For every history, fn is asked for an entry exactly when a useQuery/useQueries component renders it without data while no fetch runs and its failure, if any, is a second old or was invalidated; when a useQuery/useQueries component first commits and the entry is invalidated or older than its staleTime (at least a second); when invalidate finds it observed by a query component or fetching; when focus or reconnect finds it observed by a query component, stale, and not fetching; when client.query reads a non-removed entry that is empty, stale, or invalidated; and never because of useIsFetching or for a removed entry. client.query resolves with the cached data when it needs no fetch and otherwise with the result of the fetch it waits on, or with the value that set writes while it waits; it rejects when that fetch fails or when clear() ends it.",
     authority:
-      'SPEC.md, "Suspense 前提", "取得": "キャッシュに新しいデータがあれば (`staleTime` 以内)、取得せず、実行中の取得も待たずに返す。新しいデータがなく、実行中の取得があれば、その結果を返す。どちらもなければ取得し、終わってから返す。失敗したら reject する", "待っている側には書いた値を返す", "キャッシュの変更の届け方", "キャッシュを消す操作": "`client.query()` で待っている側には reject を返す"; INVARIANTS.md, C2, C13, U4.',
+      'SPEC.md, "Suspense 前提", "取得": "キャッシュに新しいデータがあれば (`staleTime` 以内)、取得せず、実行中の取得も待たずに返す。新しいデータがなく、実行中の取得があれば、その結果を返す。どちらもなければ取得し、終わってから返す。失敗したら reject する", "待っている側には書いた値を返す", "キャッシュの変更の届け方", "キャッシュを消す操作": "`client.query()` で待っている側には reject を返す".',
     limits: "Fetches are counted per entry; their order across entries is not.",
   },
   histories: historiesFor(),
@@ -5235,7 +5235,7 @@ oracleProperty({
     statement:
       "For every history, a useQuery/useQueries component commits a new render only when data or confirmed changes by Object.is, when it shows again after its fallback, when its props change, or on a documented catch-up; it never renders on fetch start, equal-data refetch, failed refetch with data, or remove. A useIsFetching component commits a new render only when its boolean changes, its props change, or on Action end after a held change.",
     authority:
-      'SPEC.md, "再描画を減らす仕組み": "構造共有の結果が前の data と同じオブジェクト (Object.is) であれば、クライアントは useQuery と useQueries の購読者へ通知しない", "データだけを読むコンポーネントは取得の開始や終了、再取得の失敗では再描画されず"; INVARIANTS.md, N2.',
+      'SPEC.md, "再描画を減らす仕組み": "構造共有の結果が前の data と同じオブジェクト (Object.is) であれば、クライアントは useQuery と useQueries の購読者へ通知しない", "データだけを読むコンポーネントは取得の開始や終了、再取得の失敗では再描画されず".',
     limits:
       "Renders are observed through commits, so a render React discards without committing is not observed.",
   },
@@ -6013,7 +6013,7 @@ oracleProperty({
   law: {
     statement:
       "Across multiple namespaces and definitions, useIsFetching isolates entry, definition, namespace, and omitted scopes, updates on scope switch, delivers false -> true and clear() outside startTransition during an Action while holding normal true -> false until the Action ends, and always returns false on the server.",
-    authority: 'SPEC.md, "キャッシュの変更の届け方", "スコープ"; INVARIANTS.md, U4.',
+    authority: 'SPEC.md, "キャッシュの変更の届け方", "スコープ".',
     limits: "Fetches are triggered via client.query; no useQuery components are mounted.",
   },
   histories: {

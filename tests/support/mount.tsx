@@ -6,7 +6,7 @@ import { afterEach } from "vite-plus/test";
 
 const roots = new Set<Root>();
 
-export function unmountAll(): void {
+function unmountAll(): void {
   for (const root of roots) {
     root.unmount();
   }

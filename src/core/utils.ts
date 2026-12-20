@@ -11,9 +11,11 @@ function sortKeys(_: string, value: unknown) {
     return value;
   }
 
+  const entries = new Map(Object.entries(value));
+
   return Object.fromEntries(
-    Object.entries(value).toSorted(([a], [b]) => {
-      return a < b ? -1 : 1;
+    [...entries.keys()].toSorted().map((key) => {
+      return [key, entries.get(key)];
     })
   );
 }
@@ -46,11 +48,8 @@ function isPlainArray(value: unknown): value is readonly unknown[] {
 }
 
 function isPlainObject(value: unknown): value is PlainObject {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-
-  const prototype: unknown = Object.getPrototypeOf(value);
+  const prototype: unknown =
+    typeof value === "object" && value !== null ? Object.getPrototypeOf(value) : undefined;
 
   return prototype === Object.prototype || prototype === null;
 }

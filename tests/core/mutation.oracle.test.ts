@@ -1551,7 +1551,7 @@ oracleProperty({
     statement:
       "For every outcome of fn, client.mutate resolves with { success: true, data }, or with { success: false, error } where error comes from the definition's toError, else the client's, else the default conversion (an Error as it is, another object as the cause of an Error with no message, a primitive as the message of an Error that keeps it as the cause), and rejects with fn's own error when the chosen toError throws.",
     authority:
-      'SPEC.md, "ミューテーションのエラー": "定義に書いたミューテーションでは、mutations.toError の代わりに、定義の toError を使う", "toError が throw すると、ライブラリはエスカレートとして扱い、元のエラーのまま" and the default conversion "error instanceof Error ? error : new Error(Object(error) === error ? undefined : String(error), { cause: error })"; INVARIANTS.md M1.',
+      'SPEC.md, "ミューテーションのエラー": "定義に書いたミューテーションでは、mutations.toError の代わりに、定義の toError を使う", "toError が throw すると、ライブラリはエスカレートとして扱い、元のエラーのまま" and the default conversion "error instanceof Error ? error : new Error(Object(error) === error ? undefined : String(error), { cause: error })".',
     limits:
       "fn's error is an Error, a plain object, a string, or a null-prototype object; toError returns a plain object or throws.",
   },

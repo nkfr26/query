@@ -727,15 +727,7 @@ function model(history: History): Expected {
     }
   };
 
-  const subscribe = (slot: SlotModel) => {
-    slot.observing = true;
-
-    for (const id of slot.inputs) {
-      build(id).observers.add(slot.index);
-    }
-
-    receiveHeld(slot, "a component receives updaters as it mounts");
-
+  const fetchInvalidated = (slot: SlotModel, onMount: boolean) => {
     // Data written in this history is never a second old, so only invalidated data is stale.
     for (const id of slot.inputs) {
       const entry = cache.get(id);
@@ -746,10 +738,24 @@ function model(history: History): Expected {
         !(entry.settled.kind === "data" && entry.settled.removed === true) &&
         (entry.mark || (entry.settled.kind === "data" && entry.settled.invalidated === true))
       ) {
-        reach.add("invalidated data is fetched on mount");
+        if (onMount) {
+          reach.add("invalidated data is fetched on mount");
+        }
+
         startFetch(id);
       }
     }
+  };
+
+  const subscribe = (slot: SlotModel) => {
+    slot.observing = true;
+
+    for (const id of slot.inputs) {
+      build(id).observers.add(slot.index);
+    }
+
+    receiveHeld(slot, "a component receives updaters as it mounts");
+    fetchInvalidated(slot, true);
   };
 
   const commit = (slot: SlotModel) => {
@@ -1263,6 +1269,7 @@ function model(history: History): Expected {
       return;
     }
 
+    fetchInvalidated(slot, false);
     catchUp.push(slot.index);
 
     if (windowOpen()) {

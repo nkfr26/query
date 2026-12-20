@@ -1902,7 +1902,7 @@ oracleProperty({
     statement:
       "For every caller of client.query that waits on a fetch, the fetch's result settles it; a set of the entry resolves it with the written value unless a synchronous remove drops the entry before client.query resumes (in which case it rejects, C14), an invalidate resolves it with the next fetch's result, remove and clear() reject it, and a failed fetch, an undefined result included, rejects it with the fetch's error, which queries.onError hears once with whether the entry had data (if queries.onError throws, the error is reported to reportError without changing the fetch outcome).",
     authority:
-      'SPEC.md, "取得": "set の前に始まった取得の結果は…待っている側には書いた値を返す", "invalidate は中断してもう一度取得する…待っている側には新しい取得の結果を返す", "失敗したら reject する" and "fn が undefined を返したら、失敗として扱う"; "キャッシュを消す操作": "client.query() で待っている側には reject を返す"; "API の例": queries.onError gets the error and { hasData }; INVARIANTS.md C12 and C14.',
+      'SPEC.md, "取得": "set の前に始まった取得の結果は…待っている側には書いた値を返す", "invalidate は中断してもう一度取得する…待っている側には新しい取得の結果を返す", "失敗したら reject する" and "fn が undefined を返したら、失敗として扱う"; "キャッシュを消す操作": "client.query() で待っている側には reject を返す"; "API の例": queries.onError gets the error and { hasData }.',
     limits: "A removed entry has no component, so remove drops it and the caller is rejected.",
   },
   histories: historiesFor(),
@@ -1943,7 +1943,7 @@ oracleProperty({
     statement:
       "For every invalidated entry in the requested scope (entry, definition, predicate, namespace, or all), client.query fetches even within staleTime until new data is written, also after a failed refetch; a running fetch starts again; a throwing predicate is reported to reportError and still invalidates that entry; and the promise of client.invalidate resolves once the fetches it started end, and never rejects.",
     authority:
-      'SPEC.md, "取得": "invalidate したデータは、新しいデータが入るまで、staleTime 以内でも古いとみなす。再取得に失敗しても古いまま" and "client.invalidate() の promise は…再取得が終わった時点で解決する。再取得に失敗しても…reject しない"; INVARIANTS.md C7 and C9.',
+      'SPEC.md, "取得": "invalidate したデータは、新しいデータが入るまで、staleTime 以内でも古いとみなす。再取得に失敗しても古いまま" and "client.invalidate() の promise は…再取得が終わった時点で解決する。再取得に失敗しても…reject しない".',
     limits:
       "No component shows an entry, so invalidate starts a fetch only for an entry whose fetch runs.",
   },
@@ -1975,7 +1975,7 @@ oracleProperty({
     statement:
       "For every sequence of calls, client.get (by entry or by definition) returns the data last written by a fetch, by set (an updater gets the entry's data and input), or by a fetch's context.client.set unless clear() ran since that fetch started; a failed fetch, an invalidate, set(entry, undefined), and an updater returning undefined keep it (and set(entry, undefined) on an absent entry creates no entry); remove of an entry that no component shows and clear() drop it; and on a browser, an entry that no fetch runs for is dropped gcTime after its last write or fetch end (the definition's gcTime first, NaN as 0, at least 1 second, at most 2^31 - 1 ms, default 5 minutes), never on a server unless the client sets gcTime.",
     authority:
-      'SPEC.md, "キャッシュを消す操作": "ほかの操作は表示中のエントリのデータを消さない…client.set は undefined を入れられない" and "表示していないエントリはすぐに消す"; "オプションを書く場所": "gcTime は、1秒より短く書いても1秒にする", "サーバーでは定義の gcTime を使わず、クライアント全体の値 (既定は Infinity) だけを使う" and the default 5 minutes in a browser; "Suspense 前提": "gcTime は、1秒より短く書いても1秒にする"; INVARIANTS.md C2, C5, C8, and C11.',
+      'SPEC.md, "キャッシュを消す操作": "ほかの操作は表示中のエントリのデータを消さない…client.set は undefined を入れられない" and "表示していないエントリはすぐに消す"; "オプションを書く場所": "gcTime は、1秒より短く書いても1秒にする", "サーバーでは定義の gcTime を使わず、クライアント全体の値 (既定は Infinity) だけを使う" and the default 5 minutes in a browser; "Suspense 前提": "gcTime は、1秒より短く書いても1秒にする".',
     limits:
       "Only entries that no component shows; values are strings so structural sharing (replaceEqualDeep) and development freezing (freezeInDevelopment) are not exercised here; the garbage collection of data received from the server is in tests/react/ssr-transfer.oracle.test.tsx.",
   },

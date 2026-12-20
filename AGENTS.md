@@ -67,3 +67,11 @@ This repository tests its design with `@tanstack/oracles`. An oracle captures th
 - **Lint and typecheck.** Run `vp lint` and `vp check`, or `tsc --noEmit -p .`. `@tanstack/eslint-plugin-oracles` does not run here because this repository lints with Oxlint and uses TypeScript 7, which `typescript-eslint` does not support. Disable a lint rule only when React or a vendor forces the behavior, and give the reason in a comment.
 - **React oracle files.** `vp test` runs oracle files across every matching project, including React Compiler. Record render observations in `useLayoutEffect`, not during render. Start every file in `tests/react/` with `// @vitest-environment happy-dom` so the gap check runs it in a DOM environment.
 - **Gap check config and `--no-store`.** `oracle-gaps` does not accept `test.projects` in `vite.config.ts`, so use `vitest.oracle.config.ts`. Pass `--no-store`. With the evidence store enabled, a run after an oracle file changes can find no owned code and report every mutant as unreached.
+
+## Formal verification
+
+The `tests/tla/*.tla.ts` files model-check cache lifecycle, hydration, fetching notifications, infinite pagination, optimistic updates, and HTML stream scanning with `tla`.
+
+- **Running models.** Run `vp run tla` to check every model, or pass one or more file paths such as `vp run tla tests/tla/fetching-delivery.tla.ts`.
+- **Keeping models current.** Update the matching model in `tests/tla/` and run `vp run tla` alongside `oracle-gaps` whenever you change one of those subsystems.
+- **Bug fixes.** Add a constructed history in the owning `tests/**/*.oracle.test.{ts,tsx}` file, confirm it fails before the fix and passes after, and run `oracle-gaps`. Do not add standalone `*.property.test.*` files for bug fixes.

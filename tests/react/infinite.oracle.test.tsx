@@ -31,7 +31,7 @@ next page is appended; a failure keeps the pages and notifies `queries.onError`.
 `fetchNextPage()` that finds a fetch running waits on it, and after a refetch that succeeded, or a
 fetch that an invalidate replaced and that then succeeded, it goes on to the next page.
 
-The laws, from SPEC.md, "無限スクロールのクエリ", and INVARIANTS.md:
+The laws, from SPEC.md, "無限スクロールのクエリ":
 
 - Pages. For every sequence, the pages are those that the latest successful refetch fetched, from
   `initialPageParam` with each next param from `getNextPageParam`, as many as were loaded or until
@@ -1130,7 +1130,7 @@ oracleProperty({
     statement:
       "For every sequence, the pages a component shows are those the latest successful refetch fetched, from initialPageParam with each next param from getNextPageParam, as many as were loaded or until getNextPageParam gives null or undefined, followed by each next page fetched since; pageParams holds each page's param.",
     authority:
-      'SPEC.md, "無限スクロールのクエリ": "データの形は { pages, pageParams } にする。再取得するときは1ページ目から順に取り、各ページで getNextPageParam を計算し直す"; INVARIANTS.md F1.',
+      'SPEC.md, "無限スクロールのクエリ": "データの形は { pages, pageParams } にする。再取得するときは1ページ目から順に取り、各ページで getNextPageParam を計算し直す".',
     limits: "Page params are page numbers; at most four pages.",
   },
   histories: historiesFor(),
@@ -1171,7 +1171,7 @@ oracleProperty({
     statement:
       "For every fetchNextPage(), fn is asked for nothing when there is no next page, nothing more while a next page loads, a refetch from initialPageParam first when the entry is idle and invalidated (F1), the next page after a running or replaced refetch succeeds, and nothing after a failed refetch; each promise resolves when the last of those fetches ends.",
     authority:
-      'SPEC.md, "無限スクロールのクエリ": "取得中に fetchNextPage() を呼ぶと、その取得が終わってから次のページを取る…実行中の取得が次のページの取得なら、それを待つだけ" and "次のページの取得中に invalidate すると、中断して1ページ目から再取得し、続けて次のページを取る。fetchNextPage() の promise は、次のページが届いた時点で解決する"; INVARIANTS.md F1 ("invalidate か clear() の前と後で混ざらない") and F2 ("失敗した再取得を繰り返さない").',
+      'SPEC.md, "無限スクロールのクエリ": "取得中に fetchNextPage() を呼ぶと、その取得が終わってから次のページを取る…実行中の取得が次のページの取得なら、それを待つだけ" and "次のページの取得中に invalidate すると、中断して1ページ目から再取得し、続けて次のページを取る。fetchNextPage() の promise は、次のページが届いた時点で解決する".',
     limits: "One component calls fetchNextPage().",
   },
   histories: historiesFor(),
