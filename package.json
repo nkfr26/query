@@ -1,6 +1,6 @@
 {
   "name": "@nkfr26/query",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Suspense-first data fetching and caching for Async React",
   "homepage": "https://github.com/nkfr26/query#readme",
   "bugs": {
@@ -17,6 +17,7 @@
   ],
   "type": "module",
   "sideEffects": false,
+  "types": "./dist/index.d.mts",
   "exports": {
     ".": "./dist/index.mjs",
     "./package.json": "./package.json"
