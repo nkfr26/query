@@ -12,7 +12,7 @@ import { reactCompiler } from "./tests/support/react-compiler.ts";
 const jsPlugins = selectJsPlugins(["react-doctor"]);
 
 export default defineConfig({
-  staged: { "!.agents/skills/**": "vp check --fix" },
+  staged: { "*": "vp check --fix" },
   test: {
     projects: [
       {
@@ -76,7 +76,7 @@ export default defineConfig({
   lint: {
     env: core.env,
     extends: [core, react, vitest, jsPlugins, antiSlop],
-    ignorePatterns: [...core.ignorePatterns, ".agents/skills/**"],
+    ignorePatterns: core.ignorePatterns,
     jsPlugins: jsPlugins.jsPlugins,
     options: { typeAware: true, typeCheck: true },
     rules: {
@@ -87,10 +87,5 @@ export default defineConfig({
     },
     settings: jsPluginSettings,
   },
-  fmt: {
-    ...oxfmt,
-    ignorePatterns: [...oxfmt.ignorePatterns, ".agents/skills/**"],
-    printWidth: 100,
-    objectWrap: "collapse",
-  },
+  fmt: { ...oxfmt, printWidth: 100, objectWrap: "collapse" },
 });
