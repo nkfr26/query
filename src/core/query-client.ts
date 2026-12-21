@@ -103,13 +103,7 @@ export interface QueryClient {
     <T, I>(entry: QueryEntry<T, I>, value: T | Updater<T, I>): void;
     <T, I>(definition: QueryDefinition<T, I>, updater: Updater<T, I>): void;
   };
-  readonly invalidate: {
-    (scope?: QueryScope): Promise<void>;
-    <T, I>(
-      definition: QueryDefinition<T, I>,
-      options: { readonly predicate: (entry: { readonly input: I }) => boolean }
-    ): Promise<void>;
-  };
+  readonly invalidate: (scope?: QueryScope) => Promise<void>;
   readonly mutate: <I, T, E>(
     mutation: MutationDefinition<I, T, E>,
     ...call: MutationArgs<I>
@@ -486,16 +480,9 @@ export function createQueryClient(
     return refetches;
   }
 
-  async function invalidate<T, I>(
-    scope?: QueryScope | QueryDefinition<T, I>,
-    options?: { readonly predicate: (entry: { readonly input: I }) => boolean }
-  ): Promise<void> {
-    const refetches = invalidateQueries([scope], (entry) => {
-      const skips = attempt(() => {
-        return options !== undefined && !options.predicate({ input: entry[ENTRY].input_ });
-      });
-
-      return skips === true ? INVALIDATE_SKIP : INVALIDATE_AWAIT;
+  async function invalidate(scope?: QueryScope): Promise<void> {
+    const refetches = invalidateQueries([scope], () => {
+      return INVALIDATE_AWAIT;
     });
 
     await Promise.all(refetches.values());

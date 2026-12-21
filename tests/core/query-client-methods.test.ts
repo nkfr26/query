@@ -131,12 +131,6 @@ describe("the client and mutation examples in SPEC.md", () => {
 
     await client.invalidate(todoQueries.detail(1));
 
-    await client.invalidate(todoQueries.list, {
-      predicate: ({ input }) => {
-        return input !== filters;
-      },
-    });
-
     const result = await client.mutate(addTodo, { input: { title: "Do Laundry" } });
 
     await client.mutate(clearCompletedTodos);

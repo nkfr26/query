@@ -268,7 +268,7 @@ toError: (error) => {
 
 ### クライアントのメソッド
 
-クライアントのメソッドはキャッシュを名前空間 (`todoQueries`)、定義 (`todoQueries.detail`)、エントリ (`todoQueries.detail(1)`) のどれかで指す。この3つの階層をまとめてスコープと呼ぶ。スコープは配下のエントリすべてに一致する。受け取れる階層はメソッドごとに違う。`invalidate` はどの階層でも、`get` と `set` は定義かエントリ、`query` と `remove` はエントリだけを受け取る。`remove` はサーバーで消したデータのエントリを消す。定義を渡した `invalidate` は`predicate` で `input` の値から対象を選べる。例では、[TkDodo #8] と同じく、今の一覧のほかをすべて invalidate する。
+クライアントのメソッドはキャッシュを名前空間 (`todoQueries`)、定義 (`todoQueries.detail`)、エントリ (`todoQueries.detail(1)`) のどれかで指す。この3つの階層をまとめてスコープと呼ぶ。スコープは配下のエントリすべてに一致する。受け取れる階層はメソッドごとに違う。`invalidate` はどの階層でも、`get` と `set` は定義かエントリ、`query` と `remove` はエントリだけを受け取る。`remove` はサーバーで消したデータのエントリを消す。
 
 ```ts
 // returns cached data if fresh, otherwise fetches
@@ -304,12 +304,6 @@ await client.invalidate(todoQueries);
 await client.invalidate(todoQueries.list);
 
 await client.invalidate(todoQueries.detail(1));
-
-await client.invalidate(todoQueries.list, {
-  predicate: ({ input }) => {
-    return input !== filters;
-  },
-});
 
 const result = await client.mutate(addTodo, { input: { title: "Do Laundry" } });
 
@@ -762,7 +756,7 @@ todoQueries                       ← 根 (名前空間)
 - API の中の名前は指せる階層で使い分ける
   - どの階層でも受け取る場所は `scope` と呼び、型は `QueryScope` にする。`scope` は「範囲」という意味なので、配下を含むことが名前から読める
   - エントリだけを受け取る場所は `entry` と呼び、型は `QueryEntry` にする。例: `useQuery(entry)`、`client.query(entry)`、`client.remove(entry)`、`queries.onError` の `{ entry }`、定義を渡した `get` が返す `[entry, T][]`
-  - 定義だけを受け取る場所は `definition` と呼び、型は `QueryDefinition` にする。例: 定義を渡した `get` と `set`、`predicate` を付けた `invalidate`
+  - 定義だけを受け取る場所は `definition` と呼び、型は `QueryDefinition` にする。例: 定義を渡した `get` と `set`
   - 無限スクロールのクエリの定義とエントリの型は、`InfiniteQueryDefinition` と `InfiniteQueryEntry` にする。`useQuery` が `fetchNextPage` と `hasNextPage` を返すかどうかを、型で決めるため
   - この `scope` は TanStack のミューテーションの `scope` とは関係がない。TanStack の `scope` は同じ id のミューテーションを順番に実行する列を指す
 - `QueryScope` を受け取る API は第1引数に `scope` を取り、`scope` の配下のエントリすべてに一致する
@@ -773,11 +767,6 @@ todoQueries                       ← 根 (名前空間)
   - `client.invalidate`、`useIsFetching`、`defineMutation` の `invalidates` は、すべての階層を受け取る。`client.invalidate` と `useIsFetching` は、引数がなければすべてのエントリを対象にする
   - `client.get` と `client.set` は定義とエントリだけを受け取る。名前空間は配下のデータ型がばらばらで、型を付けられないため。`updates` と `optimistic` の `set` も同じ
   - `client.query`、`useQuery`、`useQueries` は、エントリだけを受け取る。`client.remove` と `updates` の `remove` も同じ (キャッシュを消す操作の節)
-- `client.invalidate` に定義を渡したときは、第2引数の `predicate` で、`input` の値から対象を選べる。TanStack の `predicate` に当たる。例: TanStack のドキュメントにある、`version` が 10 以上のものを invalidate する例は、`client.invalidate(definition, { predicate: ({ input }) => input.version >= 10 })` と書く
-  - `predicate` は、各エントリの `{ input }` を受け取る。`set` の updater の第2引数と同じ形で、`input` の型は定義の `fn` から推論される。TanStack の `predicate` はクエリのオブジェクトを受け取り、キーの配列を位置で読むので、型が付かない
-  - データのないエントリも選べる。例: データがないまま失敗したエントリ
-  - `predicate` は名前空間には使えない。配下の定義ごとに `input` の型が違うため。エントリにも、選ぶ対象がないので使えない
-  - `set` とミューテーションの `invalidates` は`predicate` を受け取らない。`set` では updater の第2引数の `input` で書き分ける。`invalidates` で選びたいときは定義ごと invalidate する。余分に取得するだけで、表示は正しい
 - `client.get` と `client.set` の型は渡す階層で分ける
   - エントリを渡すと、`get` は `T | undefined` を返す。`set` は、値か updater を受け取る。型は `T | ((old: T, { input }) => T)`
   - 定義を渡すと、`get` は `[entry, T][]` を返す。`set` に渡した updater は一致した各エントリに当てる。`entry` は `todoQueries.detail(1)` のようなエントリで、そのまま `set` などに渡せる。`receiveQueryData` で受け取ったまま一度も読まれないエントリの扱いは SSR の節に書く
@@ -833,7 +822,6 @@ todoQueries                       ← 根 (名前空間)
 | `updates` | なし | `({ input, data, set, remove })` |
 | `invalidates` (関数で書く場合) | なし | `({ input, data })` |
 | `awaits` (関数で書く場合) | なし | `({ input, data })` |
-| `client.invalidate` の `predicate` | なし | `({ input })` |
 | `optimistic` | なし | `({ set })` |
 | 無限スクロールの `getNextPageParam` | なし | `({ lastPage, lastPageParam, allPages, allPageParams })` |
 
@@ -844,7 +832,7 @@ todoQueries                       ← 根 (名前空間)
   - 値が2つ以上のときにオブジェクトで包む手間は受け入れる
 - 規則の例外は `input` のないクエリだけにする。`context` を使うときは、使わない第1引数を `_` と書く。例: `(_, { signal }) => ...`。`context` も使わなければ、引数なしの関数にする
   - クエリの `fn` は、アプリが `input` の型を書く場所なので、位置で受け取る形を優先する。オブジェクト1つにすると、`input` の型を書くためにオブジェクト全体の型を書くことになる。無限スクロールのクエリでは `pageParam` の型も書く
-  - `updates`、`invalidates`、`awaits`、`predicate` では、受け取る値の型が `fn` から推論される。そのため、オブジェクト1つにしても型を書く必要がない
+  - `updates`、`invalidates`、`awaits` では、受け取る値の型が `fn` から推論される。そのため、オブジェクト1つにしても型を書く必要がない
 - `getNextPageParam` が受け取る4つの値は、どれも取得済みのページの状態の一部で、方式によって組み合わせて使う。そのため、1つを主な値にできない
   | 方式                   | 使う値                        |
   | ---------------------- | ----------------------------- |
@@ -863,7 +851,7 @@ todoQueries                       ← 根 (名前空間)
 - クエリの `fn` が受け取る `context` は、TanStack の `QueryFunctionContext` と同じく `client` を含む
   - SSR ではリクエストごとにクライアントを作る。そのため、`fn` の中でキャッシュを触るときは、import したクライアントではなく `context.client` を使う
   - リクエストの情報は `context` に入れない。アプリの `api` が読む (SSR の節)
-- 名前は TanStack に揃える。対象は `data`、`error`、`context`、`signal`、`client`、`pageParam`、`mutate`、`predicate`、updater の `old`。TanStack のドキュメントの例は updater で `old` か `oldData` を使う
+- 名前は TanStack に揃える。対象は `data`、`error`、`context`、`signal`、`client`、`pageParam`、`mutate`、updater の `old`。TanStack のドキュメントの例は updater で `old` か `oldData` を使う
   - `input` は TanStack の `variables` に当たるが、名前は `input` にする。この設計の値は1つで、数値や文字列のこともある。例: `describeScope` の結果は `{ input: 1 }` になる
   - `variables` は、GraphQL の名前付きの値の集まりから来た複数形なので、1つの値には合わない。tRPC と fate も `input` を使う
 - アプリが自分で型を書く値には、名前の付いた型を用意する。クエリの `fn` の `context` は `QueryContext`、`set` と `optimistic` の updater は `Updater`、`useQuery` と `useQueries` の結果は `QueryResult` (無限スクロールのエントリでは `InfiniteQueryResult`) にする
@@ -878,7 +866,7 @@ todoQueries                       ← 根 (名前空間)
   | クライアント全体 | `createQueryClient` の `queries` と `mutations` に書く |
   | 定義 | `defineQueries` の各定義と、`defineMutation` に書く |
   | 画面ごと | `useQuery({ ...entry, staleTime: Infinity })` のように、エントリをスプレッドして書く |
-  | 呼び出しごと | `client.query` に渡すエントリ、`client.invalidate` の第2引数、ミューテーションの呼び出しのオブジェクトに書く |
+  | 呼び出しごと | `client.query` に渡すエントリ、ミューテーションの呼び出しのオブジェクトに書く |
 - クライアント全体の値は、クエリの設定なら `queries` に、ミューテーションの設定なら `mutations` に書く。定義にも書ける設定は定義と同じ名前にする
   | 置き場所    | 設定                                                                           |
   | ----------- | ------------------------------------------------------------------------------ |
@@ -889,7 +877,7 @@ todoQueries                       ← 根 (名前空間)
   - 分けておけば、クエリとミューテーションの両方に効き、意味や既定値が違う設定も同じ名前で足せる。例: TanStack の `retry` の既定値は、クエリでは3回、ミューテーションでは0回。この設計は再試行を持たない (取得の節)
   - TanStack も `defaultOptions: { queries, mutations }` と種類ごとに分ける。`defaultOptions` という名前は使わない。`queries` には `refetchOnWindowFocus` と `refetchOnReconnect` のように、クライアント全体にしか書けず、既定値にならない設定も入るため
 - クエリの `fn`、`initialPageParam`、`getNextPageParam` と、ミューテーションの `fn`、`invalidates`、`updates`、`awaits` は、定義の中身なので、定義にだけ書く
-- 呼び出しの都合で決まる値は呼び出しごとにだけ書く。`predicate`、ミューテーションの `input` と `optimistic` が当たる
+- 呼び出しの都合で決まる値は呼び出しごとにだけ書く。ミューテーションの `input` と `optimistic` が当たる
   - `optimistic` を呼び出し側に置く理由は楽観的更新の節に書く
 - 設定は効く単位の場所と、それより広い場所に書ける。より具体的な場所が優先する。優先する順は画面ごとや呼び出しごとの値、定義、クライアント全体になる
   | 設定 | 効く単位 | クライアント全体 (環境) | 定義 (データの性質) | 画面ごとと呼び出しごと (画面や呼び出しの都合) |
@@ -961,7 +949,7 @@ todoQueries                       ← 根 (名前空間)
   - loader やイベントハンドラでデータを受け取るときは、`client.query()` を使う。`client.query()` は `staleTime` を呼び出しごとに決められるので、loader で毎回取得するときは `staleTime: 0` を渡す (オプションを書く場所の節)
   - 取得中のエントリも再取得する点は、TanStack と違う。TanStack の `invalidateQueries` は表示中のクエリだけを再取得し、取得中のクエリは、結果が届くと invalidate の印を消す
   - invalidate したデータは、新しいデータが入るまで、`staleTime` 以内でも古いとみなす。再取得に失敗しても古いままで、次に `client.query()` を呼んだときや表示したときに再取得する。TanStack も再取得に失敗したデータを invalidate された状態に戻す
-- `client.invalidate()` の promise は表示中か取得中のエントリの再取得が終わった時点で解決する。再取得に失敗しても、`predicate` が throw しても reject しない
+- `client.invalidate()` の promise は表示中か取得中のエントリの再取得が終わった時点で解決する。再取得に失敗しても reject しない
   - 「更新」ボタンでは、transition の中で `await` すると、再取得が終わるまで `isPending` を示せる
   - reject しないのは、失敗がすでに `queries.onError` に届くため。1つの promise の reject では、どのエントリが失敗したかが分からない
   - もう1つの理由はtransition の中で `await` した promise が reject すると、React が Error Boundary の fallback を表示するため。上の「更新」ボタンがこの書き方になる
@@ -1355,7 +1343,6 @@ todoQueries                       ← 根 (名前空間)
   | throw した関数 | 戻る既定の動き |
   | --- | --- |
   | `queries.onError` | 取得の失敗はキャッシュに入ったまま変わらない |
-  | `client.invalidate` の `predicate` | `predicate` を渡さなかったときと同じく、そのエントリを範囲に含めて invalidate する。`client.invalidate()` の promise は reject しない |
   | `optimistic` | 楽観的な値を出さずにミューテーションを送る。updater がないので、対象のエントリを必ず invalidate する扱いもしない |
   | `optimistic` の updater | その updater を当てずに、ミューテーションを続ける |
   | `updates`、関数で書いた `invalidates` | ミューテーションは成功のまま、既定の invalidate (すべて) に戻す |

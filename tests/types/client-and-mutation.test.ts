@@ -55,12 +55,6 @@ describe("client method types", () => {
       client.set(todoQueries.detail, fetchTodo(1));
       // @ts-expect-error query takes an entry, not a definition
       await client.query(todoQueries.detail);
-      // @ts-expect-error predicate selects entries of a definition, not of a namespace
-      await client.invalidate(todoQueries, {
-        predicate: () => {
-          return true;
-        },
-      });
       // @ts-expect-error remove takes an entry, not a definition
       client.remove(todoQueries.detail);
       // @ts-expect-error remove takes an entry, not a namespace

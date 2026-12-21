@@ -89,7 +89,7 @@ TanStack Query); the HTML is a small document or fragment without raw text, `tem
 default and throwing `serialize` (custom non-throwing `serialize` is not exercised); only finite
 `gcTime` (`gcTime: Infinity` is not exercised); cancelled responses require a macrotask after the
 shell (shell-phase `cancel()` is covered in `tests/core/ssr-transfer.property.test.ts`); among the
-scripts, `invalidate` with a `predicate` and `set` with a direct value are not exercised; reads use
+scripts, `set` with a direct value is not exercised; reads use
 `get(entry)` rather than `get(definition)`; `watch` is only enabled on an entry with a browser
 prior and no conflicting write (except `remove entry` during a running Action, which starts a
 refetch while pinned); and `freezeInDevelopment` / `replaceEqualDeep` reference preservation are
@@ -3209,7 +3209,7 @@ oracleProperty({
     authority:
       'SPEC.md, "SSR": "同じエントリのデータがすでにあるときは、届いたデータの方が後に取得したものなら置き換え、そうでなければ届いたデータを捨てる", "データを置き換えたエントリを表示しているコンポーネントがなければ、届いた時点から gcTime を数え直す", "受け取ったまま一度も読まれないエントリは、受け取ってからクライアント全体の gcTime が過ぎると消す", "invalidate と、定義を渡した set は、範囲にかかわらず、受け取ったまま一度も読まれないエントリをすべて invalidate する" and "set は受け取ったエントリに値を書かずに invalidate する"; "キャッシュの変更の届け方": "実行中の Action があると、transition の中で届けた変更は、実行中の Action がすべて終わるまで画面に出ない"; "取得": "invalidate したデータは、新しいデータが入るまで、staleTime 以内でも古いとみなす"; "client.get と client.set": "set の updater はデータのあるエントリにだけ当てる". Decision by nkfr26 (GitHub nkfr26), 2026-12-10: received data clears an earlier invalidate as set does, as TanStack Query\'s hydrate replaces the whole state.',
     limits:
-      "One clock: the data's time is the server's clock, compared with the browser's as it is, so a server clock that goes back makes data fetched later look older, and the browser keeps the data it already has. Only finite gcTime is exercised (gcTime: Infinity is not). Mounts happen at least 1 second after the last arrival, so the 1-second rule for failures does not apply. Reads use get(entry), not get(definition). The browser's own data comes from set, from a failed fetch and invalidate, and from one write among the scripts; that write is an invalidate of every entry or of one, or a set with an updater over the definition or one entry, a remove of one entry, or clear(), never an invalidate with a predicate or a set with a direct value. A mounted watch component is enabled only on an entry with a browser prior and no conflicting write except remove entry during a running Action (which starts a refetch while pinned).",
+      "One clock: the data's time is the server's clock, compared with the browser's as it is, so a server clock that goes back makes data fetched later look older, and the browser keeps the data it already has. Only finite gcTime is exercised (gcTime: Infinity is not). Mounts happen at least 1 second after the last arrival, so the 1-second rule for failures does not apply. Reads use get(entry), not get(definition). The browser's own data comes from set, from a failed fetch and invalidate, and from one write among the scripts; that write is an invalidate of every entry or of one, or a set with an updater over the definition or one entry, a remove of one entry, or clear(), never a set with a direct value. A mounted watch component is enabled only on an entry with a browser prior and no conflicting write except remove entry during a running Action (which starts a refetch while pinned).",
   },
   histories: historiesFor(),
   resolve,

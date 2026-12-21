@@ -85,14 +85,7 @@ const ENTRY_KEYS = ["detail/0", "detail/1", "summary/0", "other/0"] as const;
 
 type Override = "none" | number;
 
-type Scope =
-  | "entry 0"
-  | "entry 1"
-  | "definition"
-  | "definition, input 0"
-  | "definition, predicate throws"
-  | "namespace"
-  | "all";
+type Scope = "entry 0" | "entry 1" | "definition" | "namespace" | "all";
 
 type Answer = "ok" | "fail" | "undefined" | "ok, and set the other entry";
 
@@ -172,15 +165,7 @@ const action: fc.Arbitrary<Action> = fc.oneof(
     weight: 2,
     arbitrary: fc.record({
       kind: fc.constant("invalidate" as const),
-      scope: fc.constantFrom<Scope>(
-        "entry 0",
-        "entry 1",
-        "definition",
-        "definition, input 0",
-        "definition, predicate throws",
-        "namespace",
-        "all"
-      ),
+      scope: fc.constantFrom<Scope>("entry 0", "entry 1", "definition", "namespace", "all"),
     }),
   },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("remove" as const), id: entryKeyArb }) },
@@ -247,7 +232,7 @@ interface Step {
   readonly settled: readonly (readonly [number, string])[];
   // What queries.onError heard in this step: the error, whether the entry had data, and its entry.
   readonly errors: readonly (readonly [string, boolean, string])[];
-  // What reportError received in this step (from a throwing predicate or throwing onError).
+  // What reportError received in this step (from a throwing onError).
   readonly reported: readonly string[];
   readonly gets: readonly (string | null)[];
   readonly definitionGets: readonly (readonly [number, string])[];
@@ -356,13 +341,8 @@ function inScope(scope: Scope, key: EntryKey): boolean {
       return key === "detail/1";
     }
 
-    case "definition":
-    case "definition, predicate throws": {
+    case "definition": {
       return key === "detail/0" || key === "detail/1";
-    }
-
-    case "definition, input 0": {
-      return key === "detail/0";
     }
 
     case "namespace": {
@@ -678,22 +658,12 @@ function model(history: History): Expected {
     }
   };
 
-  const invalidate = (
-    step: ActionOf<"invalidate">,
-    index: number,
-    settled: [number, string][],
-    reported: string[]
-  ) => {
+  const invalidate = (step: ActionOf<"invalidate">, index: number, settled: [number, string][]) => {
     settleLaws.set(index, INVALIDATE);
     const waitsOn = new Set<EntryKey>();
 
     for (const [key, entry] of entries) {
       if (inScope(step.scope, key)) {
-        if (step.scope === "definition, predicate throws") {
-          reach.add("predicate threw");
-          reported.push(`predicate@${inputOf(key)}`);
-        }
-
         entry.invalidated = true;
 
         if (entry.fetchIndex !== undefined) {
@@ -856,7 +826,7 @@ function model(history: History): Expected {
 
       case "invalidate": {
         callLaw = INVALIDATE;
-        invalidate(step, index, settled, reported);
+        invalidate(step, index, settled);
         break;
       }
 
@@ -1117,24 +1087,6 @@ async function drive(
           break;
         }
 
-        case "definition, input 0": {
-          await activeClient.invalidate(queries.detail, {
-            predicate: ({ input }) => {
-              return input === 0;
-            },
-          });
-          break;
-        }
-
-        case "definition, predicate throws": {
-          await activeClient.invalidate(queries.detail, {
-            predicate: ({ input }) => {
-              throw new Error(`predicate@${input}`);
-            },
-          });
-          break;
-        }
-
         case "namespace": {
           await activeClient.invalidate(queries);
           break;
@@ -1357,18 +1309,12 @@ function checkLaw(law: Law) {
         }
       }
 
-      if (law === WAITING || law === INVALIDATE) {
-        const keep = (message: string) => {
-          return law === WAITING
-            ? !message.startsWith("predicate@")
-            : !message.startsWith("onError@");
-        };
-
+      if (law === WAITING) {
         const reportVerdict = differs(
           "step",
           law,
-          step?.reported.filter(keep),
-          owed.reported.filter(keep),
+          step?.reported,
+          owed.reported,
           `reported errors after action ${index}`
         );
 
@@ -1408,7 +1354,6 @@ const STATES = [
   "set during a fetch",
   "set then remove during a fetch",
   "invalidate during a fetch",
-  "predicate threw",
   "remove during a fetch",
   "clear during a fetch",
   "a refetch failed with data",
@@ -1533,14 +1478,14 @@ const constructed = [
     },
   },
   {
-    name: "invalidate scopes distinguish definition, namespace, and all, and report a throwing predicate",
-    enters: ["predicate threw"],
+    name: "invalidate scopes distinguish definition, namespace, and all",
+    enters: ["invalidated within staleTime", "invalidate during a fetch"],
     build: (history: History): History => {
       return base(history, [
         { kind: "set", id: "detail/0", form: "value" },
         { kind: "set", id: "summary/0", form: "value" },
         { kind: "set", id: "other/0", form: "value" },
-        { kind: "invalidate", scope: "definition, predicate throws" },
+        { kind: "invalidate", scope: "definition" },
         { kind: "query", id: "detail/0", staleTime: "none" },
         { kind: "query", id: "summary/0", staleTime: "none" },
         { kind: "query", id: "other/0", staleTime: "none" },
@@ -1608,7 +1553,7 @@ const constructed = [
     build: (history: History): History => {
       return base(history, [
         { kind: "set", id: "detail/1", form: "undefined" },
-        { kind: "invalidate", scope: "definition, predicate throws" },
+        { kind: "invalidate", scope: "definition" },
         { kind: "set", id: "detail/0", form: "value" },
         { kind: "query", id: "detail/0", staleTime: 0 },
         { kind: "set", id: "detail/0", form: "undefined" },
@@ -1941,7 +1886,7 @@ oracleProperty({
   id: "query-client/invalidate",
   law: {
     statement:
-      "For every invalidated entry in the requested scope (entry, definition, predicate, namespace, or all), client.query fetches even within staleTime until new data is written, also after a failed refetch; a running fetch starts again; a throwing predicate is reported to reportError and still invalidates that entry; and the promise of client.invalidate resolves once the fetches it started end, and never rejects.",
+      "For every invalidated entry in the requested scope (entry, definition, namespace, or all), client.query fetches even within staleTime until new data is written, also after a failed refetch; a running fetch starts again; and the promise of client.invalidate resolves once the fetches it started end, and never rejects.",
     authority:
       'SPEC.md, "取得": "invalidate したデータは、新しいデータが入るまで、staleTime 以内でも古いとみなす。再取得に失敗しても古いまま" and "client.invalidate() の promise は…再取得が終わった時点で解決する。再取得に失敗しても…reject しない".',
     limits:
