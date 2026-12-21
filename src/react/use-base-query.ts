@@ -409,6 +409,25 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
   const thenables = useRef<readonly Promise<void>[]>([]);
 
   const rendered = useRendered(entries, state, client[INTERNAL], thenables);
+
+  // React replays a suspended mount with the state its first attempt created, before the fetch
+  // filled the cache, so an entry can show data that the state has no data for.
+  const stale = rendered.some(({ queryHash_, snapshot_ }) => {
+    const item = state.find((candidate) => {
+      return candidate.queryHash_ === queryHash_;
+    });
+
+    return item !== undefined && !hasData(item.snapshot_) && hasData(snapshot_);
+  });
+
+  if (stale) {
+    setState(
+      rendered.map(({ queryHash_, snapshot_ }) => {
+        return { queryHash_, snapshot_ };
+      })
+    );
+  }
+
   usePresent(entries, read_);
   const visible = useRef(false);
 

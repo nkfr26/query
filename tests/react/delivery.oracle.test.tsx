@@ -4275,6 +4275,28 @@ const constructed = [
     },
   },
   {
+    name: "the parent renders during an Action after a component mounted in a transition",
+    enters: [
+      "a component mounts in a transition and fn answers at once",
+      "the parent renders while an Action holds a change of useQuery",
+    ],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [],
+        slots: [querySlot({ mounted: false }), querySlot({ input: 2, mounted: false })],
+        fetchingSlots: [fetchingSlot({ mounted: false }), fetchingSlot({ mounted: false })],
+        actions: [
+          { kind: "mount in a transition", slot: 0, answers: "at once" },
+          { kind: "action starts" },
+          { kind: "set", input: 1 },
+          { kind: "parent renders" },
+          { kind: "action ends" },
+        ],
+      };
+    },
+  },
+  {
     name: "a layout effect invalidates the entry useIsFetching observes in the commit that unmounts it",
     enters: ["the commit that unmounts useIsFetching changes what it observes"],
     build: (): History => {
