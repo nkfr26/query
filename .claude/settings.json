@@ -10,10 +10,5 @@
       "Edit(/vite.config.ts)"
     ],
     "ask": ["Edit(/package.json)", "Edit(/pnpm-workspace.yaml)"]
-  },
-  "enabledPlugins": { "pstack@pstack-claude": true, "yomiyasu@yomiyasu": true },
-  "extraKnownMarketplaces": {
-    "pstack-claude": { "source": { "source": "github", "repo": "michael-denyer/pstack-claude" } },
-    "yomiyasu": { "source": { "source": "github", "repo": "nanaism/yomiyasu" } }
   }
 }
