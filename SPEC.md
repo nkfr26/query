@@ -10,15 +10,15 @@
 - [Query Factories] をライブラリの機能として取り入れる
 - ミューテーションの戻り値の型は Zod の `SafeParseResult` と同じ形にする
 - RSC を使わないストリーミング SSR に対応する
-- 機能は今必要なものだけにする。持たない機能は、後から足しても今の書き方が壊れない形にしておく。設計判断では、持たない機能ごとに、それがないと書けない場面と今の書き方を書く
+- 機能は今必要なものだけにする。持たない機能は後から足しても今の書き方が壊れない形にしておく。設計判断では持たない機能ごとに、それがないと書けない場面と今の書き方を書く
 - 使わない機能の処理はバンドルに入れない (バンドルに入る処理の節)
 - React Compiler を使うアプリでも使わないアプリでも、同じに動く。ライブラリは Compiler で事前にコンパイルせずに配る (React Compiler の節)
 
-設計判断では、TanStack Query (main と query-v6)、fate、Solid Router と比べて、同じにした点と変えた点を書く。
+設計判断では TanStack Query (main ブランチと query-v6 ブランチ)、fate、Solid Router と比べて、同じにした点と変えた点を書く。
 
 ## API の例
 
-例の題材は TanStack Query のドキュメントや TkDodo のブログと同じ todos にする。無限スクロールの例は TanStack の [Infinite Queries] のガイドと同じ projects にする。`input` のないミューテーションの例は、完了した todo をまとめて消す、[TodoMVC の仕様]の「Clear completed」にする。1件を消すミューテーションの例は[TodoMVC の仕様の Item]にある各行の「remove button」にする。名前、値、表示する文言も出典に合わせる。コメントはコードとその節の本文から分からないことにだけ付ける。出典の例に同じ内容のコメントがあれば、その文言を使う。
+例の題材は TanStack Query のドキュメントや TkDodo のブログと同じ todos にする。無限スクロールの例は TanStack の [Infinite Queries] のガイドと同じ projects にする。`input` のないミューテーションの例は完了した todo をまとめて消す、[TodoMVC の仕様]の「Clear completed」にする。1件を消すミューテーションの例は[TodoMVC の仕様の Item]にある各行の「remove button」にする。名前、値、表示する文言も出典に合わせる。コメントはコードとその節の本文から分からないことにだけ付ける。出典の例に同じ内容のコメントがあれば、その文言を使う。
 
 例の画面は2つある。一覧の画面 `TodoListPage` は TodoMVC と同じく、追加のフォームと一覧を並べ、各行に完了の切り替えを置く。一覧は `"all"` か `"done"` で絞り込む ([TkDodo #8])。詳細の画面は `TodoPage` にする。一覧の画面は絞り込みを、詳細の画面は `todoId` を、ルートから props で受け取る。
 
@@ -115,7 +115,7 @@ export function makeQueryClient() {
 
 `staleTime` のコメントは TanStack の [Advanced Server Rendering] のガイドから引用した。`onError` のコメントは [TkDodo #11] から引用した。
 
-上の例では、登録した `AppError` が `MutationError` になる。ミューテーションが返す `MutationResult` は、`MutationError` を既定のエラーの型にする。
+上の例では登録した `AppError` が `MutationError` になる。ミューテーションが返す `MutationResult` は、`MutationError` を既定のエラーの型にする。
 
 ```ts
 export type MutationResult<T, E = MutationError> =
@@ -251,7 +251,7 @@ invalidates: ({ input }) => {
 awaits: [todoQueries],
 ```
 
-ミューテーションごとにエラーの扱いを変えるときは、定義に `toError` を書く。そのミューテーションでは `createQueryClient` の `mutations.toError` の代わりに、定義の `toError` を使う。定義の `toError` の戻り値の型が、そのミューテーションの `MutationResult.error` の型になる。
+ミューテーションごとにエラーの扱いを変えるときは、定義に `toError` を書く。そのミューテーションでは `createQueryClient` の `mutations.toError` の代わりに、定義の `toError` を使う。定義の `toError` の戻り値の型がそのミューテーションの `MutationResult.error` の型になる。
 
 ```ts
 toError: (error) => {
@@ -268,7 +268,7 @@ toError: (error) => {
 
 ### クライアントのメソッド
 
-クライアントのメソッドはキャッシュを名前空間 (`todoQueries`)、定義 (`todoQueries.detail`)、エントリ (`todoQueries.detail(1)`) のどれかで指す。この3つの階層をまとめてスコープと呼ぶ。スコープは配下のエントリすべてに一致する。受け取れる階層はメソッドごとに違う。`invalidate` はどの階層でも、`get` と `set` は定義かエントリ、`query` と `remove` はエントリだけを受け取る。`remove` はサーバーで消したデータのエントリを消す。
+クライアントのメソッドはキャッシュを名前空間 (`todoQueries`)、定義 (`todoQueries.detail`)、エントリ (`todoQueries.detail(1)`) のどれかで指す。この3つの階層をまとめてスコープと呼ぶ。スコープは配下のエントリすべてに一致する。受け取れる階層はメソッドごとに違う。`invalidate` はどの階層でも、`get` と `set` は定義かエントリ、`query` と `remove` はエントリだけを受け取る。
 
 ```ts
 // returns cached data if fresh, otherwise fetches
@@ -335,7 +335,7 @@ function TodoPage({ todoId }: { todoId: number }) {
 }
 ```
 
-`useQueries` は、複数のエントリを並行して取得する。`useQuery` と同じ結果を、エントリの順に並べた配列で返す。
+`useQueries` は複数のエントリを並行して取得する。`useQuery` と同じ結果を、エントリの順に並べた配列で返す。
 
 ```tsx
 const [{ data: todo }, { data: labels }] = useQueries([
@@ -400,7 +400,7 @@ function Projects() {
 
 ### データを書く
 
-連続して操作できるようにしたい場面では、`mutate` を `useTransition` の `startTransition` の中で呼ぶ。`optimistic` の `set` に定義を渡すと、表示中のその定義のエントリすべてに updater を当てる。updater の第2引数の `input` で、エントリごとに書き換えを変えられる。
+連続して操作できるようにしたい場面では `mutate` を `useTransition` の `startTransition` の中で呼ぶ。`optimistic` の `set` に定義を渡すと、表示中のその定義のエントリすべてに updater を当てる。updater の第2引数の `input` で、エントリごとに書き換えを変えられる。
 
 ```tsx
 function ToggleTodoButton({ todo }: { todo: Todo }) {
@@ -440,7 +440,7 @@ function ToggleTodoButton({ todo }: { todo: Todo }) {
 }
 ```
 
-1回ずつ確定させればよい場面では、`useMutation` が返す `action` を `useActionState` に渡す。`isPending` は再取得が終わるまで続くので、一覧が新しいデータになるのと同時に、ボタンを押せるようになる。
+1回ずつ確定させればよい場面では `useMutation` が返す `action` を `useActionState` に渡す。`isPending` は再取得が終わるまで続くので、一覧が新しいデータになるのと同時に、ボタンを押せるようになる。
 
 ```tsx
 const NewTodoSchema = v.object({ title: v.string() });
@@ -522,7 +522,7 @@ return (
 
 ### エラーを扱う
 
-データのないエントリの取得が失敗すると、エラーは Error Boundary に届く。リトライでは `onReset` で invalidate する。invalidate されたエントリは、次に表示するときに再取得する。
+データのないエントリの取得が失敗すると、エラーは Error Boundary に届く。リトライでは `onReset` で invalidate する。invalidate されたエントリは次に表示するときに再取得する。
 
 ```tsx
 import { ErrorBoundary } from "react-error-boundary";
@@ -774,9 +774,9 @@ todoQueries                       ← 根 (名前空間)
   - データのないエントリに最初のデータを入れるときは、値で渡す。例: 事前の投入、レスポンスでの書き込み
   - TanStack の `setQueryData` の updater は `TData | undefined` を受け取り、`undefined` を返すと何もしない。そのため、`prevItem ? { ... } : undefined` と毎回書く ([TkDodo #29])。前方一致の `setQueriesData` はデータのないクエリにも updater を呼ぶ。また、`setQueriesData` は型を推論できないので、型引数を手で書く。書いた型引数は確かめられない。この設計では、定義から型が決まる
 - `set` の updater は第2引数で `{ input }` を受け取る。`input` は当てているエントリの `input` で、`todoQueries.list("done")` なら `"done"` になる
-  - `{ input }` は、定義を渡したときに、エントリごとに書き換えを変えるために使う。例: 未完了に戻した todo を、完了済みの一覧から外す (API の例の `ToggleTodoButton`)。[TkDodo #29] の、絞り込みに合わなくなった項目を一覧から消す例と同じ
+  - `{ input }` は定義を渡したときに、エントリごとに書き換えを変えるために使う。例: 未完了に戻した todo を、完了済みの一覧から外す (API の例の `ToggleTodoButton`)。[TkDodo #29] の、絞り込みに合わなくなった項目を一覧から消す例と同じ
   - `client.set`、`updates` の `set`、`optimistic` の `set` で同じ形にする
-  - `input` の型は、定義の `fn` が受け取る `input` の型から推論される
+  - `input` の型は定義の `fn` が受け取る `input` の型から推論される
   - `updates` の中では、ミューテーションの `input` と名前がぶつかる。updater の側の名前を付け替える。例: `(old, { input: filters }) => ...`
   - TanStack の `setQueriesData` の updater はデータだけを受け取る。キーごとに書き換えを変えるには、`getQueriesData` で一致したクエリを回し、`setQueryData` を1件ずつ呼ぶ
 - エントリは名前空間の名前、定義の名前、`input` から作る文字列で比べる
@@ -787,9 +787,9 @@ todoQueries                       ← 根 (名前空間)
   - SSR でサーバーのキャッシュがブラウザで当たるのも、この文字列が一致することが前提になる
   - アプリが比べ方を変える仕組みは持たない。TanStack v6 の `hashFn` と `equalityFn` に当たる。そのため、`Map` や `Set` を `input` に入れると、中身が違っても同じエントリになる。アプリが JSON にできる値に変えてから渡す。例: `Set` は並べた配列にし、`BigInt` は文字列にする
 - 名前空間の名前はアプリの中で一意にする。同じ名前の名前空間が2つあると、定義の名前と `input` が同じエントリは、同じキャッシュを使う
-  - 名前で比べるのは、サーバーとブラウザで同じ文字列を作るため (SSR の節)。定義のオブジェクトはサーバーとブラウザで別のものになるので、比べる材料にできない
+  - 名前で比べるのはサーバーとブラウザで同じ文字列を作るため (SSR の節)。定義のオブジェクトはサーバーとブラウザで別のものになるので、比べる材料にできない
 - エントリは TanStack の `queryOptions` の戻り値と同じく、オプションのオブジェクトにする。画面ごとのオプションはエントリをスプレッドして書く。例: `useQuery({ ...entry, staleTime: Infinity })` ([TkDodo #31])
-  - `useQuery` と `client.query` はTanStack と同じくオブジェクト1つを受け取る。定義の値と画面ごとの値のどちらを使うかは、スプレッドの順番で決まる
+  - `useQuery` と `client.query` は TanStack と同じくオブジェクト1つを受け取る。定義の値と画面ごとの値のどちらを使うかは、スプレッドの順番で決まる
   - エントリはキャッシュのどこを指すかを、表に出ない symbol のキーに持つ。スプレッドしてもこのキーは消えず、データの型も残る
   - エントリのプロパティにする定義の値は、画面ごとに変えてよい `staleTime` だけにする。`fn`、`gcTime`、`initialPageParam`、`getNextPageParam` はエントリに1つしか効かないので、プロパティにしない
   - 打ち間違いや `gcTime` のように、受け付けないプロパティを書くと型エラーになる。エントリをスプレッドしていないオブジェクトも型エラーになる
@@ -800,7 +800,7 @@ todoQueries                       ← 根 (名前空間)
     | `describeScope(todoQueries)` | `{ namespace: "todos" }` |
     | `describeScope(todoQueries.detail)` | `{ namespace: "todos", definition: "detail" }` |
     | `describeScope(todoQueries.detail(1))` | `{ namespace: "todos", definition: "detail", input: 1 }` |
-  - プロパティにしないのは、名前がぶつかるため。名前空間のプロパティはアプリが付けた定義の名前なので、`name` という定義があれば衝突する。定義は関数なので、`name` や `toString` をすでに持っている
+  - プロパティにしないのは名前がぶつかるため。名前空間のプロパティはアプリが付けた定義の名前なので、`name` という定義があれば衝突する。定義は関数なので、`name` や `toString` をすでに持っている
 - ライブラリは devtools を持たず、devtools に要るキャッシュの一覧や内部状態も公開 API に出さない。そのため、キャッシュの中身を一覧する画面は作れない
   - fate と Solid Router にもキャッシュ用の devtools はない
 
@@ -843,18 +843,18 @@ todoQueries                       ← 根 (名前空間)
   - TanStack は4つの値を `(lastPage, allPages, lastPageParam, allPageParams)` の位置で受け取る。そのため、ページ番号の方式では `(lastPage, _allPages, lastPageParam)` と書く。この設計では `({ lastPage, lastPageParam })` で済む
   - TanStack と同じつもりで `(lastPage) => lastPage.nextCursor` と書くと、`nextCursor` がないという型エラーになる
   - 名前は TanStack の引数名と同じにする。`lastPage` などの名前を付け直す場面はないので、位置で受け取る利点もない。位置で受け取る利点は `set` の updater (`(old) => ...`) のように値の意味に合った名前を付けられることだけ
-- `context` を最後に置く点は TanStack と同じ。TanStack も`context` とアプリの値を両方受け取る関数では `context` を最後に置く。例: `mutationFn(variables, context)`、`onSuccess(data, variables, onMutateResult, context)`
+- `context` を最後に置く点は TanStack と同じ。TanStack も `context` とアプリの値を両方受け取る関数では `context` を最後に置く。例: `mutationFn(variables, context)`、`onSuccess(data, variables, onMutateResult, context)`
   - TanStack の `queryFn` が `context` だけを受け取るのは、`input` に当たる引数がないため。TanStack では、値はキーとクロージャから来る
   - Solid Router の `query` は呼び出しの引数をそのまま受け取る。`context` は持たない
   - TanStack と同じつもりでクエリの `fn` を `({ signal }) => ...` と書くと、`{ signal }` が `input` になる。この場合、普通のクエリでは、エントリを作る `labelQueries.list()` で `input` が足りないという型エラーになる。無限スクロールのクエリでは、`infinite` に渡した `fn` の型が合わないという型エラーになる
-    - この型エラーを出すため、ライブラリの型は、型を書かない `input` を `unknown` として受け取る。`input` が `never` や `any` になると、`({ signal }) => ...` と書いても型エラーにならず、実行時に `undefined` の分割代入で TypeError になる。`defineQueries` の型パラメータの制約に `any` を使うと、`infinite` の `input` が `any` になる
+    - この型エラーを出すため、ライブラリの型は型を書かない `input` を `unknown` として受け取る。`input` が `never` や `any` になると、`({ signal }) => ...` と書いても型エラーにならず、実行時に `undefined` の分割代入で TypeError になる。`defineQueries` の型パラメータの制約に `any` を使うと、`infinite` の `input` が `any` になる
 - クエリの `fn` が受け取る `context` は、TanStack の `QueryFunctionContext` と同じく `client` を含む
   - SSR ではリクエストごとにクライアントを作る。そのため、`fn` の中でキャッシュを触るときは、import したクライアントではなく `context.client` を使う
   - リクエストの情報は `context` に入れない。アプリの `api` が読む (SSR の節)
 - 名前は TanStack に揃える。対象は `data`、`error`、`context`、`signal`、`client`、`pageParam`、`mutate`、updater の `old`。TanStack のドキュメントの例は updater で `old` か `oldData` を使う
   - `input` は TanStack の `variables` に当たるが、名前は `input` にする。この設計の値は1つで、数値や文字列のこともある。例: `describeScope` の結果は `{ input: 1 }` になる
-  - `variables` は、GraphQL の名前付きの値の集まりから来た複数形なので、1つの値には合わない。tRPC と fate も `input` を使う
-- アプリが自分で型を書く値には、名前の付いた型を用意する。クエリの `fn` の `context` は `QueryContext`、`set` と `optimistic` の updater は `Updater`、`useQuery` と `useQueries` の結果は `QueryResult` (無限スクロールのエントリでは `InfiniteQueryResult`) にする
+  - `variables` は GraphQL の名前付きの値の集まりから来た複数形なので、1つの値には合わない。tRPC と fate も `input` を使う
+- アプリが自分で型を書く値には名前の付いた型を用意する。クエリの `fn` の `context` は `QueryContext`、`set` と `optimistic` の updater は `Updater`、`useQuery` と `useQueries` の結果は `QueryResult` (無限スクロールのエントリでは `InfiniteQueryResult`) にする
   - 例: 取得の関数を `defineQueries` の外に書くときは、`async function fetchTodo(id: number, { signal }: QueryContext)` と書く。`useQuery` を包むフックの戻り値の型は `QueryResult<Todo>` と書く
   - 型の名前は TanStack の `QueryFunctionContext` と `UseQueryResult` には揃えない。この設計では関数を `fn` と呼び、`mutate` の結果の型を `MutationResult` と呼ぶので、それに合わせる
 
@@ -867,14 +867,14 @@ todoQueries                       ← 根 (名前空間)
   | 定義 | `defineQueries` の各定義と、`defineMutation` に書く |
   | 画面ごと | `useQuery({ ...entry, staleTime: Infinity })` のように、エントリをスプレッドして書く |
   | 呼び出しごと | `client.query` に渡すエントリ、ミューテーションの呼び出しのオブジェクトに書く |
-- クライアント全体の値は、クエリの設定なら `queries` に、ミューテーションの設定なら `mutations` に書く。定義にも書ける設定は定義と同じ名前にする
+- クライアント全体の値はクエリの設定なら `queries` に、ミューテーションの設定なら `mutations` に書く。定義にも書ける設定は定義と同じ名前にする
   | 置き場所    | 設定                                                                           |
   | ----------- | ------------------------------------------------------------------------------ |
   | `queries`   | `staleTime`、`gcTime`、`refetchOnWindowFocus`、`refetchOnReconnect`、`onError` |
   | `mutations` | `toError`                                                                      |
   - クエリの設定かミューテーションの設定かは置き場所で示し、名前には入れない。定義では `defineQueries` と `defineMutation` のどちらに書くかが置き場所になる
   - 本文やドキュメントでは `onError` を `queries.onError` と書く。`onError` だけでは React や Error Boundary の `onError` と区別できないため
-  - 分けておけば、クエリとミューテーションの両方に効き、意味や既定値が違う設定も同じ名前で足せる。例: TanStack の `retry` の既定値は、クエリでは3回、ミューテーションでは0回。この設計は再試行を持たない (取得の節)
+  - 分けておけば、クエリとミューテーションの両方に効き、意味や既定値が違う設定も同じ名前で追加できる。例: TanStack の `retry` の既定値はクエリでは3回、ミューテーションでは0回。この設計は再試行を持たない (取得の節)
   - TanStack も `defaultOptions: { queries, mutations }` と種類ごとに分ける。`defaultOptions` という名前は使わない。`queries` には `refetchOnWindowFocus` と `refetchOnReconnect` のように、クライアント全体にしか書けず、既定値にならない設定も入るため
 - クエリの `fn`、`initialPageParam`、`getNextPageParam` と、ミューテーションの `fn`、`invalidates`、`updates`、`awaits` は、定義の中身なので、定義にだけ書く
 - 呼び出しの都合で決まる値は呼び出しごとにだけ書く。ミューテーションの `input` と `optimistic` が当たる
@@ -888,7 +888,7 @@ todoQueries                       ← 根 (名前空間)
   | `staleTime` | コンポーネントか1回の取得 (どれだけ古ければ再取得するか) | ○ | ○ | ○ |
   - `staleTime` はコンポーネントごとに判断する値なので、画面ごとに違う値を書いても食い違わない ([TkDodo #25]「`staleTime` is an observer level property」)。フォームの編集中は再取得しない (API の例の `EditTodoPage`、[TkDodo #14]) など、画面ごとに変えたい場面がある
   - `client.query({ ...entry, staleTime })` の `staleTime` はその1回の取得でキャッシュをどう使うかを指定する
-  - `gcTime` はエントリに1つしか効かない。画面ごとに書けると、同じエントリに違う値が書かれ、どれを使うかが決まらない。TanStack は `useQuery` ごとに書け、書かれた値のうち最も大きいものを使う。この扱いは [TanStack v6 のロードマップ]でも議論されている。定義の `gcTime` は、大きな一覧で短くする、一覧から埋めた詳細で長くする ([TkDodo #17]) などに使う
+  - `gcTime` はエントリに1つしか効かない。画面ごとに書けると、同じエントリに違う値が書かれ、どれを使うかが決まらない。TanStack は `useQuery` ごとに書け、書かれた値のうち最も大きいものを使う。この扱いは [TanStack v6 のロードマップ]でも議論されている。定義の `gcTime` は大きな一覧で短くする、一覧から埋めた詳細で長くする ([TkDodo #17]) などに使う
   - サーバーでは定義の `gcTime` を使わず、クライアント全体の値 (既定は `Infinity`) だけを使う
     - 定義の `gcTime` は「ブラウザでデータを残す時間」で、データの性質を表す。サーバーで GC をどうするかは環境で決まることなので、クライアント全体の設定で決める
     - 定義の値を使うと、描画後に捨てるクライアントにタイマーが残る。[TanStack v6 のロードマップ]でも、`useQuery` に書いた値がサーバーでも使われる「documented gotcha」として議論されている
@@ -913,7 +913,7 @@ todoQueries                       ← 根 (名前空間)
 ### 取得
 
 - クエリの `fn` の戻り値の型がそのまま `data` の型になる
-  - `fn` は、失敗したら reject する必要がある。素の `fetch` は 4xx や 5xx で reject しないので、自分で throw する。ky は throw する ([TkDodo #15])
+  - `fn` は失敗したら reject する必要がある。素の `fetch` は 4xx や 5xx で reject しないので、自分で throw する。ky は throw する ([TkDodo #15])
   - `.json<Todo>()` のような型の付け方には、実行時の確認がない ([TkDodo #19] の「lying generics」)。確かめたい場合は、`fn` の中でスキーマで検証する。検証に失敗すると `fn` が reject し、ライブラリは取得の失敗と同じに扱う
   - `fn` が `undefined` を返したら、失敗として扱う (TanStack と同じ)。キャッシュでは、`undefined` が「データがない」を表す。データがないことを返すときは `null` を使う
   - `fn` が `AsyncIterable` を返し、届いた分から表示するストリーミングのクエリは持たない。TanStack v6 で stable になる `streamedQuery` に当たる。`fn` の promise が解決するまで何も表示できないので、AI の返答のように少しずつ届くデータを、届いた分から表示する画面は書けない
@@ -924,7 +924,7 @@ todoQueries                       ← 根 (名前空間)
   - POST などを送るミューテーションは、再試行すると二重に送ることになる。ky が POST と PATCH を既定で再試行しないのも同じ理由
   - 素の `fetch` は再試行もしないので、4xx や 5xx で throw するのと一緒に、再試行も自分で書く。再試行を定義ごとに変えるときは、`fn` の中で通信層の設定を使う。例: ``api.get(`todos/${id}`, { retry: 3, signal })``
   - TanStack や [TkDodo #5] はテストで `retry: false` にして再試行を切る。この設計ではこれも通信層で行う。切らないと、失敗のテストが ky の再試行で待たされる
-- `client.query(entry)` は、TanStack の `queryClient.query()` と同じ動きにする
+- `client.query(entry)` は TanStack の `queryClient.query()` と同じ動きにする
   - キャッシュに新しいデータがあれば (`staleTime` 以内)、取得せず、実行中の取得も待たずに返す。新しいデータがなく、実行中の取得があれば、その結果を返す。どちらもなければ取得し、終わってから返す。失敗したら reject する
   - データの時刻が今より後なら、経過時間を 0 とみなす。サーバーの時計がブラウザより進んでいると、SSR で受け取ったデータの時刻は今より後になる (SSR の節)。経過時間を負のまま比べると、`staleTime: 0` を渡しても取得しない
 - prefetch と ensure の専用メソッドは持たない。TanStack も `fetchQuery`、`prefetchQuery`、`ensureQueryData` を `query()` にまとめ、v6 で削除する
@@ -936,12 +936,12 @@ todoQueries                       ← 根 (名前空間)
   - 同時に2つ取得すると、先に始めた取得の遅れたレスポンスが、後から始めた取得の結果を上書きすることがある
   - suspend したコンポーネントは、React が描画をやり直すたびに `useQuery` を呼ぶ。同じ取得の promise を返さないと、描画のたびにリクエストが増える。`use()` に渡す promise も描画のたびに変わり、描画が終わらない
   - TanStack も、実行中の取得がある `fetch()` は、`cancelRefetch` を指定しなければ同じ promise を返す
-- 実行中の取得を中断するのは、invalidate、`set`、`remove`、`clear()` だけにする
+- 実行中の取得を中断するのは invalidate、`set`、`remove`、`clear()` だけにする
   - invalidate は中断してもう一度取得する。invalidate の前に始まった取得の結果は、古いデータかもしれないため。待っている側には新しい取得の結果を返す
   - `set` は書いたエントリの実行中の取得を中断するだけで、もう一度は取得しない。`set` の前に始まった取得の結果は、書いた値より古いかもしれないため。待っている側には書いた値を返す。対象は `client.set` と `updates` の `set` で、`optimistic` の `set` はキャッシュに書かないので中断しない
     - 中断しないと、`updates` で書いた値が古いデータで上書きされたまま残る。例: `TodoPage` でフォーカスによる `todoQueries.detail(1)` の再取得が実行中のときに、`updateTodo` が成功し、`updates` が `todoQueries.detail(1)` を書く。`updates` で書いたエントリは invalidate から外れるので (ミューテーションの節)、後から届いた再取得の結果がミューテーションの前のデータのまま残る
     - TanStack の `setQueryData` は実行中の取得を中断しない。TanStack のドキュメントの楽観的更新の例は、上書きを避けるため、`setQueryData` で書く前に `cancelQueries` を呼ぶ
-  - `remove` は中断するだけで、もう一度は取得しない。消したデータを取得しても、消す前のデータかエラーしか返らないため (キャッシュを消す操作の節)
+  - `remove` は中断するだけで、もう一度は取得しない (キャッシュを消す操作の節)
   - `clear()` は中断するだけで、もう一度は取得しない (キャッシュを消す操作の節)
   - 表示しなくなっても中断せず、結果はキャッシュに入れる。マウントされないまま suspend したコンポーネントが表示されなくなっても、ライブラリには分からないため (Suspense 前提の節の1秒の規則と同じ)。TanStack はエントリを使うコンポーネントがなくなったときに、`signal` を読んだ取得だけを中断する
 - invalidate は範囲の中のエントリを stale にする。表示中か取得中のエントリはすぐに再取得する。それ以外は次に表示したときに再取得する
@@ -950,9 +950,9 @@ todoQueries                       ← 根 (名前空間)
   - 取得中のエントリも再取得する点は、TanStack と違う。TanStack の `invalidateQueries` は表示中のクエリだけを再取得し、取得中のクエリは、結果が届くと invalidate の印を消す
   - invalidate したデータは、新しいデータが入るまで、`staleTime` 以内でも古いとみなす。再取得に失敗しても古いままで、次に `client.query()` を呼んだときや表示したときに再取得する。TanStack も再取得に失敗したデータを invalidate された状態に戻す
 - `client.invalidate()` の promise は表示中か取得中のエントリの再取得が終わった時点で解決する。再取得に失敗しても reject しない
-  - 「更新」ボタンでは、transition の中で `await` すると、再取得が終わるまで `isPending` を示せる
-  - reject しないのは、失敗がすでに `queries.onError` に届くため。1つの promise の reject では、どのエントリが失敗したかが分からない
-  - もう1つの理由はtransition の中で `await` した promise が reject すると、React が Error Boundary の fallback を表示するため。上の「更新」ボタンがこの書き方になる
+  - 「更新」ボタンでは transition の中で `await` すると、再取得が終わるまで `isPending` を示せる
+  - reject しないのは失敗がすでに `queries.onError` に届くため。1つの promise の reject では、どのエントリが失敗したかが分からない
+  - もう1つの理由は transition の中で `await` した promise が reject すると、React が Error Boundary の fallback を表示するため。上の「更新」ボタンがこの書き方になる
   - TanStack の `invalidateQueries` も、再取得が終わった時点で解決する。`throwOnError` を渡したときだけ reject する。この設計はこのオプションを持たない
 - オフライン対応は持たない。オフラインの間の取得はほかの失敗と同じに扱う。そのため、次の3つは書けない
   - オフラインの間は取得を止め、つながったら続ける。TanStack の `networkMode` に当たる ([TkDodo #13])
@@ -983,7 +983,7 @@ todoQueries                       ← 根 (名前空間)
 - transition の待機中にデータが消えたエントリがある場合は、消えたデータをコミットせず描画し直して再取得を待つ
   - 兄弟コンポーネントや `useQueries` のうち、1つ目がキャッシュのデータで描画された後、別のエントリの取得を transition で待っている間に1つ目のデータが消えることがある (`client.remove` や `client.clear`)。そのままコミットすると消えたデータが画面に出た直後に Suspense の fallback に置き換わるため、コミット前にデータの有無を確かめ、消えていれば transition のまま描画し直して再取得を待つ
   - この確認には購読しない `useSyncExternalStore` を使う。値の変更ではなくデータの有無だけを見るので、通常の再取得や Action の実行中には反応しない
-  - React が Suspense の中身の表示を遅らせている間は、この確認が働かない。React は fallback を出してから 300 ms の間、再試行の描画が終わってもコミットを遅らせ、確認は描画が終わったときにだけ行うため (React の動き)。この間に、まだマウントしていないコンポーネントのエントリが `client.remove` か `client.clear` で消えると、消えたデータが一度コミットされ、すぐに fallback に戻る。消えるデータを読むコンポーネントが画面にない状態で `clear()` すれば起きないので、ログアウトでは画面を切り替えてから `clear()` する (キャッシュを消す操作の節)
+  - React が Suspense の中身の表示を遅らせている間は、この確認が働かない。React は fallback を出してから 300 ms の間、再試行の描画が終わってもコミットを遅らせ、確認は描画が終わったときにだけ行うため (React の動き)。この間に、まだマウントしていないコンポーネントのエントリが `client.remove` か `client.clear` で消えると、消えたデータが一度コミットされ、すぐに fallback に戻る。消えるデータを読むコンポーネントが画面にない状態で `clear()` すれば起きない (キャッシュを消す操作の節)
 - Action の実行中に transition の外でマウントした `useQuery` は、同じエントリを前から表示しているコンポーネントと表示が違うことがある。前から表示しているコンポーネントには、実行中の Action がすべて終わるまでキャッシュの変更が出ないため。Action がすべて終わると揃う。例: Action の実行中に `useState` で開いたモーダル
   | 違いが出る値 | 前から表示しているコンポーネント | 新しく表示した `useQuery` |
   | --- | --- | --- |
@@ -1002,7 +1002,7 @@ todoQueries                       ← 根 (名前空間)
   | `enabled` で取得を止められない | 条件付きの描画 |
   | transition の外でエントリを変えると、表示が fallback に置き換わる | transition |
   | マウントする前に suspend したコンポーネントは、取得が終わると最初から描画し直される | 1秒の規則 |
-- ウォーターフォールは、データを読むコンポーネントが、別のデータを読むコンポーネントの祖先にあると起きる。suspend したコンポーネントは戻り値を返さないので、戻り値の中のコンポーネントは描画されない。そのため、子孫の取得は祖先のデータが届くまで始まらない
+- ウォーターフォールは、データを読むコンポーネントが別のデータを読むコンポーネントの祖先にあると起きる。suspend したコンポーネントは戻り値を返さないので、戻り値の中のコンポーネントは描画されない。そのため、子孫の取得は祖先のデータが届くまで始まらない
   - データを読むコンポーネントが3段に重なれば、3回の取得を順に待つ。間にあるデータを読まないコンポーネントは、待ち時間を増やさない
   - 1つのコンポーネントで `useQuery` を続けて呼んだ場合も同じ。suspend した呼び出しより後ろは実行されない
   - `lazy` で読み込むコンポーネントは、コードが届くまで描画されない。その中の `useQuery` はコードを待ってから取得を始める
@@ -1026,7 +1026,7 @@ todoQueries                       ← 根 (名前空間)
   - 主な値を第1引数、オプションを第2引数で受け取る形は、スコープを受け取る API と同じ。TanStack のフックはどれもオブジェクト1つを受け取るので、`{ queries }` で包む
   - すべてが揃うまで suspend するので、先に届いたものから表示したい場合は、兄弟に分ける
 - 描画の中で suspend せずに取得だけを始めるフックは持たない。TanStack の `usePrefetchQuery` に当たる。そのため、祖先の描画の中で子孫の取得を先に始めることは書けない。今は loader かイベントハンドラで `client.query()` を呼ぶ
-- `useQuery` は、`enabled`、`skipToken`、null のような取得を止める手段を持たず、今後も足さない。TanStack の `useSuspenseQuery` と同じ
+- `useQuery` は `enabled`、`skipToken`、null のような取得を止める手段を持たず、今後も足さない。TanStack の `useSuspenseQuery` と同じ
   - 条件付きのクエリは条件付きの描画で書く。依存するクエリは順に `useQuery` を呼ぶ。前の `data` は必ずあるので、`enabled: !!user` は要らない。画面に出さずに一度だけ取得するなら、`client.query()` を使う
   - null を受け付ける形はオーバーロードで足せるが、足さない。「`data` は必ずある」に例外ができ、suspend と `undefined` の2つの動きが同じフックに混ざるため。TanStack は2つの動きを混ぜないために、`useQuery` と `useSuspenseQuery` を分けている
   - TanStack には Suspense を使わない `useQuery` もあるが、この設計は持たない。fate と同じく Suspense 専用とする
@@ -1039,18 +1039,18 @@ todoQueries                       ← 根 (名前空間)
   | 入力のたびに取得してよい入力 | `useDeferredValue`。新しい結果が届くまで前の結果を表示し続ける。リクエストは減らないので、減らしたい場合は上の行の対処を使う。計算が重いだけの場面では、デバウンスの代わりになる ([uhyo「Async React時代の宣言的UI」]) |
   | transition を使わないライブラリ (URL の状態、`useSyncExternalStore` を使うストアなど) | `useDeferredValue` (react.dev の `useSyncExternalStore` の注意書きと同じ) |
 - コンポーネントはエントリの結果を、結果の時刻から1秒の間そのまま使う。この扱いを1秒の規則と呼ぶ
-  - データの時刻は、取得が終わった時刻か、`set` で書いた時刻にする。失敗の時刻は、取得が失敗した時刻にする。`set` で書いた時刻も起点にするので、`updates` で書いたエントリを直後に表示しても、再取得しない
+  - データの時刻は取得が終わった時刻か、`set` で書いた時刻にする。失敗の時刻は、取得が失敗した時刻にする。`set` で書いた時刻も起点にするので、`updates` で書いたエントリを直後に表示しても、再取得しない
   - suspend したコンポーネントは、取得が終わってから表示される。`staleTime: 0` のままだと、表示した時点でデータが古いとみなされ、もう一度取得する。`gcTime` が短すぎると、表示する前にエントリが消え、また suspend する
   - 一度もマウントされないまま suspend したコンポーネントは、取得が終わると最初から描画し直される (React のドキュメント)。そのため、ライブラリには、その表示が取得を待っていたものかどうかが分からない。見分ける代わりに、結果の時刻からの時間で決める
   - データは、`staleTime` が1秒より短くても、1秒の間は古いとみなさない。表示するときも、フォーカスや再接続で古さを判断するときも同じ。1秒を過ぎたら、`staleTime` で判断する
   - データのない失敗にも当てはめる。扱いはクエリのエラーの節に書く
-  - `gcTime` は、1秒より短く書いても1秒にする
+  - `gcTime` は1秒より短く書いても1秒にする
   - invalidate は1秒の規則より優先する。1秒以内のエントリでも、invalidate されれば再取得する
   - `client.query()` には当てはめない。`client.query()` に渡す `staleTime` は呼び出しごとの指定のため (オプションを書く場所の節)
   - 1秒という値は TanStack と同じにする。TanStack は Suspense のとき、`staleTime` と `gcTime` を最低1秒にする (`ensureSuspenseTimers`)。`staleTime` そのものを引き上げるので、フォーカスや再接続にも効く。SWR は同じキーの取得を2秒の間まとめる (`dedupingInterval`)
   - Apollo は、suspend したコンポーネントがマウントして使うまで、取得の結果を取っておく。使われなければ、取得が終わってから30秒で捨てる。この方法なら、表示までに1秒以上かかっても余分に取得しない。ただし、失敗には使えない。エラーを throw したコンポーネントはマウントしないため。この設計は成功と失敗を1つの規則で扱うため、時間で決める
 - `initialData` は持たない。TanStack の `useSuspenseQuery` は受け付ける。`placeholderData` は、`useSuspenseQuery` と同じく持たない
-  - 一覧から詳細を埋めるのは、一覧の `fn` の中で `context.client.set` を使う push だけにする ([TkDodo #17])。一覧を取得した時刻がそのまま詳細の時刻になり、`initialDataUpdatedAt` のような鮮度の指定が要らない
+  - 一覧から詳細を埋めるのは一覧の `fn` の中で `context.client.set` を使う push だけにする ([TkDodo #17])。一覧を取得した時刻がそのまま詳細の時刻になり、`initialDataUpdatedAt` のような鮮度の指定が要らない
   - 一覧の要素の型が詳細と違うなど、push を使えない場面もある。詳細を表示するときに一覧のキャッシュから探す pull は、Suspense の fallback の中で `client.get` を読めば書ける。`client.get` はキャッシュの変更を追わないが、fallback を表示した時点の一覧で足りる (React Compiler の節)。キャッシュに入れる仕組みを2つ持たない
 
 ### キャッシュを消す操作
@@ -1058,7 +1058,7 @@ todoQueries                       ← 根 (名前空間)
 - 表示中のエントリのデータを消すのは `client.clear()` だけにする
   - ほかの操作は表示中のエントリのデータを消さない。invalidate はデータを残して再取得する。再取得に失敗しても、古いデータを返す。GC は表示中のエントリを対象にしない。`remove` は表示しなくなるまでデータを残す。`client.set` は `undefined` を入れられない。今後 API を足すときも、この性質を守る
   - TanStack の `resetQueries` に当たるものは持たない。よくある用途である Error Boundary からのリトライは、invalidate で足りる
-- `client.remove` と `updates` の `remove` は、サーバーで消したデータのエントリを消す。表示していないエントリはすぐに消す。表示中のエントリはデータを残し、表示しなくなった時点で消す
+- `client.remove` と `updates` の `remove` はサーバーで消したデータのエントリを消す。表示していないエントリはすぐに消す。表示中のエントリはデータを残し、表示しなくなった時点で消す
   - `remove` したエントリは invalidate しない。invalidate すると、表示中なら再取得し、サーバーが 404 を返すと失敗が `queries.onError` に届く。例: 詳細の画面 (`TodoPage`) で todo を消したとき
   - 表示中のエントリのデータをすぐに消すと、表示しているコンポーネントが suspend して再取得し、その失敗が Error Boundary に届く。表示しなくなるまで待てば、画面を移るまで消す前のデータを表示し続ける
   - 消えるまでは再取得しない。invalidate、フォーカス、再接続のどれでも同じ。実行中の取得も中断する。消したデータを取得しても、消す前のデータかエラーしか返らないため。`client.query()` で待っている側にはキャッシュに残っているデータを返し、データがなければ reject する
@@ -1069,7 +1069,7 @@ todoQueries                       ← 根 (名前空間)
   - `client.remove` はミューテーションの外で削除を知ったときに使う。例: WebSocket で削除の知らせを受け取ったとき。fate ではサーバーが `live.delete` で知らせる
   - 権限を外したデータのように、サーバーで消していなくても取得できなくなったデータにも使える
   - TanStack の `removeQueries` はすぐに消し、消すクエリの実行中の取得を中断する (`Query.destroy`)。範囲はフィルタで受け取る。fate の `delete: true` は消したレコードを含む一覧からも外す。fate はキャッシュを正規化しているため。この設計では、一覧は既定の invalidate で再取得する
-- `clear()` は、表示中のエントリも含めてすべて消す。ログアウトのときに、個人のデータを残さないため
+- `clear()` は表示中のエントリも含めてすべて消す。ログアウトのときに、個人のデータを残さないため
   - 消したことは transition の外で届ける (キャッシュの変更の届け方の節)。そのため、消えたエントリを表示しているコンポーネントは、すぐに suspend して再取得する
   - ログアウトでは画面を切り替えてから `clear()` する。`clear()` の代わりに、ページを読み込み直してもよい
   - 楽観的な値を持つ `useQuery` は、再取得が終わっても、実行中の Action がすべて終わるまで fallback を表示する。画面を切り替えてから `clear()` すれば、消えたエントリを表示するコンポーネントがないので起きない
@@ -1079,7 +1079,7 @@ todoQueries                       ← 根 (名前空間)
 - `clear()` の前に始まった取得とミューテーションは、`clear()` の後のキャッシュを変えない。変えると、`clear()` の後のキャッシュに、ログアウトの前のユーザーのデータが混ざる
   - 実行中の取得は中断し、その結果はキャッシュに入れない。中断しないと、`clear()` の後に suspend したコンポーネントが、`clear()` の前に始まった取得を待つ (取得を1つにする規則)。`client.query()` で待っている側には reject を返す
     - TanStack もキャッシュから消すエントリの実行中の取得を中断する (`Query.destroy`)
-  - 実行中のミューテーションの `fn` は中断しない。送った変更は、中断してもサーバーで取り消せないため。`fn` が成功しても、`updates` も invalidate もしない (ミューテーションの流れの 4)。呼び出し側には `MutationResult` を返す
+  - 実行中のミューテーションの `fn` は中断しない。送った変更は中断してもサーバーで取り消せないため。`fn` が成功しても、`updates` も invalidate もしない (ミューテーションの流れの 4)。呼び出し側には `MutationResult` を返す
     - クライアントは持っている updater を捨てる。`clear()` の後に表示した `useQuery` には当てない
     - ミューテーションが再取得を待っている間に `clear()` した場合は、`clear()` がその再取得を中断する。ミューテーションはそのまま終わる
     - invalidate もしないのは、`clear()` の後のキャッシュには `clear()` の後に取得したデータしかないため
@@ -1095,7 +1095,7 @@ todoQueries                       ← 根 (名前空間)
   - 書き換えても例外は出ない。同じエントリを表示している別の部品にも、次に描画したときに書き換えが出る。再描画の判断と未確定の印は、書き換えを変化とみなさない
     - React Compiler を使うアプリでは、次に描画しても書き換えが出ない部分がある。Compiler は、オブジェクトが前と同じなら、そのオブジェクトから作った前の結果を使うため (React Compiler の節)
 - 開発中はキャッシュに入るデータを凍結する (`Object.freeze`)。書き換えようとした場所で例外が出る
-  - 凍結するのは、`fn` が返したデータ、`set` で書いたデータ、`receiveQueryData` で受け取ったデータ。普通のオブジェクトと配列を、中までたどって凍結する。`Date` などのほかのオブジェクトは凍結しない。凍結すると、内部の状態を書き換えるクラスが動かなくなるため
+  - 凍結するのは `fn` が返したデータ、`set` で書いたデータ、`receiveQueryData` で受け取ったデータ。普通のオブジェクトと配列を、中までたどって凍結する。`Date` などのほかのオブジェクトは凍結しない。凍結すると、内部の状態を書き換えるクラスが動かなくなるため
   - `set` に渡したオブジェクトも凍結する。キャッシュはそのオブジェクトをそのまま持つので、渡した後にアプリが書き換えると、キャッシュも変わるため
   - すでに凍結したオブジェクトはたどらない。構造共有で使い回した部分は凍結済みなので、書き込みのたびにたどるのは、変わった部分だけになる
   - 入れ子が 500 段より深い部分は凍結しない。上限は構造共有と同じ (再描画を減らす仕組みの節)
@@ -1115,7 +1115,7 @@ todoQueries                       ← 根 (名前空間)
 - 購読する状態ごとにフックと通知経路を分ける。`useQuery` は `{ data, confirmed }` (無限スクロールでは `fetchNextPage` と `hasNextPage` も) を普通のオブジェクトとして返し、getter によるプロパティ追跡は持たない。`confirmed` は楽観的更新の節に書く
   - 取得中かどうかは `useIsFetching(scope?)` に分けている。取得のたびに変わる状態とデータ本体でフックと経路を分ければ、データだけを読むコンポーネントは取得の開始や終了、再取得の失敗では再描画されず、getter による追跡も要らない
   - React の Concurrent Stores ([React PR #38728]) もセレクタを持たず、ストアを分けて購読する前提である。同期で出す更新は別の API (`createOptimisticStore`) で扱う予定とされている。置き換えの見込みはキャッシュの変更の届け方の節に書く (`CONCURRENT_STORES.md`)
-  - 次の3つのコンポーネントは、`data` が変わらないまま、もう1回描画することがある。表示は正しい
+  - 次の3つのコンポーネントは `data` が変わらないまま、もう1回描画することがある。表示は正しい
     - エントリを切り替えたコンポーネント。state が新しいエントリに追いつくときに描画する
     - エントリを切り替えて fallback を表示している間に `clear()` が呼ばれ、表示し直したコンポーネント。購読は表示し直した後の effect で新しいエントリに移るため、それまでに前のエントリが消えたことが届くと描画する
     - Action の実行中に `clear()` の後で表示し直したコンポーネント。Action が止めた state が追いつくときに描画する
@@ -1141,7 +1141,7 @@ todoQueries                       ← 根 (名前空間)
   - Suspense の fallback の中の pull (Suspense 前提の節) も `client.get` で書ける
   - イベントハンドラ、effect、loader の中で呼ぶクライアントのメソッドは、呼んだ時点のキャッシュを使う。Compiler が関数を使い回しても、関数の中の呼び出しは関数を呼んだときに実行される
 - `useQuery` や `useIsFetching` を包む関数は名前を `use` で始める。始めないと、Compiler はその関数をフックではない関数とみなし、引数が変わらない間は呼び出しを省く。省いた描画ではフックが呼ばれない ([TanStack #9977])
-- ライブラリは Compiler で事前にコンパイルせずに配る。React のドキュメントは、事前にコンパイルすれば Compiler を使わないアプリでもライブラリのコンポーネントが memo 化されるとして、ライブラリに事前のコンパイルを勧める ([Compiling Libraries])
+- ライブラリは Compiler で事前にコンパイルせずに配る。React のドキュメントは事前にコンパイルすれば Compiler を使わないアプリでもライブラリのコンポーネントが memo 化されるとして、ライブラリに事前のコンパイルを勧める ([Compiling Libraries])
   - コンパイルしても省ける処理がない。`useQuery` の結果は描画のたびに作るので、Compiler は結果を使い回せない。ライブラリのフックは JSX を返さず、JSX を返すのはアプリの根元に置く `QueryProvider` だけ。アプリのコンポーネントは、アプリの Compiler が memo 化する
   - `useQuery` や `useIsFetching` は描画の中でクライアントからキャッシュの最新の値を読む。Compiler は同じクライアントから読む値を書き換わらないものとみなすため、ライブラリの内部実装をコンパイルする前提に合わない
   - Compiler が値を比べて前の結果を使い回す処理を足す分だけ、バンドルが大きくなる
@@ -1153,7 +1153,7 @@ todoQueries                       ← 根 (名前空間)
 
 - クエリのエラーは変換せず、どの経路でも元のエラー (`unknown`) のまま扱う
   - 経路は Error Boundary、`client.query()` の reject、`queries.onError` の引数の3つ
-  - TanStack、fate、Solid Router は、どれもクエリのエラーを変換しない
+  - TanStack、fate、Solid Router はどれもクエリのエラーを変換しない
 - `useQuery` はデータがないときだけエラーを Error Boundary に投げる (TanStack の `useSuspenseQuery` の既定の `throwOnError` と同じ)
   - この条件はライブラリが決め、変更できない。アプリはエラーをどこで扱うかを Error Boundary の置き場所で決める
   - データがある状態で再取得に失敗した場合は、古いデータを返し続け、`queries.onError` に通知する
@@ -1184,15 +1184,15 @@ todoQueries                       ← 根 (名前空間)
 - ミューテーションは `defineMutation` で1つずつ定義する (TanStack の `mutationOptions` に当たる)
   - クエリの名前空間とは結びつけない。ミューテーションとクエリは、`invalidates` か `updates` で名指ししたときだけつながる
   - 名前は持たない。ミューテーションはキャッシュに入らないので、区別のための名前が要らない
-- `defineMutation` とクエリの各定義は、`fn` だけなら関数を直接受け取る。`{ fn }` と同じ意味になる
+- `defineMutation` とクエリの各定義は `fn` だけなら関数を直接受け取る。`{ fn }` と同じ意味になる
   - 既定ですべてを invalidate するので、オプションのないミューテーションはよくある。`fn` だけのために `{ fn: ... }` と包むのは冗長
   - 関数かオブジェクトかで見分けられるので、型の推論は崩れない
 - `input` のないミューテーションは呼び出しのオブジェクトを省略できる。例: `clearCompleted()`、`clearCompleted({ optimistic })`、`client.mutate(clearCompletedTodos)`
   - `input` のないクエリのエントリを `labelQueries.list()` と引数なしで作るのと揃える
-  - 省略できるのは、`input` の型が `undefined` を受け付けるときだけ。`fn` が引数を持たないときと、省略できる引数を持つときが当たる。`input` が必須のミューテーションを `add()` と呼ぶと、型エラーになる
+  - 省略できるのは `input` の型が `undefined` を受け付けるときだけ。`fn` が引数を持たないときと、省略できる引数を持つときが当たる。`input` が必須のミューテーションを `add()` と呼ぶと、型エラーになる
   - `action` を渡した `useActionState` の dispatch に `undefined` を渡すと、Action は `undefined` を受け取る。ライブラリはこれをオプションなしとして扱う。React の型ではこの dispatch の引数は省けない
-  - fate は、Action や transition の中では `input` がなくても `increment({})` と書かせる。fate の Action がオプションのオブジェクトを受け取る形で決まっているため。この設計は `undefined` をオプションなしとして扱うので、空のオブジェクトは要らない
-- 成功した後のキャッシュの扱いは、定義の `updates`、`invalidates`、`awaits` で決める。エントリごとに、次の順で決まる
+  - fate は Action や transition の中では `input` がなくても `increment({})` と書かせる。fate の Action がオプションのオブジェクトを受け取る形で決まっているため。この設計は `undefined` をオプションなしとして扱うので、空のオブジェクトは要らない
+- 成功した後のキャッシュの扱いは定義の `updates`、`invalidates`、`awaits` で決める。エントリごとに、次の順で決まる
   | オプション | 決めること | 書かないとき |
   | --- | --- | --- |
   | `updates` | レスポンスで書き換えるエントリと、消すエントリ | 何も書き換えず、何も消さない |
@@ -1213,10 +1213,10 @@ todoQueries                       ← 根 (名前空間)
   - 定義の `staleTime: Infinity` は TanStack のドキュメントの `Infinity` の説明と同じ意味になる。説明には「never trigger a refetch until the Query is invalidated manually」とある。アプリが書いていない既定の invalidate は manual ではないので効かない。[TkDodo #25] は `Infinity` のクエリを自動の invalidate から外す工夫を紹介している。この設計はその工夫を既定にする
   - 外すかどうかは定義に書いた値だけで決める。画面ごとに上書きした `staleTime: Infinity` は「この画面では表示中に再取得しない」という画面の都合で、保存したら更新されてほしい。クライアント全体を `Infinity` にした場合も外さない。外すと、ミューテーションの後に何も更新されなくなるため。定義はエントリごとに1つに決まるので、表示中のコンポーネントの `staleTime` から判断する計算 ([TkDodo #25]) も要らない
   - TanStack の `staleTime: "static"` は持たない。`"static"` は、名指しで invalidate しても再取得しない。TanStack は invalidate に「すべて」と「名指し」の区別がないので、`Infinity` と `"static"` の2段階にしている。この設計は既定の invalidate とアプリが呼ぶ invalidate を区別できるので、`Infinity` で足りる
-- `updates` は、ミューテーションの結果でキャッシュを書き換えるオプションで、書かなくてもよい。`set` はレスポンスを書き、`remove` はサーバーで消したデータのエントリを消す。書いたエントリと消したエントリは invalidate から外れる。データを新しくする基本は invalidate にする。並び替えた一覧などを直接更新すると、サーバーの処理をブラウザで再現することになるため ([TkDodo #12])
+- `updates` はミューテーションの結果でキャッシュを書き換えるオプションで、書かなくてもよい。`set` はレスポンスを書き、`remove` はサーバーで消したデータのエントリを消す。書いたエントリと消したエントリは invalidate から外れる。データを新しくする基本は invalidate にする。並び替えた一覧などを直接更新すると、サーバーの処理をブラウザで再現することになるため ([TkDodo #12])
   - `updates` は同期的な関数にする。`await` の後で `set` や `remove` を呼ぶと、invalidate から外すエントリを決めた後になるため
   - 似た仕組みには urql Graphcache の `updates`、Apollo の `update`、SWR の `populateCache` がある。TanStack では `onSuccess` で `setQueryData` や `removeQueries` を呼ぶ
-- 定義に書く宣言は、`invalidates`、`updates`、`awaits` のように三人称の形にする。呼び出す命令は、`client.invalidate` や `client.set` のように命令形にする。RTK Query の `invalidatesTags` と `invalidateTags` も同じように使い分けている
+- 定義に書く宣言は `invalidates`、`updates`、`awaits` のように三人称の形にする。呼び出す命令は `client.invalidate` や `client.set` のように命令形にする。RTK Query の `invalidatesTags` と `invalidateTags` も同じように使い分けている
 - ミューテーションは次の順に進む。楽観的な値の扱いは楽観的更新の節に書く
   1. 呼び出しに `optimistic` があれば、対象のエントリを表示している `useQuery` に updater を配る。クライアントは updater をエントリごとに持つ
   2. `fn` を実行する
@@ -1229,8 +1229,8 @@ todoQueries                       ← 根 (名前空間)
   - 呼び出した後に `client.clear()` した場合、ミューテーションはその時点から先、キャッシュに何もしない (キャッシュを消す操作の節)
 - 既定では始めた再取得がすべて終わってからミューテーションを終える。Solid Router 2 と React Router の action も同じ。TanStack の既定は待たないが、TanStack のドキュメントの「[Via the UI]」の方法は、invalidate の promise を返して再取得まで待つ
   - `isPending` が false になった時点で、画面は新しいデータになっている。`await` の後のキャッシュも新しい
-  - 再取得の前に終えると、再取得の結果は `isPending` が false になった後で画面に出る。楽観的な値を使ったエントリでは、それまで楽観的な値を当てる前の値に戻る
-  - 待つのは、表示中か取得中のエントリの再取得だけ。表示していないエントリは stale にするだけなので待たない
+  - 再取得の前に終えると、再取得の結果は `isPending` が false になった後で画面に出る。楽観的な値を使ったエントリではそれまで楽観的な値を当てる前の値に戻る
+  - 待つのは表示中か取得中のエントリの再取得だけ。表示していないエントリは stale にするだけなので待たない
   - その代わり、`isPending` は再取得の分だけ長く続く。`useActionState` の順番待ちの列では、各 Action が `fn` と再取得の時間を占める。`updates` で書いたエントリと消したエントリは再取得しないので、その分は待たない
   - ミューテーションの実行中に始めた画面の移動も、ミューテーションが終わるまで画面に出ない。React が実行中の transition をまとめて扱うため (キャッシュの変更の届け方の節)
 - `awaits` を書くと、その範囲と `optimistic` の `set` が指すエントリの再取得だけを待つ。範囲の外の再取得は続き、結果はミューテーションが終わった後に画面に出る。`awaits: []` なら、待つのは `optimistic` の `set` が指すエントリだけになる
@@ -1245,18 +1245,18 @@ todoQueries                       ← 根 (名前空間)
 - 再取得に失敗しても、ミューテーションは成功のまま。再取得の失敗は `queries.onError` に届く。待たなかった再取得も同じ
 - `useMutation` は `{ mutate, action }` を返す。`mutate` は呼び出しのオブジェクトを受け取り、`MutationResult` の promise を返す。`action` は、`useActionState` に渡す形の関数にする。TanStack の `useMutation` が返す `isPending`、`data`、`error`、`reset` は持たない
   - TanStack の `mutateAsync` に当たるものは持たない。`mutate` は promise を返し、失敗しても reject しない。reject するのは、エスカレートのときだけ。そのため、`await` する関数としない関数を分ける必要がない
-  - 処理中かどうかはReact の `useTransition` と `useActionState` が返す `isPending` で知る。同じ状態をライブラリでも持つと、2つの値が食い違うことがある
+  - 処理中かどうかは React の `useTransition` と `useActionState` が返す `isPending` で知る。同じ状態をライブラリでも持つと、2つの値が食い違うことがある
   - 結果は呼び出しの戻り値の `MutationResult` で受け取る。画面に残したい場合は、アプリの state に入れるか、`useActionState` の state を使う (API の例の `AddTodoForm`)。`error` の state がなくて書けない場面はない
-  - フックが内部で持つ状態は、エスカレートのためのエラーだけにする。仕組みはミューテーションのエラーの節に書く
+  - フックが内部で持つ状態はエスカレートのためのエラーだけにする。仕組みはミューテーションのエラーの節に書く
 - 呼び方は場面で使い分ける
-  - 完了の切り替えのように、連続して操作できるようにしたい場面では、`mutate` を `useTransition` の中で直接呼ぶ (API の例の `ToggleTodoButton`)。`optimistic` は呼んだ瞬間に反映される
-  - 送信中は送信できないフォームのように、1回ずつ確定させればよい場面では、`useMutation` の `action` を `useActionState` に渡す (API の例の `AddTodoForm`)
+  - 完了の切り替えのように、連続して操作できるようにしたい場面では `mutate` を `useTransition` の中で直接呼ぶ (API の例の `ToggleTodoButton`)。`optimistic` は呼んだ瞬間に反映される
+  - 送信中は送信できないフォームのように、1回ずつ確定させればよい場面では `useMutation` の `action` を `useActionState` に渡す (API の例の `AddTodoForm`)
     - `action` は `FormData` を受け取らない。`FormData` から `input` を作ってから dispatch を呼ぶ
     - `useActionState` は順番待ちの間 Action を呼ばない。そのため、Action の引数で渡した `optimistic` は順番が来るまで反映されない。連続して操作させる場面には使わない
-    - [uhyo「Async React時代の宣言的UI 3」]は `useActionState` の順番待ちを連続した操作に使う。その例では楽観的な値を `useOptimistic` で dispatch と同時に出している。この設計でも同じ書き方ができる。既定ではミューテーションが再取得をすべて待つので、アプリが持つ `useOptimistic` の値も、新しいデータと同じ描画で消える。範囲を狭めるときは、予測したエントリを `invalidates` と `awaits` の範囲に入れる
+    - [uhyo「Async React時代の宣言的UI 3」]は `useActionState` の順番待ちを連続した操作に使う。その例では楽観的な値を `useOptimistic` で dispatch と同時に出している。この設計でも同じ書き方ができる。既定ではミューテーションが再取得をすべて待つので、アプリが持つ `useOptimistic` の値も、新しいデータと同じ描画で消える
     - `useActionState` の state を消すときは、dispatch に `"reset"` を渡す。`action` はミューテーションを送らずに `null` を返す。形は fate と同じにする。例: `startTransition(() => { add("reset"); })`
       - `useActionState` の state は Action を通してしか変えられない。そのため、消す手段を `action` に置く
-      - TanStack の `reset` は`useMutation` が持つ state を消す。この設計ではミューテーションの結果を `useActionState` の state に持つ。そのため、`useMutation` は `reset` を返さない
+      - TanStack の `reset` は `useMutation` が持つ state を消す。この設計ではミューテーションの結果を `useActionState` の state に持つ。そのため、`useMutation` は `reset` を返さない
   - フォームライブラリなどの async な送信処理では、`await add({ input: values })` のように `mutate` を直接呼ぶ (API の例の Formisch)
 - カートのように順番が大事なミューテーションは、ライブラリの機能にせず、`fn` を `p-limit(1)` などで包んで書く。この書き方はドキュメントのレシピにする
   - ライブラリは順番を待っているミューテーションを読む手段を持たない。画面に示すには、アプリが呼ぶときに自分の state に記録し、終わったら消す。TanStack は同じ `scope` のミューテーションを順番に実行し、待っているものも `useMutationState` で読める
@@ -1264,7 +1264,7 @@ todoQueries                       ← 根 (名前空間)
 ### 楽観的更新
 
 - 楽観的な値は画面にだけ出し、キャッシュには書かない。ミューテーションでキャッシュが変わるのは、サーバーから届いた値 (再取得の結果と、`updates` で書いたレスポンス) だけにする。そのため、最後に画面に出るのはいつもサーバーの値になり、`client.get()` も楽観的な値を含まない
-  - 楽観的な値は、ミューテーションが終わるまで `useQuery` の中の `useOptimistic` で持つ。値を重ねること、元のデータが変わったときに当て直すこと、消すことは React が行う。ミューテーションは楽観的な値を出したエントリの再取得が終わるまで続くので (ミューテーションの流れの 5)、楽観的な値も呼び出し側の `isPending` と同じく再取得が終わるまで出る
+  - 楽観的な値はミューテーションが終わるまで `useQuery` の中の `useOptimistic` で持つ。値を重ねること、元のデータが変わったときに当て直すこと、消すことは React が行う。ミューテーションは楽観的な値を出したエントリの再取得が終わるまで続くので (ミューテーションの流れの 5)、楽観的な値も呼び出し側の `isPending` と同じく再取得が終わるまで出る
   - `useOptimistic` は、元のデータが同じ Action の中で新しくなる形を前提にしている。この設計はキャッシュの変更を transition の中で届ける (キャッシュの変更の届け方の節)。そのため、楽観的な値が消えるのと新しいデータが入るのは、同じ描画で起きる
   - ロールバックの処理は持たない。失敗しても、Action が終わると React が楽観的な値を消す。ほかの Action が実行中なら、すべて終わるまで残る。スナップショットも取らない
   - [TkDodo #29] が挙げる、実行中の再取得による上書きと、別のミューテーションの再取得による巻き戻しは起きない。再取得の結果は実行中の Action がすべて終わるまで画面に出ず、楽観的な値もそれまで残る。`cancelQueries` や `isMutating() === 1` の工夫も要らない
@@ -1273,16 +1273,15 @@ todoQueries                       ← 根 (名前空間)
 - `optimistic` の `set` が指すエントリは、`updates` が書いたものと消したものを除いて必ず invalidate し、始めた再取得を待つ。`invalidates` や `awaits` の範囲から外れていても、定義に `staleTime: Infinity` を書いていても同じ (ミューテーションの流れの 4 と 5)
   - invalidate しないと、何も失敗していないのに、ミューテーションが終わった時点で楽観的な値を当てる前の値に戻るため
   - 待たないと、ミューテーションが終わった時点で楽観的な値を当てる前の値に一度戻り、再取得の結果が届くとまた変わるため
-- 再取得に失敗したエントリは、ミューテーションが終わると、楽観的な値を当てる前の値に戻る。サーバーでは変更が済んでいても、キャッシュのデータは変わっていないため。失敗は `queries.onError` に届き、次に再取得したときにサーバーの値になる
+- 再取得に失敗したエントリはミューテーションが終わると、楽観的な値を当てる前の値に戻る。サーバーでは変更が済んでいても、キャッシュのデータは変わっていないため。失敗は `queries.onError` に届き、次に再取得したときにサーバーの値になる
   - 作成したものは一覧から消えるので、利用者が同じものをもう一度送ることがある。避けたいミューテーションでは `updates` でレスポンスを書く
 - `optimistic` の `set` は対象のエントリを表示している `useQuery` に updater を配る。`useQueries` の要素も含む。定義を渡すと、表示中のその定義のエントリすべてに配る。値を渡した場合は、その値を返す updater として扱う
   - 表示していないエントリには配らない。楽観的な値を持つ `useQuery` がなく、画面にも出ないため。invalidate されているので、次に表示したときに再取得する。`fn` が成功した後に表示したときは、再取得が届くまで楽観的な値を当てる前の値を出す
   - 配られた `useQuery` は自分で始めた transition の中で updater を `useOptimistic` に入れ、ミューテーションが終わるまでその transition を続ける。`useOptimistic` の値は transition の中でしか保てないため。呼び出し側が transition の外にいても動く。例: Formisch の送信処理からの `await add(...)`
 - クライアントは updater をエントリごとに持ち、ミューテーションの実行中に表示した `useQuery` に当てる。例: 途中で開いたモーダル。`fn` が成功したら、ミューテーションの流れの 4 と 5 の時点で捨て、その後に表示した `useQuery` には当てない。updater を当てた値は持たない
   - `updates` が書いたエントリは書いた時点で捨てる。書いた値に変更が入っているので、当てると二重に入る
-  - `updates` が消したエントリは消した時点で捨てる。再取得しないので、当て続けると、途中で表示した `useQuery` が、ミューテーションが終わった時点で楽観的な値を当てる前の値に戻る
-  - ミューテーションが再取得しないエントリ (stale にするだけのエントリ) は、invalidate した時点で捨てる。当て続けると、途中で表示した `useQuery` が、ミューテーションが終わった時点で楽観的な値を当てる前の値に戻る
-  - 再取得するエントリは、再取得が終わった時点で、成功しても失敗しても捨てる。成功した再取得の結果には変更が入っているので、当てると二重に入る
+  - `updates` が消したエントリは消した時点で捨て、ミューテーションが再取得しないエントリ (stale にするだけのエントリ) は invalidate した時点で捨てる。どちらも再取得しないので、当て続けると、途中で表示した `useQuery` が、ミューテーションが終わった時点で楽観的な値を当てる前の値に戻る
+  - 再取得するエントリは再取得が終わった時点で、成功しても失敗しても捨てる。成功した再取得の結果には変更が入っているので、当てると二重に入る
   - 捨てた後も、すでに配った `useQuery` の楽観的な値は、ミューテーションが終わるまで残る
 - `optimistic` は fate と同じく呼び出し側に置く。何を予測するかは画面ごとに変わるため
   - `optimistic` を受け取るのは、`useMutation` の `mutate` と `action` だけ。`client.mutate()` は受け取らない。楽観的な値は画面のコンポーネントから `useMutation` で呼ぶときに出す (API の例の `ToggleTodoButton`、`AddTodoForm`)。テストのような画面のない場所で受け取っても、楽観的な値を出す先がない
@@ -1297,8 +1296,8 @@ todoQueries                       ← 根 (名前空間)
   - 楽観的な値がなければ、`data` と `confirmed` は同じオブジェクトになる。`confirmed` と `data` は同じ描画の値なので、未確定の印は楽観的な値と同じ描画で消える
   - `confirmed` には、その描画で `useQuery` が使っているキャッシュのデータが入る。キャッシュには楽観的な値を書かないので、`confirmed` は楽観的な値を含まない。`client.get()` はキャッシュの最新のデータを返すので、Action の実行中は `confirmed` と違うことがある (キャッシュの変更の届け方の節)
   - そのエントリにサーバーの値が届いた後に表示した `useQuery` では、ミューテーションの変更は届いた値に入っているので、`confirmed` にも入る。そのため、前から表示しているコンポーネントでは未確定の印が付き、新しく表示したものでは付かない。実行中の Action がすべて終わると揃う (キャッシュの変更の届け方の節)
-  - `data` と比べるのは、同じ `useQuery` が返した `confirmed` だけにする。一覧と詳細は別のエントリで、データを別々に持つ。そのため、一覧の todo を詳細の `confirmed` と比べると、確定していても未確定に見えることがある
-  - 項目単位の比較は、updater が変えないオブジェクトをそのまま返すことに頼る。`map`、`flatMap`、`filter`、スプレッドで書いた updater は、変えないオブジェクトをそのまま返す。ライブラリは楽観的な値に構造共有をかけず、updater が返したオブジェクトをそのまま `data` にする
+  - `data` と比べるのは同じ `useQuery` が返した `confirmed` だけにする。一覧と詳細は別のエントリで、データを別々に持つ。そのため、一覧の todo を詳細の `confirmed` と比べると、確定していても未確定に見えることがある
+  - 項目単位の比較は updater が変えないオブジェクトをそのまま返すことに頼る。`map`、`flatMap`、`filter`、スプレッドで書いた updater は、変えないオブジェクトをそのまま返す。ライブラリは楽観的な値に構造共有をかけず、updater が返したオブジェクトをそのまま `data` にする
   - TanStack は別のコンポーネントでは `useMutationState` でミューテーションの `variables` を読む。この設計はミューテーションの状態を読む hook を持たない
   - React のドキュメントと [uhyo「Async React時代の宣言的UI 3」]は、楽観的な値に `sending: true` や `pending: true` の目印を足す。この設計で目印を足すには、データの型にそのプロパティが要る。`confirmed` と比べれば、目印は要らない
 - 追加した todo には仮の id `-1` を入れる。まだサーバーにない todo を、切り替えられないようにするため (API の例の `ToggleTodoButton`)。fate の `insert` の例も仮の id を使う
@@ -1306,7 +1305,7 @@ todoQueries                       ← 根 (名前空間)
   - fate で専用の API が要るのは、キャッシュを正規化するため。一覧は参照の配列で、どの一覧に足すかをキャッシュが判断できない
   - fate の `insert` が扱う仮の id の付け替えは要らない。仮の id の todo はキャッシュに入らず、ミューテーションは再取得を待ってから終わる。そのため、楽観的な値が消えるときには、本物の id を持つ再取得の結果に置き換わっている
   - まだ読み込んでいない一覧の扱いも要らない。updater を配る先は表示中の一覧だけ
-  - 無限スクロールのクエリのデータ `{ pages, pageParams }` への追加や削除も、定義を渡した `set` で書く。updater は各ページの配列をたどるので、普通の一覧より長くなる。楽観的な値を出した一覧は、`invalidates` や `awaits` で範囲を狭めても全ページを再取得して待つ (ミューテーションの節)。避けたいときは `updates` でレスポンスを書く
+  - 無限スクロールのクエリのデータ `{ pages, pageParams }` への追加や削除も、定義を渡した `set` で書く。updater は各ページの配列をたどるので、普通の一覧より長くなる。楽観的な値を出した一覧は `invalidates` や `awaits` で範囲を狭めても全ページを再取得して待つ (ミューテーションの節)。避けたいときは `updates` でレスポンスを書く
 
 ### ミューテーションのエラー
 
@@ -1314,14 +1313,14 @@ todoQueries                       ← 根 (名前空間)
   - `toError` が値を返すと、その値は `MutationResult.error` に入る
   - `toError` が throw すると、ライブラリはエスカレートとして扱い、元のエラーのまま Error Boundary に届ける
   - `toError` を渡さない場合は、すべて値として返し、エスカレートしない
-- `toError` は、クライアント全体の `mutations.toError` のほかに、ミューテーションの定義にも同じ名前で書ける。定義に書いたミューテーションでは、`mutations.toError` の代わりに、定義の `toError` を使う
+- `toError` はクライアント全体の `mutations.toError` のほかに、ミューテーションの定義にも同じ名前で書ける。定義に書いたミューテーションでは `mutations.toError` の代わりに、定義の `toError` を使う
   - 同じステータスでも、意味がミューテーションごとに違うことがある。例: ログインの 401 はセッション切れではなくパスワードの誤りなので、Error Boundary に回さず値で返す
-  - TanStack の `throwOnError` も`defaultOptions.mutations` に書いた既定値をミューテーションごとに上書きできる
+  - TanStack の `throwOnError` も `defaultOptions.mutations` に書いた既定値をミューテーションごとに上書きできる
   - 両方を順に呼ぶことはしない。クライアント全体と同じに扱うエラーは、定義の中からクライアント全体の関数 `toAppError` を呼ぶ。どちらが値を決めたかがコードから読める
-  - 定義に書いた `toError` の戻り値の型が、そのミューテーションの `MutationResult.error` の型になる。書かなければ `MutationError` になる。そのミューテーションでしか起きないエラーの種類を、`MutationError` に足さずに済む
+  - 定義に書いた `toError` の戻り値の型がそのミューテーションの `MutationResult.error` の型になる。書かなければ `MutationError` になる。そのミューテーションでしか起きないエラーの種類を、`MutationError` に足さずに済む
   - エラーの型がミューテーションごとに決まる点は、Zod の `SafeParseResult` と同じ。Zod でも、エラーの型 `ZodError<T>` はスキーマごとに決まる
 - エスカレートの仕組みは TanStack の `useMutation` の `throwOnError: true` と同じにする
-  - `useMutation` はエラーを state に入れ、描画中に throw する。この方式は react-error-boundary の `showBoundary` と同じ。React は、イベントハンドラと、Action の外の async 関数で起きたエラーを、Error Boundary に届けない。state を経由すれば、どの呼び方でもエラーが届く
+  - `useMutation` はエラーを state に入れ、描画中に throw する。この方式は react-error-boundary の `showBoundary` と同じ。React はイベントハンドラと、Action の外の async 関数で起きたエラーを、Error Boundary に届けない。state を経由すれば、どの呼び方でもエラーが届く
   - あわせて promise も元のエラーで reject する。解決しない promise は残さない
   - `client.mutate()` はフックではないので、reject するだけ
 - `Register` のキーは `mutationError`、エラーの型は `MutationError`、結果の型は `MutationResult` とする
@@ -1331,7 +1330,7 @@ todoQueries                       ← 根 (名前空間)
     - `Error` でないオブジェクトはメッセージにせず、`cause` にだけ残す。null プロトタイプのオブジェクトなどでは `String()` が例外を投げ、既定の変換がエスカレートになるため。普通のオブジェクトでも、メッセージは `[object Object]` にしかならない
   - TanStack は throw された値をそのまま `Error` 型として扱う。この設計は実際に `Error` にして型と中身を一致させ、元の値は `cause` に残す
 - 何を値で返し、何を throw するかは、アプリが決める。ライブラリは決めない。推奨は次のとおり
-  - throw するのは、401 のように画面を続けられないものだけにする
+  - throw するのは 401 のように画面を続けられないものだけにする
   - それ以外は値で返す。想定外のエラーも値にし、元のエラーは `cause` に残す。Error Boundary に回すと、その範囲の画面とフォームの入力が失われるため
   - 401 は ky の `afterResponse` などの通信層で扱うのを基本にする。通信層で扱えずに届いた 401 は、`toError` が throw して Error Boundary に回す
   - `MutationError` の種類は原因ではなく画面での扱い方で分ける。API の例の `AppError` は `validation`、`conflict`、`unexpected` の3つに分けている。特定のミューテーションでしか起きないエラーは、そのミューテーションの定義の `toError` で返す
@@ -1339,7 +1338,7 @@ todoQueries                       ← 根 (名前空間)
 ### アプリが渡した関数の例外
 
 - クエリの `fn`、ミューテーションの `fn`、`toError` が throw したときは、クエリのエラーの節とミューテーションのエラーの節のとおりに扱う
-- ほかにアプリが渡した関数が throw した場合は、アプリのバグとして扱う。既定の動きに戻し、エラーは `reportError` で報告する。React もError Boundary に届けられないエラーをこの方法で報告する。アプリにバグがあっても、キャッシュと `MutationResult` がサーバーの結果を表すようにするため
+- ほかにアプリが渡した関数が throw した場合は、アプリのバグとして扱う。既定の動きに戻し、エラーは `reportError` で報告する。React も Error Boundary に届けられないエラーをこの方法で報告する。アプリにバグがあっても、キャッシュと `MutationResult` がサーバーの結果を表すようにするため
   | throw した関数 | 戻る既定の動き |
   | --- | --- |
   | `queries.onError` | 取得の失敗はキャッシュに入ったまま変わらない |
@@ -1348,17 +1347,17 @@ todoQueries                       ← 根 (名前空間)
   | `updates`、関数で書いた `invalidates` | ミューテーションは成功のまま、既定の invalidate (すべて) に戻す |
   | 関数で書いた `awaits` | ミューテーションは成功のまま、始めた再取得をすべて待つ |
   - `optimistic` の updater は描画の中で呼ばれるので、ライブラリが catch しないと Error Boundary に届く。React は描画のたびに updater を当て直すので、呼び出し側が待っていない場面でも throw することがある。同じ updater の報告は1回にする。描画のたびに報告すると、同じエラーが何度も届くため
-- `reportError` のない実行環境では、React と同じく `process.emit("uncaughtException", error)` で報告する。Node がこれに当たる。`queries.onError` はサーバーの描画中にも呼ばれるので、アプリのバグでサーバーのプロセスを止めないため。報告は `uncaughtException` に listener を登録したアプリにだけ届く。`process` もない実行環境では、microtask の中でエラーを投げ直す
+- `reportError` のない実行環境では、React と同じく `process.emit("uncaughtException", error)` で報告する。Node がこれに当たる。`queries.onError` はサーバーの描画中にも呼ばれるので、アプリのバグでサーバーのプロセスを止めないため。報告は `uncaughtException` に listener を登録したアプリにだけ届く。`process` もない実行環境では microtask の中でエラーを投げ直す
 
 ### 無限スクロールのクエリ
 
 - 無限スクロールのクエリを持つ。作りは TanStack と同じく、普通のエントリに、ページを順に取る振る舞いを付ける ([TkDodo #26])
-  - キャッシュ、invalidate、楽観的更新、構造共有は、普通のエントリと同じ仕組みを使う
-- 定義を `infinite` で包む (API の例の `projectQueries.list`)。`initialPageParam` と `getNextPageParam` は`fn` と同じオブジェクトに書く。`infinite` は TanStack の `infiniteQueryOptions` に当たる
-  - 包むのは、`getNextPageParam` が受け取る `lastPage` の型を、`fn` の戻り値から推論するため。`defineQueries` は複数の定義を1つのオブジェクトで受け取る。この形では、引数に型を書かない `fn` の戻り値の型を、TypeScript は同じ定義の `getNextPageParam` に渡せない。`infinite` は定義を1つだけ受け取るので、TypeScript は型を渡せる
+  - キャッシュ、invalidate、楽観的更新、構造共有は普通のエントリと同じ仕組みを使う
+- 定義を `infinite` で包む (API の例の `projectQueries.list`)。`initialPageParam` と `getNextPageParam` は `fn` と同じオブジェクトに書く。`infinite` は TanStack の `infiniteQueryOptions` に当たる
+  - 包むのは `getNextPageParam` が受け取る `lastPage` の型を、`fn` の戻り値から推論するため。`defineQueries` は複数の定義を1つのオブジェクトで受け取る。この形では引数に型を書かない `fn` の戻り値の型を、TypeScript は同じ定義の `getNextPageParam` に渡せない。`infinite` は定義を1つだけ受け取るので、TypeScript は型を渡せる
   - 包むと、ページを順に取る処理を `infinite` に持たせられる。無限スクロールのクエリを使わないアプリのバンドルには、この処理が入らない (バンドルに入る処理の節)
   - 普通のクエリの定義には `fn` の戻り値の型を使うオプションがない。そのため包まない
-  - `fn` は `getNextPageParam` より前に書く。逆の順では、`lastPage` の型が `unknown` になる。TanStack も ESLint の `infinite-query-property-order` で `queryFn` を `getNextPageParam` より前に書かせる
+  - `fn` は `getNextPageParam` より前に書く。逆の順では `lastPage` の型が `unknown` になる。TanStack も ESLint の `infinite-query-property-order` で `queryFn` を `getNextPageParam` より前に書かせる
 - データの形は `{ pages, pageParams }` にする。再取得するときは1ページ目から順に取り、各ページで `getNextPageParam` を計算し直す
   - ページごとに別のエントリにする方式は採らない。再取得するとページごとの位置がずれ、重複や抜けが起きるため
 - `pageParam` はエントリを区別する材料に含めない。エントリは定義と `input` だけで決まる
@@ -1368,7 +1367,7 @@ todoQueries                       ← 根 (名前空間)
   - ページ数をキャッシュが持つので、別の画面から戻ってもページ数が残る。検索語のような `input` を変えると、別のエントリとして1ページ目から始まる
   - 取得中に `fetchNextPage()` を呼ぶと、その取得が終わってから次のページを取る (取得の節の、取得を1つにする規則)。invalidate による再取得の途中なら、再取得したページの続きを取る。実行中の取得が次のページの取得なら、それを待つだけで、もう1ページは取らない
     - 再取得を中断して次のページだけを取ると、今あるページは invalidate される前のデータのまま残る。TanStack の `fetchNextPage` は既定で実行中の取得を中断する (`cancelRefetch: true`)
-    - 次のページの取得中に呼んだときに待つだけにするのは、「もっと読む」を連打しても、押した回数だけページが増えないようにするため。TanStack で `cancelRefetch: false` を渡したときも、同じように待つ。TanStack のドキュメントは、取得中に呼ばないよう、アプリが `isFetching` で確かめることを勧めている。この設計はライブラリが待つので、アプリの確認は要らない
+    - 次のページの取得中に呼んだときに待つだけにするのは、「もっと読む」を連打しても、押した回数だけページが増えないようにするため。TanStack で `cancelRefetch: false` を渡したときも、同じように待つ。TanStack のドキュメントは取得中に呼ばないよう、アプリが `isFetching` で確かめることを勧めている。この設計はライブラリが待つので、アプリの確認は要らない
     - 待つ間も、`startTransition` の `isPending` は true のまま
   - 次のページの取得中に invalidate すると、中断して1ページ目から再取得し、続けて次のページを取る。`fetchNextPage()` の promise は、次のページが届いた時点で解決する
     - 再取得だけで終えると、「もっと読む」を押したのにページが増えない。再取得の途中に `fetchNextPage()` を呼んだ場合 (上の規則) と同じ結果にする
@@ -1388,7 +1387,7 @@ todoQueries                       ← 根 (名前空間)
 
 ### SSR
 
-- 主な対象はRSC を使わないストリーミング SSR にする。例: TanStack Start、React Router の framework mode
+- 主な対象は RSC を使わないストリーミング SSR にする。例: TanStack Start、React Router の framework mode
 - フレームワークごとの連携は作らない。どのフレームワークでも、サーバーとブラウザのエントリポイントから同じ関数を呼ぶ (SSR の例)
   - `injectQueryData` と `receiveQueryData` を使える条件は、アプリがサーバーとブラウザのエントリポイントを書けることと、サーバーのエントリポイントで HTML のストリームを受け取れること。React Router と TanStack Start では、既定のエントリポイントに数行を足せば書ける
   - TanStack はコアの `dehydrate` と `hydrate` を、フレームワークごとの連携 (TanStack Router の `setupRouterSsrQueryIntegration` など) から使う。HTML への埋め込みとシリアライズをフレームワークに任せるためで、連携をフレームワークごとに作り、保守することになる
@@ -1415,7 +1414,7 @@ todoQueries                       ← 根 (名前空間)
 - データはそれを読む HTML より先に届ける。React は HTML が届いた部分から hydrate し、そのときデータがなければ、ブラウザがもう一度取得するため
   - シェルを描画する間に取得したデータは、`</head>` の前に入れる。シェルの中のスクリプトが hydrate を始める前に、キャッシュに入る。`document` ではなく要素に描画する場合は、ストリームの先頭に入れる
   - 後から取得したデータは、React が次に HTML を書き出すときに、その先頭に入れる。Suspense の境界の中身と、それを表示する React のスクリプトより前になる
-  - 差し込むのは、タグを閉じる `>` の直後で、`<script>` や `<style>` などの中身、`template`、`svg`、`math` の外にある位置だけにする。React の出力は要素の途中でもチャンクに分かれるため
+  - 差し込むのはタグを閉じる `>` の直後で、`<script>` や `<style>` などの中身、`template`、`svg`、`math` の外にある位置だけにする。React の出力は要素の途中でもチャンクに分かれるため
   - レスポンスの送信が遅れると、1回の書き出しのチャンクが間を空けて `injectQueryData` に届き、書き出しの区切りを見誤ることがある。そのときは区切りとみなした場所の後で最初に来る、差し込める位置に入れる
   - フレームワークが自分のスクリプトを差し込んだ後のストリームにも、同じ規則で差し込む
   - 差し込んだ `<script>` は実行した後に自分を DOM から消す。React が描画していない要素を hydrate のときに残さないため
@@ -1424,7 +1423,7 @@ todoQueries                       ← 根 (名前空間)
 - サーバーで失敗したエントリは送らない。ブラウザでもう一度取得する
   - データがあっても、そのあとの再取得が失敗したエントリは送らない。失敗したエントリと同じく、ブラウザでもう一度取得する
   - サーバーで invalidate した後に取得し直していないエントリも送らない。invalidate したデータは古いとみなすので (取得の節)、ブラウザで取得し直す。TanStack は invalidate の印を付けて送り、ブラウザで再取得させる
-  - React は、サーバーの描画でエラーが起きた Suspense の境界を、ブラウザでもう一度描画する ([Providing a fallback for server errors and client-only content])。失敗を送ると、届いたのが失敗から1秒以内なら、ブラウザは再取得せずに throw する (Suspense 前提の節の1秒の規則)。届く速さで動きが変わる
+  - React はサーバーの描画でエラーが起きた Suspense の境界を、ブラウザでもう一度描画する ([Providing a fallback for server errors and client-only content])。失敗を送ると、届いたのが失敗から1秒以内なら、ブラウザは再取得せずに throw する (Suspense 前提の節の1秒の規則)。届く速さで動きが変わる
   - クエリのエラーは元のまま扱う。送ると、サーバーのエラーの中身がブラウザに渡る
   - TanStack も既定では成功したクエリだけを送る (`defaultShouldDehydrateQuery`)。取得中に送ったクエリが後で失敗したときは、エラーの中身を伏せる (`shouldRedactErrors`)
 - 送る値は既定では `JSON.stringify` で文字列にし、`<` などをエスケープして `<script>` に入れる。`Date` は文字列になり、`Map` と `Set` は中身が失われる
@@ -1460,9 +1459,9 @@ todoQueries                       ← 根 (名前空間)
   - `client.mutate` と `useMutation` は定義の処理を呼ぶだけにする。`clear()` の前に始まったミューテーションがキャッシュを変えない規則 (キャッシュを消す操作の節) は、定義の処理が守る。クライアントは `clear()` を呼んだ回数を数え、定義の処理は始めたときの回数と比べる
   - 楽観的な値を受け取る処理はミューテーションを使わない画面にも入る。ミューテーションを後から読み込んでも、前から表示している `useQuery` に updater を配るため。`useQuery` は updater を `useOptimistic` で受け取り、クライアントは updater をエントリごとに持つ (楽観的更新の節)
   - 後から足す機能のうち、専用の import を伴うもの (定義の種類、定義、フック) も同じ形にする。オプションで足す機能の処理はクライアントか `useQuery` が持つ
-  - TanStack は、`Query` がページを順に取る処理 (`infiniteQueryBehavior`) を直接 import する。`new QueryClient()` はミューテーションのキャッシュも作る。そのため、無限スクロールもミューテーションも使わない画面にも、これらの処理が入る
+  - TanStack は `Query` がページを順に取る処理 (`infiniteQueryBehavior`) を直接 import する。`new QueryClient()` はミューテーションのキャッシュも作る。そのため、無限スクロールもミューテーションも使わない画面にも、これらの処理が入る
 - `defineQueries`、`infinite`、`defineMutation` は定義の値を返すだけにし、キャッシュにもクライアントにも触れない。関数の宣言には `#__NO_SIDE_EFFECTS__` の注釈を付ける
-  - アプリのモジュールにはその画面で使わない定義も残る。例: `todoQueries` だけを使う画面が`addTodo` も定義したモジュールを import する。注釈を読むバンドラは戻り値を使わない `defineMutation(...)` などの呼び出しを消す。注釈がなければ、関数の中身に副作用がないと確かめられたときだけ消す。引数のプロパティを読む (スプレッドを含む) だけでも確かめられない。読んだプロパティが getter なら、何をするか分からないため。呼び出しが残ると、ミューテーションの処理も残る
+  - アプリのモジュールにはその画面で使わない定義も残る。例: `todoQueries` だけを使う画面が `addTodo` も定義したモジュールを import する。注釈を読むバンドラは戻り値を使わない `defineMutation(...)` などの呼び出しを消す。注釈がなければ、関数の中身に副作用がないと確かめられたときだけ消す。引数のプロパティを読む (スプレッドを含む) だけでも確かめられない。読んだプロパティが getter なら、何をするか分からないため。呼び出しが残ると、ミューテーションの処理も残る
   - 消える単位は名前空間とミューテーションの定義になる。名前空間の定義を1つでも使えば、同じ名前空間の定義はすべて入る。例: `todoQueries` に `infinite` の定義があれば、`todoQueries.detail` だけを使う画面にも、ページを順に取る処理が入る
   - 使わない定義を消しても動きは変わらない。定義を名前で探す仕組みを持たないため。SSR でも、送るデータの目印から定義に戻す変換は要らない (SSR の節)
 - ライブラリのモジュールは読み込んだだけでは何もしない。1つのファイルにまとめて配ると、副作用のあるトップレベルの処理はバンドラが消せず、使わない画面にも残るため。例: フォーカスや再接続の監視は、モジュールを読み込んだ時点では始めない
