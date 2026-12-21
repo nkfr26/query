@@ -2,13 +2,12 @@ import { transformAsync } from "@babel/core";
 import babelPluginReactCompiler from "babel-plugin-react-compiler";
 import type { Plugin } from "vite-plus";
 
-export function reactCompiler({ include = /\/tests\/.+\.tsx?$/u } = {}): Plugin {
+export function reactCompiler(): Plugin {
   return {
-    // Vitest keys its module cache on plugin names, not their options
-    name: `react-compiler ${include.source}`,
+    name: "react-compiler",
     enforce: "pre",
     transform: {
-      filter: { id: include },
+      filter: { id: /\/tests\/.+\.tsx?$/u },
       async handler(code, id) {
         const result = await transformAsync(code, {
           filename: id,
