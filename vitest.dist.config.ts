@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { defineConfig } from "vitest/config";
+import { defineConfig } from "vite-plus/test/config";
 
 const srcIndex = path.resolve(import.meta.dirname, "src/index.ts");
 const distIndex = path.resolve(import.meta.dirname, "dist/index.mjs");
