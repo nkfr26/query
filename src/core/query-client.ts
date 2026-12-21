@@ -242,7 +242,11 @@ export function createQueryClient(
     return existing ?? add(entry, { kind_: SETTLED_EMPTY });
   }
 
-  function setData<T, I>(query: Query<T, I>, data: T): readonly string[] {
+  function setData<T, I>(
+    query: Query<T, I>,
+    data: T,
+    promise?: Promise<undefined>
+  ): readonly string[] {
     if (data === undefined) {
       return [];
     }
@@ -252,7 +256,10 @@ export function createQueryClient(
     const previous = settled_.kind_ === SETTLED_DATA ? settled_.data_ : undefined;
     const next = freezeInDevelopment(replaceEqualDeep(previous, data));
 
-    query.settled_ = { kind_: SETTLED_DATA, data_: next, dataUpdatedAt_: Date.now() };
+    query.settled_ =
+      promise === undefined
+        ? { kind_: SETTLED_DATA, data_: next, dataUpdatedAt_: Date.now() }
+        : { kind_: SETTLED_DATA, data_: next, dataUpdatedAt_: Date.now(), promise_: promise };
     query.isInvalidated_ = false;
 
     if (!Object.is(previous, next)) {
@@ -336,7 +343,7 @@ export function createQueryClient(
     hooks.fetching_?.notify_(query.entry_, false);
 
     if ("data_" in outcome) {
-      setData(query, outcome.data_);
+      setData(query, outcome.data_, Object.assign(fetch.promise_, { status: "fulfilled" }));
 
       return;
     }
@@ -361,7 +368,12 @@ export function createQueryClient(
 
   function startFetch(query: Query<unknown, unknown>, target: FetchTarget = FETCH_REFETCH): Fetch {
     const controller = new AbortController();
-    const { promise, resolve } = Promise.withResolvers<undefined>();
+    const { promise: rawPromise, resolve } = Promise.withResolvers<undefined>();
+
+    const promise =
+      process.env.NODE_ENV === "production"
+        ? rawPromise
+        : Object.assign(rawPromise, { displayName: query.entry_[ENTRY].queryHash_ });
 
     const fetch: Fetch = {
       promise_: promise,

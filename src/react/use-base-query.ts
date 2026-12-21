@@ -123,9 +123,9 @@ function predicted(
   return predict([...received, ...arriving], snapshot_.settled_.data_, entry_[ENTRY].input_);
 }
 
-const fulfilled: Promise<void> =
+const fulfilled: Promise<undefined> =
   /* @__PURE__ */
-  Object.assign(Promise.resolve(), { status: "fulfilled" });
+  Object.assign(Promise.resolve(undefined), { status: "fulfilled" });
 
 function keyOf(entry: QueryEntry): string {
   return entry[ENTRY].queryHash_;
@@ -286,6 +286,18 @@ function isFulfilled(promise: Promise<void> | undefined): promise is Promise<voi
   return promise !== undefined && "status" in promise && promise.status === "fulfilled";
 }
 
+function thenableOf(
+  entry: QueryEntry,
+  snapshot: Snapshot<unknown>,
+  fetch: QueryClientInternals["fetch_"]
+): Pick<Fetch, "promise_"> {
+  if (hasData(snapshot)) {
+    return { promise_: snapshot.settled_.promise_ ?? fulfilled };
+  }
+
+  return fetchOptimistic(entry, snapshot, fetch);
+}
+
 function useRendered(
   entries: readonly QueryEntry[],
   state: readonly Delivered[],
@@ -325,9 +337,7 @@ function useRendered(
     // suspended component again with the promises it saw before, position by position: when a
     // position gets another promise, React warns and uses the old one.
     for (;;) {
-      const next = hasData(snapshot)
-        ? fulfilled
-        : fetchOptimistic(entry, snapshot, fetch_).promise_;
+      const next = thenableOf(entry, snapshot, fetch_).promise_;
 
       const previous = previousState[thenableState.length];
       const promise = isFulfilled(previous) ? previous : next;
@@ -545,6 +555,7 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
   });
 
   useLayoutEffect(() => {
+    thenables.current = [];
     reportFailures(failures);
   });
 

@@ -18,6 +18,7 @@ export type Settled<T> =
       readonly kind_: typeof SETTLED_DATA;
       readonly data_: T;
       readonly dataUpdatedAt_: number;
+      readonly promise_?: Promise<undefined>;
       readonly error_?: unknown;
       readonly isInvalidated_?: true;
       readonly removed_?: true;

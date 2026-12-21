@@ -727,6 +727,8 @@ hydrateRoot(
 
 - React 19 以上を対象にする。Async React に特化するので、React 19 の Actions、`useActionState`、`useOptimistic` を前提にする
 - Suspense との連携には `use()` を使う。React は `throw promise` を非推奨にしている
+  - データがすでにある描画でも毎回 `use()` を呼び、取得で得たデータにはその取得の promise (`status: "fulfilled"`) を渡す。React DevTools や Performance Tracks が suspend から描画完了まで同じ promise を追跡できるようにするため ([How to implement a promise cache])
+  - 開発中 (`process.env.NODE_ENV !== "production"`) は、取得の promise にクエリのキーを `displayName` として付ける。本番では付けない
 - ESM のみで配布する。CJS や古いバンドラ向けのビルドは出さない
 - 対象ブラウザは Chrome 119、Firefox 121、Edge 119、Safari 17.4、iOS 17.4 以上にする。`Promise.withResolvers` などを使える
 - キャッシュの変更は microtask でまとめて届ける
@@ -1525,6 +1527,7 @@ todoQueries                       ← 根 (名前空間)
 [hooks.beforeRequest]: https://github.com/sindresorhus/ky#hooksbeforerequest
 [AsyncLocalStorage]: https://nodejs.org/api/async_context.html#class-asynclocalstorage
 [Providing a fallback for server errors and client-only content]: https://react.dev/reference/react/Suspense#providing-a-fallback-for-server-errors-and-client-only-content
+[How to implement a promise cache]: https://react.dev/reference/react/use#how-to-implement-a-promise-cache
 [High memory consumption on server]: https://tanstack.com/query/latest/docs/framework/react/guides/ssr#high-memory-consumption-on-server
 [I don't know if my optimistic update is pending]: https://react.dev/reference/react/useOptimistic#i-dont-know-if-my-optimistic-update-is-pending
 [Return values and arguments to Hooks are immutable]: https://react.dev/reference/rules/components-and-hooks-must-be-pure#return-values-and-arguments-to-hooks-are-immutable

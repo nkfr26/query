@@ -50,6 +50,15 @@ The laws, from SPEC.md, "データを読む", "取得", "キャッシュの変�
   renders it again. React's development build warns "A component was suspended by an uncached
   promise" when a `use` call in the repeated render gets another promise than its position got
   before, which happens when the entry's fetch ended in the wait and the render now has data.
+- Promise. For every `useQuery` or `useQueries` component that commits with fetched data (after
+  suspending on initial mount, after suspending again on `clear()`, or after a prior `client.query()`
+  fetch), the committed fiber's `use()` thenable is that fetch's fulfilled promise (preserving the
+  suspended wait duration when it suspended, and committing without a fallback when prefetched),
+  with `displayName` set to the entry's query key when `NODE_ENV !== "production"` and omitted when
+  `NODE_ENV === "production"`; data written only by `set()` commits with a fulfilled unnamed
+  thenable and no fallback ("データがすでにある描画でも毎回 `use()` を呼び、取得で得たデータにはその
+  取得の promise (`status: "fulfilled"`) を渡す"; "開発中 (`process.env.NODE_ENV !== "production"`)
+  は、取得の promise にクエリのキーを `displayName` として付ける。本番では付けない").
 
 How the oracle knows: the model steps the cache through the first render, the changes during the
 wait, and the answers after it, and collects the values each entry held since it last had no data
@@ -79,6 +88,7 @@ import { act, memo, Suspense, useLayoutEffect, useState, useTransition } from "r
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
+import * as v from "valibot";
 import { vi } from "vite-plus/test";
 
 import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
@@ -1081,5 +1091,391 @@ oracleProperty({
     "src/react/use-base-query.ts#useBaseQuery",
     "src/react/use-base-query.ts#useRendered",
     "src/react/use-base-query.ts#usePresent",
+  ],
+});
+
+const PROMISE = "promise";
+const PROMISE_WAIT_MS = 50;
+
+type PromiseKind = "query" | "queries";
+
+type PromiseMode = "initial mount" | "resuspend after clear" | "prefetched" | "seeded";
+
+type PromiseEnv = "development" | "production";
+
+interface PromiseHistory {
+  readonly kind: PromiseKind;
+  readonly mode: PromiseMode;
+  readonly env: PromiseEnv;
+}
+
+interface ObservedThenable {
+  readonly status: string | undefined;
+  readonly displayName: string | undefined;
+  readonly awaitedName: string | undefined;
+  readonly waited: boolean;
+}
+
+interface PromiseResult {
+  readonly fallbacks: number;
+  readonly thenables: readonly ObservedThenable[];
+}
+
+interface PromiseExpected {
+  readonly result: PromiseResult;
+  readonly reach: readonly string[];
+}
+
+const PROMISE_STATES = [
+  "initial mount suspend in development",
+  "initial mount suspend in production",
+  "resuspend after clear in development",
+  "resuspend after clear in production",
+  "prefetched without fallback",
+  "seeded without fetch promise",
+  "useQueries two entries",
+] as const;
+
+const PROMISE_HISTORIES: readonly PromiseHistory[] = (["query", "queries"] as const).flatMap(
+  (kind) => {
+    return (["initial mount", "resuspend after clear", "prefetched", "seeded"] as const).flatMap(
+      (mode) => {
+        return (["development", "production"] as const).map((env): PromiseHistory => {
+          return { kind, mode, env };
+        });
+      }
+    );
+  }
+);
+
+function promiseModel(history: PromiseHistory): PromiseExpected {
+  const keys =
+    history.kind === "query"
+      ? ['["promise-track","item",1]']
+      : ['["promise-track","item",1]', '["promise-track","item",2]'];
+
+  const suspended = history.mode === "initial mount" || history.mode === "resuspend after clear";
+  const fetched = history.mode !== "seeded";
+  const named = fetched && history.env !== "production";
+
+  const thenables: readonly ObservedThenable[] = keys.map((key) => {
+    return {
+      status: "fulfilled",
+      displayName: named ? key : undefined,
+      awaitedName: named ? key : "Promise",
+      waited: suspended,
+    };
+  });
+
+  const reach: string[] = [];
+
+  if (history.mode === "initial mount") {
+    reach.push(
+      history.env === "production"
+        ? "initial mount suspend in production"
+        : "initial mount suspend in development"
+    );
+  } else if (history.mode === "resuspend after clear") {
+    reach.push(
+      history.env === "production"
+        ? "resuspend after clear in production"
+        : "resuspend after clear in development"
+    );
+  } else if (history.mode === "prefetched") {
+    reach.push("prefetched without fallback");
+  } else {
+    reach.push("seeded without fetch promise");
+  }
+
+  if (history.kind === "queries") {
+    reach.push("useQueries two entries");
+  }
+
+  return { result: { fallbacks: suspended ? 1 : 0, thenables }, reach };
+}
+
+const awaitedSchema = v.object({
+  name: v.optional(v.string()),
+  start: v.optional(v.number()),
+  end: v.optional(v.number()),
+});
+
+const debugInfoEntrySchema = v.object({ awaited: v.optional(awaitedSchema) });
+
+const trackedThenableSchema = v.object({
+  status: v.optional(v.string()),
+  displayName: v.optional(v.string()),
+  _debugInfo: v.optional(v.array(debugInfoEntrySchema)),
+});
+
+const fiberDependenciesSchema = v.object({
+  _debugThenableState: v.optional(
+    v.nullable(v.object({ thenables: v.optional(v.array(trackedThenableSchema)) }))
+  ),
+});
+
+const hostRootSchema = v.object({
+  stateNode: v.optional(v.nullable(v.object({ current: v.optional(v.unknown()) }))),
+});
+
+const fiberNodeSchema = v.object({
+  type: v.optional(v.unknown()),
+  child: v.optional(v.unknown()),
+  sibling: v.optional(v.unknown()),
+  dependencies: v.optional(v.nullable(fiberDependenciesSchema)),
+});
+
+type FiberNode = v.InferOutput<typeof fiberNodeSchema>;
+
+function findFiberByType(candidate: unknown, targetType: unknown): FiberNode | undefined {
+  const parsed = v.safeParse(fiberNodeSchema, candidate);
+
+  if (!parsed.success) {
+    return undefined;
+  }
+
+  if (parsed.output.type === targetType) {
+    return parsed.output;
+  }
+
+  return (
+    findFiberByType(parsed.output.child, targetType) ??
+    findFiberByType(parsed.output.sibling, targetType)
+  );
+}
+
+function readCommittedThenables(
+  container: HTMLElement,
+  readerType: unknown
+): readonly ObservedThenable[] {
+  const containerEntry = Object.entries(container).find(([key]) => {
+    return key.startsWith("__reactContainer$");
+  });
+
+  if (containerEntry === undefined) {
+    return [];
+  }
+
+  const containerValue: unknown = containerEntry[1];
+  const hostRoot = v.safeParse(hostRootSchema, containerValue);
+
+  const currentRoot: unknown = hostRoot.success
+    ? (hostRoot.output.stateNode?.current ?? containerValue)
+    : containerValue;
+
+  const childFiber = findFiberByType(currentRoot, readerType);
+  const rawThenables = childFiber?.dependencies?._debugThenableState?.thenables;
+
+  if (rawThenables === undefined) {
+    return [];
+  }
+
+  return rawThenables.map((thenable) => {
+    const awaited = thenable._debugInfo?.[0]?.awaited;
+
+    return {
+      status: thenable.status,
+      displayName: thenable.displayName,
+      awaitedName: awaited?.name,
+      waited:
+        awaited?.start !== undefined &&
+        awaited.end !== undefined &&
+        awaited.end - awaited.start >= PROMISE_WAIT_MS,
+    };
+  });
+}
+
+function PromiseFallback({ onMount }: { readonly onMount: () => void }): ReactNode {
+  useLayoutEffect(() => {
+    onMount();
+  }, [onMount]);
+
+  return <span>loading</span>;
+}
+
+function SinglePromiseReader({ entry }: { readonly entry: QueryEntry<string, Input> }): ReactNode {
+  const { data } = useQuery(entry);
+
+  return <p>{data}</p>;
+}
+
+function MultiPromiseReader({
+  entries,
+}: {
+  readonly entries: readonly [QueryEntry<string, Input>, QueryEntry<string, Input>];
+}): ReactNode {
+  const [first, second] = useQueries(entries);
+
+  return (
+    <p>
+      {first.data},{second.data}
+    </p>
+  );
+}
+
+async function drivePromise(
+  history: PromiseHistory,
+  observe: (checkpoint: string, value: unknown) => void
+): Promise<void> {
+  const restoreReact = isolateReact();
+  vi.stubEnv("NODE_ENV", history.env);
+  vi.useFakeTimers({ toFake: ["performance", "Date"] });
+
+  const deferreds = new Map<Input, PromiseWithResolvers<string>>();
+
+  const items = defineQueries("promise-track", {
+    item: async (id: Input) => {
+      const deferred = deferreds.get(id);
+
+      if (deferred !== undefined) {
+        return await deferred.promise;
+      }
+
+      return `prefetched:${id}`;
+    },
+  });
+
+  const client = createTestClient({ queries: { staleTime: Infinity } });
+  const inputs: readonly Input[] = history.kind === "query" ? [1] : [1, 2];
+  const readerType = history.kind === "query" ? SinglePromiseReader : MultiPromiseReader;
+  let fallbacks = 0;
+
+  const onFallback = () => {
+    fallbacks += 1;
+  };
+
+  const content =
+    history.kind === "query" ? (
+      <SinglePromiseReader entry={items.item(1)} />
+    ) : (
+      <MultiPromiseReader entries={[items.item(1), items.item(2)]} />
+    );
+
+  const container = document.createElement("div");
+  document.body.append(container);
+  let root: Root | undefined;
+
+  const renderTree = () => {
+    root?.render(
+      <QueryProvider client={client}>
+        <Suspense fallback={<PromiseFallback onMount={onFallback} />}>{content}</Suspense>
+      </QueryProvider>
+    );
+  };
+
+  try {
+    if (history.mode === "prefetched") {
+      await Promise.all(
+        inputs.map(async (id) => {
+          return await client.query(items.item(id));
+        })
+      );
+    } else if (history.mode === "seeded" || history.mode === "resuspend after clear") {
+      for (const id of inputs) {
+        client.set(items.item(id), `seed:${id}`);
+      }
+    } else {
+      for (const id of inputs) {
+        deferreds.set(id, Promise.withResolvers<string>());
+      }
+    }
+
+    root = createRoot(container);
+
+    await act(async () => {
+      renderTree();
+      await Promise.resolve();
+    });
+
+    if (history.mode === "resuspend after clear") {
+      for (const id of inputs) {
+        deferreds.set(id, Promise.withResolvers<string>());
+      }
+
+      await act(async () => {
+        client.clear();
+        await Promise.resolve();
+      });
+    }
+
+    if (history.mode === "initial mount" || history.mode === "resuspend after clear") {
+      await inOrder(inputs.values(), async (id) => {
+        vi.advanceTimersByTime(PROMISE_WAIT_MS);
+
+        await act(async () => {
+          deferreds.get(id)?.resolve(`fetched:${id}`);
+          await Promise.resolve();
+        });
+      });
+    }
+
+    observe("result", { fallbacks, thenables: readCommittedThenables(container, readerType) });
+  } catch (error) {
+    observe("crash", String(error));
+  } finally {
+    act(() => {
+      root?.unmount();
+    });
+
+    container.remove();
+    client.clear();
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    restoreReact();
+  }
+}
+
+function checkPromise(
+  _: PromiseHistory,
+  observations: readonly Observation[],
+  expected: PromiseExpected
+): Verdict {
+  const verdict = differs(
+    "result",
+    PROMISE,
+    observed(observations, "result"),
+    expected.result,
+    "committed use() thenable did not match the fetch promise and NODE_ENV displayName rule"
+  );
+
+  return verdict ?? crashed(observations, PROMISE) ?? pass;
+}
+
+oracleProperty({
+  id: "replay/promise",
+  law: {
+    statement:
+      'For every useQuery or useQueries component that commits with fetched data (after suspending on initial mount, after suspending again on clear(), or after a prior client.query() fetch), the committed fiber\'s use() thenable is that fetch\'s fulfilled promise (preserving the suspended wait duration when it suspended, and committing without a fallback when prefetched), with displayName set to the entry\'s query key when NODE_ENV !== "production" and omitted when NODE_ENV === "production"; data written only by set() commits with a fulfilled unnamed thenable and no fallback.',
+    authority:
+      'SPEC.md, "実装の前提": "データがすでにある描画でも毎回 use() を呼び、取得で得たデータにはその取得の promise (status: \\"fulfilled\\") を渡す", "開発中 (process.env.NODE_ENV !== \\"production\\") は、取得の promise にクエリのキーを displayName として付ける。本番では付けない".',
+    limits:
+      "Observed via React's development fiber _debugThenableState and _debugInfo while toggling process.env.NODE_ENV; single entry with useQuery and two entries with useQueries.",
+  },
+  histories: { enumerated: PROMISE_HISTORIES, states: PROMISE_STATES },
+  model: promiseModel,
+  reached: (_, __, expected) => {
+    return expected.reach;
+  },
+  driver: drivePromise,
+  check: checkPromise,
+  calibrations: [
+    {
+      name: "the committed fiber holds a dummy zero-wait thenable without displayName",
+      law: PROMISE,
+      history: { enumerated: 0 },
+      corrupt: (trace) => {
+        return replaceAt(trace, "result", {
+          fallbacks: 1,
+          thenables: [
+            { status: "fulfilled", displayName: undefined, awaitedName: "Promise", waited: false },
+          ],
+        });
+      },
+    },
+  ],
+  owns: [
+    "src/react/use-base-query.ts#useBaseQuery",
+    "src/react/use-base-query.ts#useRendered",
+    "src/core/query-client.ts#createQueryClient",
   ],
 });
