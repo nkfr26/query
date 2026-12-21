@@ -19,6 +19,7 @@ import type { Fetch, SettledData, Snapshot } from "../core/query.ts";
 import { reportGlobalError } from "../core/report-global-error.ts";
 import { ENTRY, INTERNAL } from "../core/types.ts";
 import type { QueryBehavior, QueryEntry } from "../core/types.ts";
+import { noop } from "../core/utils.ts";
 import { useQueryClient } from "./query-provider.tsx";
 
 export interface QueryResult<T> {
@@ -57,10 +58,6 @@ interface Failure {
 
 const noLayers: readonly Layer[] = [];
 const noPredictions: readonly Prediction[] = [];
-
-function noop(): void {
-  // useSyncExternalStore checks snapshots before committing a transition without subscribing.
-}
 
 export function noSubscription(): () => void {
   return noop;
@@ -364,6 +361,7 @@ function usePresent(entries: readonly QueryEntry[], read: QueryClientInternals["
     });
   };
 
+  // useSyncExternalStore checks snapshots before committing a transition without subscribing.
   useSyncExternalStore(noSubscription, present, present);
 }
 

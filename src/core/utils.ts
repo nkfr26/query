@@ -2,6 +2,12 @@ import { describeScope } from "./describe-scope.ts";
 import { ENTRY } from "./types.ts";
 import type { DefinitionState, QueryEntry, QueryScope } from "./types.ts";
 
+export function noop(): void;
+export function noop(): undefined;
+export function noop() {
+  // does nothing
+}
+
 function hasObjectPrototype(value: unknown): value is object {
   return Object.prototype.toString.call(value) === "[object Object]";
 }

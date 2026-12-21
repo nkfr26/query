@@ -15,6 +15,7 @@ import {
 import { addTodo, clearCompletedTodos, updateTodo } from "../../examples/todos/mutations.ts";
 import { todoQueries } from "../../examples/todos/queries.ts";
 import type { Todo } from "../../examples/todos/types.ts";
+import { noop } from "../../src/index.ts";
 import type { QueryEntry } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 
@@ -101,7 +102,7 @@ describe("the client and mutation examples in SPEC.md", () => {
 
     await client.query(todoQueries.detail(1));
 
-    client.query(todoQueries.detail(1)).catch(() => {});
+    client.query(todoQueries.detail(1)).catch(noop);
 
     await client.query({ ...todoQueries.detail(1), staleTime: Infinity });
 

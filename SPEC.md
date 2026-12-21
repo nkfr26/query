@@ -274,10 +274,8 @@ toError: (error) => {
 // returns cached data if fresh, otherwise fetches
 await client.query(todoQueries.detail(1));
 
-// prefetch
-client.query(todoQueries.detail(1)).catch(() => {
-  // swallow errors here, because usually they will fetch again in `useQuery`
-});
+// prefetch. swallow errors here, because usually they will fetch again in `useQuery`
+client.query(todoQueries.detail(1)).catch(noop);
 
 // uses cached data even if it is old
 await client.query({ ...todoQueries.detail(1), staleTime: Infinity });
@@ -942,7 +940,8 @@ todoQueries                       ← 根 (名前空間)
   - キャッシュに新しいデータがあれば (`staleTime` 以内)、取得せず、実行中の取得も待たずに返す。新しいデータがなく、実行中の取得があれば、その結果を返す。どちらもなければ取得し、終わってから返す。失敗したら reject する
   - データの時刻が今より後なら、経過時間を 0 とみなす。サーバーの時計がブラウザより進んでいると、SSR で受け取ったデータの時刻は今より後になる (SSR の節)。経過時間を負のまま比べると、`staleTime: 0` を渡しても取得しない
 - prefetch と ensure の専用メソッドは持たない。TanStack も `fetchQuery`、`prefetchQuery`、`ensureQueryData` を `query()` にまとめ、v6 で削除する
-  - prefetch は `client.query(entry).catch(() => {})` と書く。loader やイベントハンドラで使い、描画の中では呼ばない。`client.query()` はデータが古ければ取得するので、描画のたびに呼ぶと、古いだけで毎回再取得する
+  - prefetch は `client.query(entry).catch(noop)` と書く。loader やイベントハンドラで使い、描画の中では呼ばない。`client.query()` はデータが古ければ取得するので、描画のたびに呼ぶと、古いだけで毎回再取得する
+  - 失敗を無視するコールバックとして `noop` を公開する。TanStack も `noop` を公開し、prefetch の例で `.catch(noop)` と使う
   - ensure は `client.query({ ...entry, staleTime: Infinity })` と書き、古くてもキャッシュを使う。TanStack は `{ staleTime: "static" }` を使う。違うのは、invalidate されたデータを再取得するかどうかだけ
 - 1つのエントリの取得は同時に1つだけにする。取得が必要になったときに実行中の取得があれば、新しく始めずにその結果を待つ。この扱いを、取得を1つにする規則と呼ぶ
   - `client.query()`、`useQuery`、フォーカスや再接続による再取得、`fetchNextPage` のすべてに当てはまる

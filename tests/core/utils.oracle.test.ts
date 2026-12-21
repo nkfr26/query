@@ -1,7 +1,7 @@
 /*
 This oracle owns entry key hashing, scope matching, structural sharing, and development freezing
-for cached query data, checked through `defineQueries` and `createQueryClient`. It owns
-`src/core/utils.ts`.
+for cached query data, checked through `defineQueries` and `createQueryClient`. It owns those
+functions in `src/core/utils.ts`.
 
 ```ts
 client.set(q.item({ b: 2, a: 1 }), v);

@@ -2,6 +2,8 @@ export { createQueryClient } from "./query-client.ts";
 
 export type { QueryClient, QueryClientOptions, Updater } from "./query-client.ts";
 
+export { noop } from "./utils.ts";
+
 export { defineMutation } from "./define-mutation.ts";
 
 export { defineQueries } from "./define-queries.ts";
