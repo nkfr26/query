@@ -9,41 +9,18 @@ const QueryClientContext =
   /* @__PURE__ */
   createContext<QueryClient | null>(null);
 
-const browserQueryClients =
-  /* @__PURE__ */
-  new WeakMap<() => QueryClient, QueryClient>();
-
-function getQueryClient(makeClient: () => QueryClient): QueryClient {
-  if (typeof window === "undefined") {
-    return makeClient();
-  }
-
-  const existing = browserQueryClients.get(makeClient);
-
-  if (existing !== undefined) {
-    return existing;
-  }
-
-  const created = makeClient();
-  browserQueryClients.set(makeClient, created);
-
-  return created;
-}
-
 export function QueryProvider({
   client,
   children,
 }: {
-  readonly client: QueryClient | (() => QueryClient);
+  readonly client: QueryClient;
   readonly children?: ReactNode;
 }): ReactNode {
-  const instance = INTERNAL in client ? client : getQueryClient(client);
-
   useEffect(() => {
-    return mount(instance[INTERNAL]);
-  }, [instance]);
+    return mount(client[INTERNAL]);
+  }, [client]);
 
-  return <QueryClientContext value={instance}>{children}</QueryClientContext>;
+  return <QueryClientContext value={client}>{children}</QueryClientContext>;
 }
 
 export function useQueryClient(): QueryClient {

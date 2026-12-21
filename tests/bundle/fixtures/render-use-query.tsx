@@ -11,8 +11,10 @@ function Todo() {
   return <p>{data}</p>;
 }
 
+const client = createTestClient();
+
 createRoot(document.body).render(
-  <QueryProvider client={createTestClient}>
+  <QueryProvider client={client}>
     <Suspense>
       <Todo />
     </Suspense>

@@ -7,30 +7,27 @@ listeners while it is mounted and after it unmounts, and the error outside any p
 `src/react/query-provider.tsx` and `src/core/focus.ts#mount`.
 
 ```tsx
-<QueryProvider client={makeQueryClient}> // on the server → a new client from makeQueryClient per render
-<QueryProvider client={makeQueryClient}> // in the browser → the one client it made for makeQueryClient
-<QueryProvider client={client}>          // → client, as it is
-root.unmount();                          // → no focus or reconnect listener stays on the page
-useQueryClient();                        // outside a provider → throws "useQueryClient must be used inside a QueryProvider"
+<QueryProvider client={client}> // → useQueryClient() returns client, on the server and in the browser
+root.unmount();                 // → no focus or reconnect listener stays on the page
+useQueryClient();               // outside a provider → throws "useQueryClient must be used inside a QueryProvider"
 ```
 
-Why is a function not called once per page on the server? A server serves many users from one
-process: a client made once and kept would mix their data, so each server render calls the
-function again, while the browser, which shows one user, keeps the first client for as long as the
-page runs, across renders, roots, and remounts.
+Why does a provider attach its focus and reconnect listeners on mount instead of when the client is
+created? A server render has no DOM events to subscribe to, and a browser root that switches clients
+or unmounts must release the old client's listeners so the page never holds a listener for a client
+it no longer shows.
 
-Three parts decide each result. The provider's argument: a function or a client. The place: a
-server render, with no `window`, or a browser root. The mount: while a provider is mounted in the
-browser, its client listens for focus when `refetchOnWindowFocus` is on and for reconnect when
-`refetchOnReconnect` is on, once per mounted provider.
+Three parts decide each result. The client passed to the provider. The place: a server render, with
+no `window`, or a browser root. The mount: while a provider is mounted in the browser, its client
+listens for focus when `refetchOnWindowFocus` is on and for reconnect when `refetchOnReconnect` is
+on, once per mounted provider.
 
 The laws:
 
-- Clients. For every sequence of server renders and browser roots, a provider given a function
-  gives its components a new client from the function in each server render, and in the browser
-  the client it made the first time it rendered with that function; a provider given a client gives
-  that client (SPEC.md, "SSR": "関数を渡すと、ライブラリが作り分ける。サーバーではリクエストごとに
-  関数を呼び、ブラウザでは関数ごとに1回だけ呼んで使い続ける").
+- Clients. For every sequence of server renders and browser roots, a `QueryProvider` gives its
+  components the client passed to it, including across re-renders and when it switches to another
+  client (SPEC.md, "クライアントの準備": "`QueryProvider` にはクライアントを渡す。コンポーネントは
+  `useQueryClient()` でクライアントを受け取る").
 - Listeners. For every sequence, the page holds, for each mounted browser provider, one focus
   listener on `document` (`visibilitychange`) when its client refetches on focus and one reconnect
   listener on `window` (`online`) when it refetches on reconnect, and nothing else: a provider that
@@ -41,16 +38,15 @@ The laws:
   below).
 
 How the oracle knows: the model numbers each client the first time a step shows it, and predicts
-the client each step shows, how many times each function was called, and the listeners the page
-holds after each step. The driver renders on the server with `renderToString` while `window` is
-gone, mounts, re-renders (with the same or another client), and unmounts browser roots, and renders
-a component outside any provider in an Error Boundary. It records the client each component got,
-the calls of each function, the active `visibilitychange` listeners on `document` and `online`
-listeners on `window` (tracking both `removeEventListener` and `AbortSignal`), and whether the
-outside error is an `Error` with the promised message.
+the client each step shows and the listeners the page holds after each step. The driver renders on
+the server with `renderToString` while `window` is gone, mounts, re-renders (with the same or
+another client), and unmounts browser roots, and renders a component outside any provider in an
+Error Boundary. It records the client each component got, the active `visibilitychange` listeners
+on `document` and `online` listeners on `window` (tracking both `removeEventListener` and
+`AbortSignal`), and whether the outside error is an `Error` with the promised message.
 
-Limits: two functions and one client instance; refetching on focus and reconnect themselves belong
-to the delivery oracle.
+Limits: two client instances; refetching on focus and reconnect themselves belong to the delivery
+oracle.
 
 Decisions by nkfr26 (GitHub nkfr26), 2026-12-12:
 - a provider listens for focus and reconnect only while it is mounted, so a page or a test that
@@ -76,7 +72,7 @@ import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
 import { isolateReact } from "../support/isolate-react.ts";
 
-type Source = "function a" | "function b" | "instance";
+type Source = "client a" | "client b";
 
 type Step =
   | { readonly kind: "server render"; readonly source: Source }
@@ -96,7 +92,7 @@ interface History {
   readonly steps: readonly Step[];
 }
 
-const SOURCES = ["function a", "function b", "instance"] as const;
+const SOURCES = ["client a", "client b"] as const;
 
 const source: fc.Arbitrary<Source> = fc.constantFrom(...SOURCES);
 const slot = fc.constantFrom<0 | 1>(0, 1);
@@ -112,7 +108,7 @@ const anyStep: fc.Arbitrary<Step> = fc.oneof(
 );
 
 const histories: fc.Arbitrary<History> = fc.record({
-  refetches: fc.record({ "function a": refetches, "function b": refetches, instance: refetches }),
+  refetches: fc.record({ "client a": refetches, "client b": refetches }),
   steps: fc.array(anyStep, { maxLength: 8 }),
 });
 
@@ -128,7 +124,6 @@ type Shown =
 interface Expected {
   readonly steps: readonly {
     readonly shown: Shown;
-    readonly calls: readonly [number, number];
     readonly listeners: {
       readonly focus: number;
       readonly reconnect: number;
@@ -141,73 +136,40 @@ interface Expected {
 function model(history: History): Expected {
   const reach = new Set<string>();
   let clients = 0;
-  const calls: [number, number] = [0, 0];
-  let instance: number | undefined;
-  const browserClients = new Map<Source, number>();
+  const ids = new Map<Source, number>();
+  const mounted: (Source | undefined)[] = [undefined, undefined];
 
-  const mounted: ({ readonly source: Source; readonly client: number } | undefined)[] = [
-    undefined,
-    undefined,
-  ];
+  const idOf = (from: Source) => {
+    const known = ids.get(from);
 
-  const fresh = () => {
+    if (known !== undefined) {
+      return known;
+    }
+
     clients += 1;
+    ids.set(from, clients);
 
     return clients;
-  };
-
-  const call = (from: Source) => {
-    calls[from === "function a" ? 0 : 1] += 1;
-
-    return fresh();
-  };
-
-  const instanceClient = () => {
-    instance ??= fresh();
-
-    return instance;
-  };
-
-  const browserClient = (from: Source) => {
-    if (from === "instance") {
-      return instanceClient();
-    }
-
-    const made = browserClients.get(from);
-
-    if (made !== undefined) {
-      reach.add("a function's client again in the browser");
-
-      return made;
-    }
-
-    const client = call(from);
-    browserClients.set(from, client);
-
-    return client;
   };
 
   const show = (current: Step): Shown => {
     switch (current.kind) {
       case "server render": {
-        if (current.source !== "instance") {
-          reach.add("a server render with a function");
-        }
+        reach.add("a server render");
 
-        return { client: current.source === "instance" ? instanceClient() : call(current.source) };
+        return { client: idOf(current.source) };
       }
 
       case "mount": {
-        const client = browserClient(current.source);
-        mounted[current.slot] = { source: current.source, client };
+        mounted[current.slot] = current.source;
 
-        return { client };
+        return { client: idOf(current.source) };
       }
 
       case "render again": {
         const shown = mounted[current.slot];
 
-        return shown === undefined ? undefined : { client: shown.client };
+        return shown === undefined ? undefined : { client: idOf(shown) };
       }
 
       case "switch client": {
@@ -217,15 +179,13 @@ function model(history: History): Expected {
           return undefined;
         }
 
-        const client = browserClient(current.source);
-
-        if (client !== shown.client) {
+        if (current.source !== shown) {
           reach.add("a mounted provider switches clients");
         }
 
-        mounted[current.slot] = { source: current.source, client };
+        mounted[current.slot] = current.source;
 
-        return { client };
+        return { client: idOf(current.source) };
       }
 
       case "unmount": {
@@ -257,7 +217,7 @@ function model(history: History): Expected {
 
     for (const provider of mounted) {
       if (provider !== undefined) {
-        const settings = history.refetches[provider.source];
+        const settings = history.refetches[provider];
 
         if (settings.focus) {
           focus += 1;
@@ -281,11 +241,7 @@ function model(history: History): Expected {
       reach.add("two providers mounted");
     }
 
-    return {
-      shown,
-      calls: [calls[0], calls[1]] as const,
-      listeners: { focus, reconnect, stray: 0 },
-    };
+    return { shown, listeners: { focus, reconnect, stray: 0 } };
   });
 
   return { steps, reach: [...reach] };
@@ -441,7 +397,6 @@ async function drive(
       offWindow(type, listener, options);
     });
 
-  const calls = [0, 0];
   const identities = new Map<QueryClient, number>();
   let shown: Shown;
 
@@ -470,23 +425,9 @@ async function drive(
     };
   };
 
-  const makers = {
-    "function a": () => {
-      calls[0] = (calls[0] ?? 0) + 1;
-
-      return createTestClient(optionsOf("function a"));
-    },
-    "function b": () => {
-      calls[1] = (calls[1] ?? 0) + 1;
-
-      return createTestClient(optionsOf("function b"));
-    },
-  };
-
-  const instance = createTestClient(optionsOf("instance"));
-
-  const clientFor = (from: Source) => {
-    return from === "instance" ? instance : makers[from];
+  const clients: Readonly<Record<Source, QueryClient>> = {
+    "client a": createTestClient(optionsOf("client a")),
+    "client b": createTestClient(optionsOf("client b")),
   };
 
   const roots: (Root | undefined)[] = [undefined, undefined];
@@ -497,7 +438,7 @@ async function drive(
 
   const tree = (from: Source) => {
     return (
-      <QueryProvider client={clientFor(from)}>
+      <QueryProvider client={clients[from]}>
         <BrowserProbe recorder={recorder} />
       </QueryProvider>
     );
@@ -516,7 +457,7 @@ async function drive(
 
         try {
           renderToString(
-            <QueryProvider client={clientFor(current.source)}>
+            <QueryProvider client={clients[current.source]}>
               <ServerProbe recorder={recorder} />
             </QueryProvider>
           );
@@ -612,7 +553,6 @@ async function drive(
 
       observe("step", {
         shown,
-        calls: [...calls],
         listeners: { focus, reconnect, stray: held.length - focus - reconnect },
       });
     });
@@ -636,7 +576,8 @@ async function drive(
     documentRemoveSpy.mockRestore();
     windowAddSpy.mockRestore();
     windowRemoveSpy.mockRestore();
-    instance.clear();
+    clients["client a"].clear();
+    clients["client b"].clear();
     restoreReact();
   }
 }
@@ -647,7 +588,6 @@ const OUTSIDE = "outside";
 
 interface ObservedStep {
   readonly shown?: unknown;
-  readonly calls?: unknown;
   readonly listeners?: unknown;
 }
 
@@ -694,21 +634,13 @@ function checkClients(
   for (const [index, owed] of expected.steps.entries()) {
     const step = actual[index];
 
-    const verdict =
-      differs(
-        "step",
-        CLIENTS,
-        isClientShown(owed.shown) ? step?.shown : "an error",
-        isClientShown(owed.shown) ? owed.shown : "an error",
-        `step ${index}: a component got another client than the provider owes`
-      ) ??
-      differs(
-        "step",
-        CLIENTS,
-        step?.calls,
-        owed.calls,
-        `step ${index}: a client function was called more or fewer times than the provider owes`
-      );
+    const verdict = differs(
+      "step",
+      CLIENTS,
+      isClientShown(owed.shown) ? step?.shown : "an error",
+      isClientShown(owed.shown) ? owed.shown : "an error",
+      `step ${index}: a component got another client than the provider owes`
+    );
 
     if (verdict !== undefined) {
       return verdict;
@@ -769,8 +701,7 @@ function checkOutside(
 }
 
 const STATES = [
-  "a server render with a function",
-  "a function's client again in the browser",
+  "a server render",
   "a mounted provider switches clients",
   "a provider unmounts",
   "two providers mounted",
@@ -780,32 +711,18 @@ const STATES = [
 ] as const;
 
 const all: Refetches = { focus: true, reconnect: true };
-const everyRefetch = { "function a": all, "function b": all, instance: all };
+const everyRefetch = { "client a": all, "client b": all };
 
 const constructed = [
   {
-    name: "two server renders with one function",
-    enters: ["a server render with a function"],
+    name: "two server renders with different clients",
+    enters: ["a server render"],
     build: (): History => {
       return {
         refetches: everyRefetch,
         steps: [
-          { kind: "server render", source: "function a" },
-          { kind: "server render", source: "function a" },
-        ],
-      };
-    },
-  },
-  {
-    name: "a function mounted, unmounted, and mounted again in another root",
-    enters: ["a function's client again in the browser", "a provider unmounts"],
-    build: (): History => {
-      return {
-        refetches: everyRefetch,
-        steps: [
-          { kind: "mount", slot: 0, source: "function a" },
-          { kind: "unmount", slot: 0 },
-          { kind: "mount", slot: 1, source: "function a" },
+          { kind: "server render", source: "client a" },
+          { kind: "server render", source: "client b" },
         ],
       };
     },
@@ -820,13 +737,12 @@ const constructed = [
     build: (): History => {
       return {
         refetches: {
-          "function a": { focus: false, reconnect: true },
-          "function b": { focus: true, reconnect: false },
-          instance: all,
+          "client a": { focus: false, reconnect: true },
+          "client b": { focus: true, reconnect: false },
         },
         steps: [
-          { kind: "mount", slot: 0, source: "function a" },
-          { kind: "switch client", slot: 0, source: "function b" },
+          { kind: "mount", slot: 0, source: "client a" },
+          { kind: "switch client", slot: 0, source: "client b" },
         ],
       };
     },
@@ -838,8 +754,8 @@ const constructed = [
       return {
         refetches: everyRefetch,
         steps: [
-          { kind: "mount", slot: 0, source: "instance" },
-          { kind: "mount", slot: 1, source: "function b" },
+          { kind: "mount", slot: 0, source: "client a" },
+          { kind: "mount", slot: 1, source: "client b" },
           { kind: "render again", slot: 1 },
           { kind: "unmount", slot: 0 },
         ],
@@ -881,10 +797,10 @@ oracleProperty({
   id: "provider/clients",
   law: {
     statement:
-      "For every sequence of server renders and browser roots, a QueryProvider given a function gives its components a new client from the function in each server render, and in the browser the client it made the first time it rendered with that function; a QueryProvider given a client gives that client.",
+      "For every sequence of server renders and browser roots, a QueryProvider gives its components the client passed to it, including across re-renders and when it switches to another client.",
     authority:
-      'SPEC.md, "SSR": "関数を渡すと、ライブラリが作り分ける。サーバーではリクエストごとに関数を呼び、ブラウザでは関数ごとに1回だけ呼んで使い続ける".',
-    limits: "Two functions and one client instance.",
+      'SPEC.md, "クライアントの準備": "`QueryProvider` にはクライアントを渡す。コンポーネントは `useQueryClient()` でクライアントを受け取る".',
+    limits: "Two client instances.",
   },
   histories: historiesFor(),
   resolve: (history: History) => {
@@ -900,10 +816,10 @@ oracleProperty({
     {
       name: "the second server render gets the first render's client",
       law: CLIENTS,
-      history: { constructed: "two server renders with one function" },
+      history: { constructed: "two server renders with different clients" },
       corrupt: (trace) => {
         return replaceStep(trace, 1, (step) => {
-          return { ...step, shown: { client: 1 }, calls: [1, 0] };
+          return { ...step, shown: { client: 1 } };
         });
       },
     },

@@ -123,12 +123,14 @@ export type MutationResult<T, E = MutationError> =
   | { success: false; error: E; data?: never };
 ```
 
-`QueryProvider` にはクライアントを作る関数を渡す。コンポーネントは `useQueryClient()` でクライアントを受け取る。SSR でサーバーのデータをブラウザに送るときは、関数ではなく、エントリポイントで作ったクライアントを渡す (SSR の例)。
+`QueryProvider` にはクライアントを渡す。コンポーネントは `useQueryClient()` でクライアントを受け取る。サーバーではリクエストごとに作り、ブラウザではエントリポイントで1つ作って使い続ける (SSR の例)。
 
 ```tsx
-<QueryProvider client={makeQueryClient}>
+const client = makeQueryClient();
+
+<QueryProvider client={client}>
   <App />
-</QueryProvider>
+</QueryProvider>;
 ```
 
 ### クエリの定義
@@ -1403,10 +1405,8 @@ todoQueries                       ← 根 (名前空間)
   - `injectQueryData` と `receiveQueryData` を使える条件は、アプリがサーバーとブラウザのエントリポイントを書けることと、サーバーのエントリポイントで HTML のストリームを受け取れること。React Router と TanStack Start では、既定のエントリポイントに数行を足せば書ける
   - TanStack はコアの `dehydrate` と `hydrate` を、フレームワークごとの連携 (TanStack Router の `setupRouterSsrQueryIntegration` など) から使う。HTML への埋め込みとシリアライズをフレームワークに任せるためで、連携をフレームワークごとに作り、保守することになる
 - サーバーではリクエストごとにクライアントを作り、ブラウザでは1つを使い続ける。モジュールに1つ作ると、サーバーでユーザー間のデータが混ざるため
-- `QueryProvider` の `client` は作る関数とインスタンスの両方を受け付ける
-  - 関数を渡すと、ライブラリが作り分ける。サーバーではリクエストごとに関数を呼び、ブラウザでは関数ごとに1回だけ呼んで使い続ける。TanStack が推奨する `getQueryClient` の作り分けを、アプリに書かせないため
+  - サーバーのエントリポイントでリクエストごとに作り、ブラウザのエントリポイントで1つ作って `QueryProvider` に渡す。データを送る SSR では `injectQueryData` と `receiveQueryData` にも同じクライアントを渡すため。loader との共有やテストでもクライアントをそのまま渡す
   - `useState` で作る方式は使わない。Provider より上に Suspense の境界がないまま最初の描画が suspend すると、作り直されるため
-  - インスタンスを渡すと、アプリが作り分ける。データを送る SSR では、サーバーのエントリポイントでリクエストごとに作り、ブラウザのエントリポイントで1つ作る。`injectQueryData` と `receiveQueryData` にも同じクライアントを渡すため。テストでもインスタンスを渡す
 - サーバーの `fn` が使うリクエストの情報は、ライブラリでは扱わない。サーバーのエントリポイントで AsyncLocalStorage に入れたリクエストを、アプリの `api` が読む (SSR の例)
   - サーバーの `fn` が API を呼ぶときは、ユーザーの Cookie を自分で付ける。Node の `fetch` は相対 URL を受け付けないので、基準にするページの URL も要る。どちらもリクエストからしか分からない
   - `fn` は定義に書くので、TanStack の `queryFn` のように、呼ぶ側でリクエストを参照するクロージャを渡せない。リクエストの情報を `input` に入れると、エントリを比べる文字列に入り、ブラウザで作る文字列と一致しなくなる

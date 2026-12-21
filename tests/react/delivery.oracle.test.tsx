@@ -235,7 +235,6 @@ function isCacheAction(step: Action): step is CacheAction {
 }
 
 interface History {
-  readonly provider: "client" | "function";
   readonly clientStaleTime: number | Absent;
   readonly definitionStaleTime: number | Absent;
   readonly gcTime: number | Absent;
@@ -432,12 +431,6 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
 );
 
 const randomHistories: fc.Arbitrary<History> = fc.record({
-  provider: fc.constantFrom(
-    "client" as const,
-    "client" as const,
-    "client" as const,
-    "function" as const
-  ),
   clientStaleTime: staleTimeArb,
   definitionStaleTime: staleTimeArb,
   gcTime: fc.constantFrom<number | Absent>("absent", 0, 3000, Infinity),
@@ -2691,13 +2684,6 @@ async function render(
 
   const options = { queries };
   const client: QueryClient = createTestClient(options);
-  let made = 0;
-
-  const makeClient = () => {
-    made += 1;
-
-    return made === 1 ? client : createTestClient(options);
-  };
 
   const instanceOf = numbering();
   const tokens = new WeakSet();
@@ -2861,7 +2847,7 @@ async function render(
 
   const tree = () => {
     return (
-      <QueryProvider client={history.provider === "function" ? makeClient : client}>
+      <QueryProvider client={client}>
         {contents.map((content, slot) => {
           return mounted[slot] === true ? (
             <Fragment key={`q-${slot}`}>
@@ -3919,7 +3905,6 @@ function answerAction(id: Input, result: "data" | "failure" | "undefined" = "dat
 }
 
 const baseHistory: History = {
-  provider: "client",
   clientStaleTime: "absent",
   definitionStaleTime: "absent",
   gcTime: 3000,
@@ -4728,7 +4713,6 @@ const constructed = [
     build: (): History => {
       return {
         ...baseHistory,
-        provider: "function",
         actions: [
           { kind: "client query", input: 1, mode: "clear then set" },
           { kind: "client query", input: 2, mode: "clear, fail, then remove" },
