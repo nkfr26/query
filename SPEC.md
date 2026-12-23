@@ -1,6 +1,6 @@
 # データ取得ライブラリ @nkfr26/query の設計
 
-@nkfr26/query は React 19 向けのデータ取得ライブラリで、サーバーから取得したデータをキャッシュし、変更の後に取得し直す。この文書の前半「API の例」で使い方を示し、後半「設計判断」で規則とその理由を書く。
+@nkfr26/query は React 19.3 以上向けのデータ取得ライブラリで、サーバーから取得したデータをキャッシュし、変更の後に取得し直す。この文書の前半「API の例」で使い方を示し、後半「設計判断」で規則とその理由を書く。
 
 設計の方針は次のとおり。
 
@@ -717,7 +717,7 @@ hydrateRoot(
 
 [TanStack Query v6][TanStack v6 のロードマップ] と同じく、次のことを前提にする。
 
-- React 19 以上を対象にする。Async React に特化するので、React 19 の Actions、`useActionState`、`useOptimistic` を前提にする
+- React 19.3 以上を対象にする。Async React に特化するので、React 19 の Actions、`useActionState`、`useOptimistic` を前提にする
 - Suspense との連携には `use()` を使う。React は `throw promise` を非推奨にしている
   - データがすでにある描画でも毎回 `use()` を呼び、取得で得たデータにはその取得の promise (`status: "fulfilled"`) を渡す。React DevTools や Performance Tracks が suspend から描画完了まで同じ promise を追跡できるようにするため ([How to implement a promise cache])
   - 開発中 (`process.env.NODE_ENV !== "production"`) は、取得の promise にクエリのキーを `displayName` として付ける。本番では付けない
