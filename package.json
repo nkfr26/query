@@ -40,7 +40,6 @@
     "oracle:gaps": "oracle-gaps --package . --config vitest.oracle.config.ts --no-store"
   },
   "devDependencies": {
-    "@babel/core": "^8.1.9",
     "@formisch/react": "^1.2.0",
     "@tanstack/oracles": "^0.0.7",
     "@testing-library/dom": "^10.4.2",
@@ -52,12 +51,12 @@
     "@types/react-dom": "^19.3.0",
     "@vitest/browser-playwright": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",
-    "babel-plugin-react-compiler": "^1.0.0",
     "fallow": "^3.59.1",
     "fast-check": "^4.11.0",
     "happy-dom": "^21.0.4",
     "ky": "^2.3.0",
     "msw": "^3.0.12",
+    "oxc-transform-react": "0.164.0",
     "oxlint-plugin-react-doctor": "^0.9.23",
     "parse5": "^8.1.1",
     "playwright": "^1.66.1",

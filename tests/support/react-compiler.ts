@@ -1,5 +1,4 @@
-import { transformAsync } from "@babel/core";
-import babelPluginReactCompiler from "babel-plugin-react-compiler";
+import { transformSync } from "oxc-transform-react";
 import type { Plugin } from "vite-plus";
 
 export function reactCompiler(): Plugin {
@@ -8,21 +7,23 @@ export function reactCompiler(): Plugin {
     enforce: "pre",
     transform: {
       filter: { id: /\/tests\/.+\.tsx?$/u },
-      async handler(code, id) {
-        const result = await transformAsync(code, {
-          filename: id,
-          babelrc: false,
-          configFile: false,
-          sourceMaps: true,
-          parserOpts: { plugins: ["typescript", "jsx"] },
-          plugins: [[babelPluginReactCompiler, { panicThreshold: "all_errors" }]],
+      handler(code, id) {
+        const result = transformSync(id, code, {
+          reactCompiler: { panicThreshold: "all_errors" },
+          sourcemap: true,
         });
 
-        if (result === null || result.code === null) {
-          return null;
+        if (result.fatal) {
+          const messages = result.errors.map((error) => {
+            return error.codeframe === null
+              ? error.message
+              : `${error.message}\n${error.codeframe}`;
+          });
+
+          throw new Error(messages.join("\n\n"));
         }
 
-        return { code: result.code, map: result.map === null ? null : JSON.stringify(result.map) };
+        return { code: result.code, map: result.map ?? null };
       },
     },
   };
