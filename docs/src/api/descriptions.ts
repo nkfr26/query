@@ -74,8 +74,8 @@ export const calls = {
   },
   defineQueries: {
     call: "defineQueries(namespace, definitions)",
-    en: "Defines queries. Each definition is an object of these options, or only its `fn`.",
-    ja: "クエリを定義します。それぞれの定義は次のオプションのオブジェクトか、`fn` だけで書きます。",
+    en: "Defines queries. Each definition takes these options. When `fn` is the only option, pass the function itself.",
+    ja: "クエリを定義します。それぞれの定義には次のオプションを書きます。オプションが `fn` だけなら、関数をそのまま渡せます。",
   },
   infinite: {
     call: "infinite(options)",

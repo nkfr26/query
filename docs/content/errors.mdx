@@ -42,3 +42,5 @@ A definition's own `toError` replaces the client's.
 ## Errors in your callbacks
 
 When `onError`, `optimistic`, `updates`, `invalidates`, or `awaits` throws, the library reports the error with `reportError` and uses the default behavior.
+
+Node.js has no `reportError`. There, the library emits `uncaughtException` on `process`, and nothing is printed unless your app listens for it.

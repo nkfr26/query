@@ -6,6 +6,7 @@ title: Queries
 
 <include meta='title="queries.ts"'>../../examples/todos/queries.ts</include>
 
+- When `fn` is the only option, pass the function itself
 - `fn` takes one `input`. Put several values in an object
 - `input` must be JSON. The order of properties does not matter
 - `fn` must reject on failure. Return `null` for missing data, because `undefined` is a failure
@@ -37,7 +38,7 @@ There is no `enabled` option. Put the `useQuery` in a component that you render 
 
 ## Read several entries
 
-`useQueries` fetches in parallel. Several `useQuery` calls in one component fetch one after another.
+`useQueries` fetches in parallel. Several `useQuery` calls in one component fetch one after another, and so do calls in a parent and its child. Sibling components fetch in parallel.
 
 <include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#todo-labels-page</include>
 

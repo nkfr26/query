@@ -7,6 +7,7 @@ title: TanStack Query からの移行
 | `useSuspenseQuery`、`useSuspenseQueries` | `useQuery`、`useQueries` |
 | `useSuspenseInfiniteQuery` | `infinite` と `useQuery` |
 | `isFetching` | `useIsFetching(entry)` |
+| `isFetchingNextPage` | `useTransition` の `isPending` |
 | クエリの `error` | Error Boundary、`queries.onError` |
 | `enabled`、`skipToken` | 条件付きの描画 |
 | `select`、`combine` | 描画の中で値を計算する |
@@ -15,16 +16,22 @@ title: TanStack Query からの移行
 | `refetch`、`refetchQueries`、`resetQueries`、`invalidateQueries` | `client.invalidate` |
 | `fetchQuery` | `client.query(entry)` |
 | `prefetchQuery` | `client.query(entry).catch(noop)` |
+| `usePrefetchQuery` | loader で呼ぶ `client.query(entry)` |
 | `ensureQueryData` | `client.query({ ...entry, staleTime: Infinity })` |
+| `refetchInterval` | タイマーで呼ぶ `client.invalidate(entry)` |
+| `exact` | 不要。[名前空間、定義、エントリ](/ja/queries#scopes)のどれかを渡す |
 | `getQueryData`、`getQueriesData` | `client.get` |
 | `setQueryData`、`setQueriesData` | `client.set` |
 | `removeQueries` | `client.remove(entry)` |
+| コンポーネントごとの `gcTime` | 定義の `gcTime` |
 | `useQueryErrorResetBoundary` | `onReset` で呼ぶ `client.invalidate()` |
 | `dehydrate`、`HydrationBoundary` | `injectQueryData`、`receiveQueryData` |
 | `mutateAsync` | `mutate` |
 | ミューテーションの `isPending`、`data`、`error`、`reset` | `useTransition`、`useActionState` |
 | `onSuccess` での `invalidateQueries` | 既定の動作。対象は `invalidates` で絞る |
 | `onMutate` と、`onError` でのロールバック | `optimistic` |
+| 楽観的更新の前に呼ぶ `cancelQueries` | `optimistic` を使えば不要 |
+| 楽観的な値を読む `useMutationState` | `useQuery` の `data`。楽観的な値も入る |
 | `retry` | HTTP クライアントの再試行 |
 | ミューテーションを順番に実行する `scope` | `fn` を `pLimit(1)` で包む |
 
@@ -33,4 +40,13 @@ title: TanStack Query からの移行
 - 届いた分からデータを表示するクエリ（`streamedQuery`）
 - オフライン中の一時停止（`networkMode`）と、キャッシュの保存（`persistQueryClient`）
 - 両方向に読み込む無限リスト（`fetchPreviousPage`）と、ページを捨てる無限リスト（`maxPages`）
+- 構造共有の停止（`structuralSharing: false`）と、キーの比べ方の変更（`queryKeyHashFn`）
 - キャッシュの中身を見る開発者ツール（`ReactQueryDevtools`）
+
+## 動作の違い [#what-works-differently]
+
+- `useQuery` は suspend するので、`data` は `undefined` になりません
+- ミューテーションが成功すると、既定ですべてのエントリを invalidate します
+- TanStack Query は失敗した取得を既定で3回再試行しますが、このライブラリは再試行しません
+- `fn` は1つ目の引数で `input` を、2つ目の引数で context を受け取ります
+- `getNextPageParam` は `({ lastPage }) => lastPage.nextCursor` のように、オブジェクトを1つ受け取ります

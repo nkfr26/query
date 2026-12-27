@@ -6,11 +6,13 @@ title: Mutations
 
 <include meta='title="mutations.ts"'>../../examples/todos/mutations.ts</include>
 
+When `fn` is the only option, pass the function itself.
+
 A success invalidates every entry. Entries that are on the screen or loading refetch now, and the others refetch when they are shown next. Queries defined with `staleTime: Infinity` are left out.
 
 ## Call a mutation
 
-Call `mutate` inside an Action. An Action is the function that you pass to the `startTransition` of `useTransition`. The refetched results appear together, and `isPending` is `true` until then. The next example does not use `isPending`, so the user can click again at once.
+Call `mutate` inside an Action. An Action is the function that you pass to the `startTransition` of `useTransition`. The refetched results appear together, and `isPending` is `true` until then. Results of other refetches also stay off the screen until every running Action ends, for example during a long upload. The next example does not use `isPending`, so the user can click again at once.
 
 <include meta='title="toggle-todo-button.tsx"'>../../examples/todos/toggle-todo-button.tsx</include>
 
@@ -30,7 +32,7 @@ In the submit handler of a form library, call `await mutate(...)` without `start
 | `invalidates` | Chooses what to invalidate                         | Everything        |
 | `awaits`      | Chooses the refetches that the mutation waits for  | Every one started |
 
-Entries that `updates` wrote or removed do not refetch. `invalidates` and `awaits` take an array or a function.
+Entries that `updates` wrote or removed do not refetch. `updates` must be synchronous, because entries that it writes after an `await` still refetch. `invalidates` and `awaits` take an array or a function.
 
 <include>../../tests/core/mutation-options.test.ts#invalidates</include>
 

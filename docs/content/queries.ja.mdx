@@ -6,6 +6,7 @@ title: クエリ
 
 <include meta='title="queries.ts"'>../../examples/todos/queries.ts</include>
 
+- オプションが `fn` だけなら、関数をそのまま渡せます
 - `fn` が受け取る `input` は1つです。複数の値はオブジェクトにまとめます
 - `input` は JSON にできる値にします。プロパティの順序は問いません
 - `fn` は失敗したら必ず reject させます。`undefined` は失敗として扱われるので、データがないときは `null` を返します
@@ -37,7 +38,7 @@ title: クエリ
 
 ## 複数のエントリを読む [#read-several-entries]
 
-`useQueries` は並列に取得します。1つのコンポーネントで `useQuery` を何度か呼ぶと、1つずつ順に取得します。
+`useQueries` は並列に取得します。1つのコンポーネントで `useQuery` を何度か呼ぶと、1つずつ順に取得します。親と子のコンポーネントでそれぞれ呼んだときも同じです。兄弟のコンポーネントに分けると、並列に取得します。
 
 <include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#todo-labels-page</include>
 

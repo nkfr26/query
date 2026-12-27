@@ -6,11 +6,13 @@ title: ミューテーション
 
 <include meta='title="mutations.ts"'>../../examples/todos/mutations.ts</include>
 
+オプションが `fn` だけなら、関数をそのまま渡せます。
+
 成功すると、すべてのエントリを invalidate します。画面に表示中か取得中のエントリはすぐに再取得し、ほかのエントリは次に表示されるときに再取得します。`staleTime: Infinity` で定義したクエリは対象になりません。
 
 ## ミューテーションを呼ぶ [#call-a-mutation]
 
-`mutate` は Action の中で呼びます。Action は `useTransition` の `startTransition` に渡す関数です。再取得した結果がまとめて画面に出て、それまで `isPending` が `true` になります。次の例は続けて押せるように、`isPending` を使いません。
+`mutate` は Action の中で呼びます。Action は `useTransition` の `startTransition` に渡す関数です。再取得した結果がまとめて画面に出て、それまで `isPending` が `true` になります。長いアップロードの間など、実行中の Action がすべて終わるまでは、ほかの再取得の結果も画面に出ません。次の例は続けて押せるように、`isPending` を使いません。
 
 <include meta='title="toggle-todo-button.tsx"'>../../examples/todos/toggle-todo-button.tsx</include>
 
@@ -30,7 +32,7 @@ title: ミューテーション
 | `invalidates` | invalidate する対象を選ぶ                        | すべて             |
 | `awaits`      | ミューテーションが待つ再取得を選ぶ               | 始めた再取得すべて |
 
-`updates` で書いたエントリと消したエントリは再取得されません。`invalidates` と `awaits` には配列か関数を渡します。
+`updates` で書いたエントリと消したエントリは再取得されません。`updates` は同期関数にします。`await` の後で書いたエントリは再取得されます。`invalidates` と `awaits` には配列か関数を渡します。
 
 <include>../../tests/core/mutation-options.test.ts#invalidates</include>
 

@@ -7,6 +7,7 @@ title: Coming from TanStack Query
 | `useSuspenseQuery`, `useSuspenseQueries` | `useQuery`, `useQueries` |
 | `useSuspenseInfiniteQuery` | `infinite` and `useQuery` |
 | `isFetching` | `useIsFetching(entry)` |
+| `isFetchingNextPage` | `isPending` of `useTransition` |
 | `error` of a query | Error Boundary, `queries.onError` |
 | `enabled`, `skipToken` | Conditional rendering |
 | `select`, `combine` | Derive values during render |
@@ -15,16 +16,22 @@ title: Coming from TanStack Query
 | `refetch`, `refetchQueries`, `resetQueries`, `invalidateQueries` | `client.invalidate` |
 | `fetchQuery` | `client.query(entry)` |
 | `prefetchQuery` | `client.query(entry).catch(noop)` |
+| `usePrefetchQuery` | `client.query(entry)` in a loader |
 | `ensureQueryData` | `client.query({ ...entry, staleTime: Infinity })` |
+| `refetchInterval` | `client.invalidate(entry)` in a timer |
+| `exact` | Not needed. Pass a [namespace, a definition, or an entry](/queries#scopes) |
 | `getQueryData`, `getQueriesData` | `client.get` |
 | `setQueryData`, `setQueriesData` | `client.set` |
 | `removeQueries` | `client.remove(entry)` |
+| `gcTime` of a component | `gcTime` of the definition |
 | `useQueryErrorResetBoundary` | `client.invalidate()` in `onReset` |
 | `dehydrate`, `HydrationBoundary` | `injectQueryData`, `receiveQueryData` |
 | `mutateAsync` | `mutate` |
 | `isPending`, `data`, `error`, `reset` of a mutation | `useTransition`, `useActionState` |
 | `onSuccess` with `invalidateQueries` | The default. Narrow it with `invalidates` |
 | `onMutate` with a rollback in `onError` | `optimistic` |
+| `cancelQueries` before an optimistic update | Not needed with `optimistic` |
+| `useMutationState` for optimistic values | `data` of `useQuery`. It includes them |
 | `retry` | Retries of the HTTP client |
 | `scope`, which runs mutations in order | `pLimit(1)` around `fn` |
 
@@ -33,4 +40,13 @@ These are not supported yet:
 - Queries that show data as it streams (`streamedQuery`)
 - Pausing while offline (`networkMode`) and saving the cache (`persistQueryClient`)
 - Infinite lists that load in both directions (`fetchPreviousPage`) or drop pages (`maxPages`)
+- Turning off structural sharing (`structuralSharing: false`) and changing how keys are compared (`queryKeyHashFn`)
 - Developer tools that show the cache (`ReactQueryDevtools`)
+
+## What works differently
+
+- `useQuery` suspends, so `data` is never `undefined`
+- A successful mutation invalidates every entry by default
+- TanStack Query retries a failed fetch three times by default, but this library does not retry
+- `fn` takes `input` first and the context second
+- `getNextPageParam` takes one object, as in `({ lastPage }) => lastPage.nextCursor`

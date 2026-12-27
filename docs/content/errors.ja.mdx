@@ -42,3 +42,5 @@ type MutationResult<T, E> =
 ## コールバックの中のエラー [#errors-in-your-callbacks]
 
 `onError`、`optimistic`、`updates`、`invalidates`、`awaits` が throw すると、ライブラリはエラーを `reportError` で報告し、既定の動作をします。
+
+Node.js には `reportError` がないので、ライブラリは `process` の `uncaughtException` イベントで報告します。アプリがこのイベントを監視していなければ、何も表示されません。
