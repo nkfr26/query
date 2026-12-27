@@ -6,7 +6,7 @@ title: はじめに
   このライブラリはまだ実験的なものです。今後のリリースで API が変わることがあります。
 </Callout>
 
-@nkfr26/query は [Async React](https://github.com/reactwg/async-react) のためのデータ取得ライブラリです。クエリの読み込み中の表示は Suspense に書き、ミューテーションは Action の中で呼びます。React 19.3 以降に対応しています。React Compiler は使っても使わなくても構いません。
+@nkfr26/query は [Async React](https://github.com/reactwg/async-react) のためのデータ取得ライブラリです。クエリの読み込み中の表示は Suspense に書き、ミューテーションは Action の中で呼びます。React 19.3 以降に対応しています。
 
 - `useQuery` は suspend するので、`data` が欠けることはありません
 - キャッシュを読み書きするときは、文字列のキーではなく定義を渡します

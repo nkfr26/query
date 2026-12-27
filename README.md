@@ -1,4 +1,4 @@
-# @nkfr26/query
+# <img src="docs/public/favicon.svg" alt="" width="32" align="absmiddle"> @nkfr26/query
 
 > [!WARNING]
 > @nkfr26/query is experimental. Its API may change in any release.
