@@ -31,32 +31,26 @@ next page is appended; a failure keeps the pages and notifies `queries.onError`.
 `fetchNextPage()` that finds a fetch running waits on it, and after a refetch that succeeded, or a
 fetch that an invalidate replaced and that then succeeded, it goes on to the next page.
 
-The laws, from SPEC.md, "無限スクロールのクエリ":
+The laws:
 
 - Pages. For every sequence, the pages are those that the latest successful refetch fetched, from
   `initialPageParam` with each next param from `getNextPageParam`, as many as were loaded or until
-  `getNextPageParam` gives `null` or `undefined`, followed by each next page fetched since ("再取得す
-  るときは1ページ目から順に取り、各ページで getNextPageParam を計算し直す"; F1).
+  `getNextPageParam` gives `null` or `undefined`, followed by each next page fetched since (F1).
 - Fetches. For every `fetchNextPage()`, `fn` is asked for exactly the pages the sequence and the
   waiters say: nothing when there is no next page, nothing more while a next page loads, a refetch
   first when the entry is idle and invalidated (F1), the next page after a running or replaced
   refetch succeeds, and nothing after a failed refetch; the promise resolves when the last of those
-  fetches ends ("取得中に fetchNextPage() を呼ぶと…"; "次のページの取得中に invalidate すると…";
-  F1; F2 "失敗した再取得を繰り返さない").
+  fetches ends (F1).
 - Failures. For every failed fetch, a page `fn` returned as `undefined` included, the pages stay,
   `queries.onError` receives the thrown error (or an `Error` for `undefined`) with `hasData: true`,
-  and no promise rejects ("今のページを返し、queries.onError に知らせる"; "fetchNextPage() の
-  promise も reject しない").
+  and no promise rejects.
 - `hasNextPage`. For every state, `hasNextPage` is whether `getNextPageParam` of the last page is
-  neither `null` nor `undefined`, also in a component that reads only `hasNextPage` ("hasNextPage は
-  false になり、fetchNextPage() は何も取得しない").
+  neither `null` nor `undefined`, also in a component that reads only `hasNextPage`.
 - Results. For every list of infinite entries in one `useQueries`, each result is a plain object
   with no getters whose own enumerable properties are exactly `data`, `confirmed`, `fetchNextPage`,
   and `hasNextPage` and shows its own entry's pages, and its `fetchNextPage` fetches its own entry's
   next page, stays the same function while the entry stays in the list on the same client, and
-  changes when the client changes ("useQuery は { data, confirmed } (無限スクロールでは
-  fetchNextPage と hasNextPage も) を普通のオブジェクトとして返し"; "useQuery の結果に error は含め
-  ない"; "React Compiler": "fetchNextPage はエントリとクライアントが変わるまで…同じになる").
+  changes when the client changes.
 
 How the oracle knows: the model steps the sequence, the pages, and the waiters through each action
 and predicts what a component shows, which failures `queries.onError` received, and which promises
@@ -1130,7 +1124,7 @@ oracleProperty({
     statement:
       "For every sequence, the pages a component shows are those the latest successful refetch fetched, from initialPageParam with each next param from getNextPageParam, as many as were loaded or until getNextPageParam gives null or undefined, followed by each next page fetched since; pageParams holds each page's param.",
     authority:
-      'SPEC.md, "無限スクロールのクエリ": "データの形は { pages, pageParams } にする。再取得するときは1ページ目から順に取り、各ページで getNextPageParam を計算し直す".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: one entry holds { pages, pageParams }, and a refetch asks for the pages in order from the first, because pages in separate entries would repeat or skip items after a refetch.",
     limits: "Page params are page numbers; at most four pages.",
   },
   histories: historiesFor(),
@@ -1171,7 +1165,7 @@ oracleProperty({
     statement:
       "For every fetchNextPage(), fn is asked for nothing when there is no next page, nothing more while a next page loads, a refetch from initialPageParam first when the entry is idle and invalidated (F1), the next page after a running or replaced refetch succeeds, and nothing after a failed refetch; each promise resolves when the last of those fetches ends.",
     authority:
-      'SPEC.md, "無限スクロールのクエリ": "取得中に fetchNextPage() を呼ぶと、その取得が終わってから次のページを取る…実行中の取得が次のページの取得なら、それを待つだけ" and "次のページの取得中に invalidate すると、中断して1ページ目から再取得し、続けて次のページを取る。fetchNextPage() の promise は、次のページが届いた時点で解決する".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: fetchNextPage() during a next-page fetch only waits, so repeated clicks load one page. During a refetch it waits and then loads the next page. Ending the refetch would keep pages from before the invalidate, and loading no page would ignore the click.",
     limits: "One component calls fetchNextPage().",
   },
   histories: historiesFor(),
@@ -1209,7 +1203,7 @@ oracleProperty({
     statement:
       "For every failed fetch, a page that fn returned as undefined included, the pages stay, queries.onError receives the thrown error (or an Error for undefined) with hasData: true, and no fetchNextPage() or invalidate promise rejects.",
     authority:
-      'SPEC.md, "無限スクロールのクエリ": "次のページの取得に失敗しても…今のページを返し、queries.onError に知らせる" and "fetchNextPage() の promise も reject しない"; "取得": "fn が undefined を返したら、失敗として扱う".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-14: when a page fails, the loaded pages stay and queries.onError receives the error. No promise rejects, because a rejection inside a transition replaces the screen with the Error Boundary.",
     limits: "The first page always loads, so a failure never reaches an Error Boundary here.",
   },
   histories: historiesFor(),
@@ -1247,7 +1241,7 @@ oracleProperty({
     statement:
       "For every state, hasNextPage is whether getNextPageParam of the last page is neither null nor undefined, also in a component that reads only hasNextPage.",
     authority:
-      'SPEC.md, "無限スクロールのクエリ": "getNextPageParam が undefined か null を返すと、次のページはないとみなす。TanStack と同じく、hasNextPage は false になり、fetchNextPage() は何も取得しない".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: undefined or null from getNextPageParam means that there is no next page.",
     limits: "Page params are page numbers; at most four pages.",
   },
   histories: historiesFor(),
@@ -1724,7 +1718,7 @@ oracleProperty({
     statement:
       "For every list of infinite entries that a component passes to useQueries, each result is a plain object with no getters whose own enumerable properties are exactly data, confirmed, fetchNextPage, and hasNextPage and shows the pages of its own entry, its fetchNextPage() fetches the next page of its own entry, and fetchNextPage stays the same function in each step that keeps its entry in the list on the same client and changes when the client changes.",
     authority:
-      'SPEC.md, "クエリのエラー": "useQuery の結果に error は含めない"; "再描画を減らす仕組み": "useQuery は { data, confirmed } (無限スクロールでは fetchNextPage と hasNextPage も) を普通のオブジェクトとして返し、getter によるプロパティ追跡は持たない"; "無限スクロールのクエリ": "フックとクライアントのメソッドは、useQuery、client.query、useQueries を普通のクエリと共通にする"; "React Compiler": "fetchNextPage と…は、同じ関数を返し続ける。fetchNextPage はエントリとクライアントが変わるまで…同じになる".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-17: useQuery and useQueries also read infinite entries, and add fetchNextPage and hasNextPage to the result. The result is a new plain object on each render, because React Compiler reuses a memoized result when the object is the same. fetchNextPage stays the same function until the entry or the client changes.",
     limits:
       "Three pages per entry, each answered at once; an entry that leaves the list keeps its pages in the cache.",
   },

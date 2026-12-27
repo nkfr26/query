@@ -51,6 +51,10 @@ describe("client method types", () => {
 
       // @ts-expect-error get takes a definition or an entry, not a namespace
       client.get(todoQueries);
+      // @ts-expect-error set takes a definition or an entry, not a namespace
+      client.set(todoQueries, fetchTodo(1));
+      // @ts-expect-error a scope is a definition, not a string key
+      await client.invalidate("todos");
       // @ts-expect-error a definition takes an updater, not a value
       client.set(todoQueries.detail, fetchTodo(1));
       // @ts-expect-error query takes an entry, not a definition

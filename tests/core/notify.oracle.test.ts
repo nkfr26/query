@@ -18,12 +18,12 @@ When the microtask runs, it closes the batch and delivers its entries in order. 
 made while `deliver` runs happens after the turn's batch was closed, so it opens the next batch
 for a later microtask.
 
-The laws, from SPEC.md ("設計判断" > "実装の前提") and CONCURRENT_STORES.md:
+The laws:
 
-- Batches. For every sequence of synchronous notifications, `deliver` is not called during the
-  turn; a later microtask calls it once for each notified record, in first-notified order, with
-  `urgent` true when any notification for that record in the turn was urgent. A notification made
-  while `deliver` runs is delivered in a later microtask, after the batch being delivered.
+- Batches. For every sequence of synchronous notifications, `deliver` is not called during the turn;
+  a later microtask calls it once for each notified record, in first-notified order, with `urgent`
+  true when any notification for that record in the turn was urgent. A notification made while
+  `deliver` runs is delivered in a later microtask, after the batch being delivered.
 
 How the oracle knows: the model folds each turn's notifications into the batch the law predicts
 and joins the turns in order. The driver calls `createNotifier`, records that nothing was
@@ -271,7 +271,7 @@ oracleProperty({
     statement:
       "For every sequence of synchronous notifications, deliver is not called during the turn; a later microtask calls it once for each notified record, in first-notified order, with urgent true when any notification for that record in the turn was urgent. A notification made while deliver runs is delivered in a later microtask, after the batch being delivered.",
     authority:
-      'SPEC.md, "設計判断" > "実装の前提": "キャッシュの変更は microtask でまとめて届ける", and "キャッシュの変更の届け方": "消したエントリへ clear() と同じ microtask の間に書いた値も、消したことと一緒に transition の外で届く"; CONCURRENT_STORES.md: "同じ microtask 内の複数回の通知は通知先ごとに 1 回にまとまり、1 回でも urgent: true が含まれれば urgent: true で届く".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-18: cache changes of one turn are delivered together in a microtask. One urgent notification makes the delivery of its record urgent, so a write in the same turn as clear() is delivered with it.",
     limits:
       "Records are numbers 0 to 4, a turn holds 1 to 8 notifications, and at most 4 turns run. A later turn is notified while the first record of the previous batch is delivered; notifications made while another record of a batch is delivered are not varied.",
   },

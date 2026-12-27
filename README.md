@@ -21,7 +21,7 @@ vp run docs:dev
 
 It opens at `http://localhost:5173`, and the Japanese pages are under `/ja`.
 
-[`examples/todos`](examples/todos) is a small app that uses the library.
+[`examples/todos`](examples/todos) has the code that the documentation shows. The tests import it.
 
 ## Development
 

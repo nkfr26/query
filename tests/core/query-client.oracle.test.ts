@@ -24,37 +24,28 @@ data is stale until new data is written, whatever its age. The fetch: an entry r
 fetch, every caller that needs data waits on it, and `set`, `invalidate`, `remove`, and `clear()`
 end it. Time also drops an entry that no fetch runs for, `gcTime` after its last write or fetch.
 
-The laws, from SPEC.md, "取得", "キャッシュを消す操作", and "オプションを書く場所":
+The laws:
 
 - Fresh data. For every entry with data that is not invalidated, `client.query` returns that data
-  without calling fn while it is younger than the staleTime, and fetches otherwise ("キャッシュに新
-  しいデータがあれば (staleTime 以内)、取得せず、実行中の取得も待たずに返す"; "より具体的な場所が
-  優先する"; "NaN を書くと、0 と書いたものとして扱う").
-- One fetch. For every set of calls that need data while a fetch runs, fn runs once and every
-  caller waits on it; `set`, `invalidate`, `remove`, and `clear()` end the running fetch and abort
-  its signal, and nothing else does ("1つのエントリの取得は同時に1つだけにする"; "実行中の取得を中
-  断するのは、invalidate、set、remove、clear() だけにする").
+  without calling fn while it is younger than the staleTime, and fetches otherwise.
+- One fetch. For every set of calls that need data while a fetch runs, fn runs once and every caller
+  waits on it; `set`, `invalidate`, `remove`, and `clear()` end the running fetch and abort its
+  signal, and nothing else does.
 - Waiting callers. For every caller that waits on a fetch, a `set` gives it the written value, an
   `invalidate` the next fetch's result, `remove` and `clear()` reject it, and a failed fetch, an
-  `undefined` result included, rejects it with the fetch's error, which `queries.onError` also
-  hears once, with whether the entry had data ("待っている側には書いた値を返す"; "待っている側には
-  新しい取得の結果を返す"; "client.query() で待っている側には reject を返す"; "fn が undefined を
-  返したら、失敗として扱う").
+  `undefined` result included, rejects it with the fetch's error, which `queries.onError` also hears
+  once, with whether the entry had data.
 - Invalidate. For every invalidated entry, `client.query` fetches even within staleTime until new
   data is written, also after a failed refetch; a running fetch starts again; and the promise of
-  `client.invalidate` resolves once those fetches end, and never rejects ("invalidate したデータ
-  は、新しいデータが入るまで、staleTime 以内でも古いとみなす"; "reject しない").
-- Data stays. For every sequence of calls, `client.get` returns the data last written by a fetch,
-  by `set` (an updater gets the entry's data, and each entry's input when `set` gets a
-  definition), or by a fetch's `context.client.set` unless `clear()` ran since that fetch started;
-  a failed fetch, an invalidate, and `set(entry, undefined)` keep it (and `set(entry, undefined)` on
-  an absent entry does not create one); `remove` of an entry that no component shows and `clear()`
-  drop it; and on a browser, an entry that no fetch runs for is dropped `gcTime` after its last
-  write or fetch end, the definition's `gcTime` first, at least 1 second, at most what `setTimeout`
-  can wait, never on a server unless the client sets `gcTime` ("ほかの操作は表示中のエントリのデータ
-  を消さない"; "client.set は undefined を入れられない"; "gcTime は、1秒より短く書いても1秒にする";
-  "サーバーでは定義の gcTime を使わず、クライアント全体の値 (既定は Infinity) だけを使う"; "fn の
-  中の context.client.set は取得を始めた時点の lifetime が中断されていれば書かない").
+  `client.invalidate` resolves once those fetches end, and never rejects.
+- Data stays. For every sequence of calls, `client.get` returns the data last written by a fetch, by
+  `set` (an updater gets the entry's data, and each entry's input when `set` gets a definition), or
+  by a fetch's `context.client.set` unless `clear()` ran since that fetch started; a failed fetch,
+  an invalidate, and `set(entry, undefined)` keep it (and `set(entry, undefined)` on an absent entry
+  does not create one); `remove` of an entry that no component shows and `clear()` drop it; and on a
+  browser, an entry that no fetch runs for is dropped `gcTime` after its last write or fetch end,
+  the definition's `gcTime` first, at least 1 second, at most what `setTimeout` can wait, never on a
+  server unless the client sets `gcTime`.
 
 How the oracle knows: the model steps each action through the three parts and the garbage
 collector, and predicts, after the microtasks that follow it, which calls settled and how, how many
@@ -1774,7 +1765,7 @@ oracleProperty({
     statement:
       "For every entry with data that is not invalidated, client.query returns that data without calling fn while the data is younger than the staleTime of the call, else of the definition, else of the client (0 when none is given, NaN as 0), data from a later time than now counting as just written, and fetches otherwise; so staleTime 0 always fetches.",
     authority:
-      'SPEC.md, "取得": "キャッシュに新しいデータがあれば (staleTime 以内)、取得せず、実行中の取得も待たずに返す" and "loader で毎回取得するときは staleTime: 0 を渡す"; "オプションを書く場所": "より具体的な場所が優先する" and "staleTime と gcTime に NaN を書くと、0 と書いたものとして扱う". Data from a later time: decision by nkfr26 (GitHub nkfr26), 2026-12-10: its age is 0, so neither a server clock ahead of the browser\'s nor a clock that went back keeps staleTime 0 from fetching.',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: data within its staleTime is returned without a fetch, and the most specific staleTime applies. NaN counts as 0, so a miscalculated staleTime causes a fetch and does not keep old data. Decision by nkfr26 (GitHub nkfr26), 2026-12-10: data from a later time has age 0, so neither a server clock ahead of the browser's nor a clock that went back keeps staleTime 0 from fetching.",
     limits:
       "Time moves in steps of 0, 1, 999, 1000, 59 999, 60 000, 299 999, 300 000, and 2^31 - 2 ms, and the wall clock goes back by 5 seconds; staleTimes are 0, 1000, 60 000, NaN, and Infinity.",
   },
@@ -1806,7 +1797,7 @@ oracleProperty({
     statement:
       "For every call of client.query that needs data while a fetch of its entry runs, fn is not called again, and the caller waits on that fetch; set, invalidate, remove, and clear() end the running fetch and abort its signal, and nothing else aborts it.",
     authority:
-      'SPEC.md, "取得": "1つのエントリの取得は同時に1つだけにする。取得が必要になったときに実行中の取得があれば、新しく始めずにその結果を待つ" and "実行中の取得を中断するのは、invalidate、set、remove、clear() だけにする".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: an entry has at most one running fetch, because a late response would overwrite a newer one. Only invalidate, set, remove, and clear() end it. Hiding a component does not end it, because React does not tell the library that a component suspended before its mount is gone.",
     limits: "Four entries across three definitions and two namespaces.",
   },
   histories: historiesFor(),
@@ -1847,7 +1838,7 @@ oracleProperty({
     statement:
       "For every caller of client.query that waits on a fetch, the fetch's result settles it; a set of the entry resolves it with the written value unless a synchronous remove drops the entry before client.query resumes (in which case it rejects, C14), an invalidate resolves it with the next fetch's result, remove and clear() reject it, and a failed fetch, an undefined result included, rejects it with the fetch's error, which queries.onError hears once with whether the entry had data (if queries.onError throws, the error is reported to reportError without changing the fetch outcome).",
     authority:
-      'SPEC.md, "取得": "set の前に始まった取得の結果は…待っている側には書いた値を返す", "invalidate は中断してもう一度取得する…待っている側には新しい取得の結果を返す", "失敗したら reject する" and "fn が undefined を返したら、失敗として扱う"; "キャッシュを消す操作": "client.query() で待っている側には reject を返す"; "API の例": queries.onError gets the error and { hasData }.',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: a caller that waits gets the written value after set, the next result after invalidate, and a rejection after remove, clear(), or a failure. An undefined result is a failure, because undefined means no data in the cache. queries.onError receives each failure with hasData.",
     limits: "A removed entry has no component, so remove drops it and the caller is rejected.",
   },
   histories: historiesFor(),
@@ -1888,7 +1879,7 @@ oracleProperty({
     statement:
       "For every invalidated entry in the requested scope (entry, definition, namespace, or all), client.query fetches even within staleTime until new data is written, also after a failed refetch; a running fetch starts again; and the promise of client.invalidate resolves once the fetches it started end, and never rejects.",
     authority:
-      'SPEC.md, "取得": "invalidate したデータは、新しいデータが入るまで、staleTime 以内でも古いとみなす。再取得に失敗しても古いまま" and "client.invalidate() の promise は…再取得が終わった時点で解決する。再取得に失敗しても…reject しない".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: invalidated data stays stale until new data is written, also after a failed refetch. invalidate starts a running fetch again, because the server may have answered it before the change. The promise of invalidate never rejects, because a rejection inside a transition replaces the screen with the Error Boundary.",
     limits:
       "No component shows an entry, so invalidate starts a fetch only for an entry whose fetch runs.",
   },
@@ -1920,7 +1911,7 @@ oracleProperty({
     statement:
       "For every sequence of calls, client.get (by entry or by definition) returns the data last written by a fetch, by set (an updater gets the entry's data and input), or by a fetch's context.client.set unless clear() ran since that fetch started; a failed fetch, an invalidate, set(entry, undefined), and an updater returning undefined keep it (and set(entry, undefined) on an absent entry creates no entry); remove of an entry that no component shows and clear() drop it; and on a browser, an entry that no fetch runs for is dropped gcTime after its last write or fetch end (the definition's gcTime first, NaN as 0, at least 1 second, at most 2^31 - 1 ms, default 5 minutes), never on a server unless the client sets gcTime.",
     authority:
-      'SPEC.md, "キャッシュを消す操作": "ほかの操作は表示中のエントリのデータを消さない…client.set は undefined を入れられない" and "表示していないエントリはすぐに消す"; "オプションを書く場所": "gcTime は、1秒より短く書いても1秒にする", "サーバーでは定義の gcTime を使わず、クライアント全体の値 (既定は Infinity) だけを使う" and the default 5 minutes in a browser; "Suspense 前提": "gcTime は、1秒より短く書いても1秒にする".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: only clear() removes data that a component shows. The cache drops other data gcTime after its last write or fetch. The default in a browser is 5 minutes. The minimum is 1 second, so that a suspended component finds the data it fetched. A server ignores the gcTime of definitions, because its timer would run after the request ends.",
     limits:
       "Only entries that no component shows; values are strings so structural sharing (replaceEqualDeep) and development freezing (freezeInDevelopment) are not exercised here; the garbage collection of data received from the server is in tests/react/ssr-transfer.oracle.test.tsx.",
   },

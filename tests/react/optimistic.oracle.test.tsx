@@ -30,34 +30,25 @@ component that waits in its fallback for data when a mutation starts receives it
 shows again. The cache: the server's values arrive through refetches and `updates`, never through
 an updater.
 
-The laws, from SPEC.md, "楽観的更新", "ミューテーション", and "再描画を減らす仕組み":
+The laws:
 
-- Predicted. For every history, while an Action runs, a component shows as `data` the data it
-  showed when the Action started, or when it first committed during it, with the updaters it
-  received applied in the order their mutations started, skipping an updater that throws, and as
-  `confirmed` that data without them ("useOptimistic で持つ"; "updater が受け取る old は…先に始ま
-  ったミューテーションの updater を重ねた値"; "confirmed には、元のデータが入る"; "その updater を当
-  てずに、ミューテーションを続ける").
+- Predicted. For every history, while an Action runs, a component shows as `data` the data it showed
+  when the Action started, or when it first committed during it, with the updaters it received
+  applied in the order their mutations started, skipping an updater that throws, and as `confirmed`
+  that data without them.
 - Settled. For every history, once no Action runs, a component shows as `data` and `confirmed` the
-  data in the cache, with no updater ("最後に画面に出るのはいつもサーバーの値"; "失敗しても、Action
-  が終わると React が楽観的な値を消す"; "再取得に失敗したエントリは…楽観的な値を当てる前の値に戻る").
+  data in the cache, with no updater.
 - Refetches. For every successful mutation, each entry its `set` points to, except those `updates`
   wrote or removed, is invalidated, and the mutation waits for its refetch, also outside
   `invalidates` and `awaits` and with a definition's `staleTime: Infinity`; a mutation whose
   `optimistic` throws gets no such entry; calls through `useActionState` run one at a time; a
-  mutation whose `toError` throws rejects and reaches the caller's Error Boundary ("optimistic の set が指すエントリは、updates が書
-  いたものと消したものを除いて必ず invalidate し、始めた再取得を待つ"; "optimistic…updater がない
-  ので、対象のエントリを必ず invalidate する扱いもしない"; "useActionState は順番待ちの間 Action を呼
-  ばない"; "toError が throw すると…元のエラーのまま Error Boundary に届ける").
+  mutation whose `toError` throws rejects and reaches the caller's Error Boundary.
 - Reports. For every history, an updater that throws is reported once, when a component first
-  renders it, and an `optimistic` that throws is reported once, when the mutation is called ("同じ
-  updater の報告は1回にする").
+  renders it, and an `optimistic` that throws is reported once, when the mutation is called.
 - Renders. For every history, a component commits a new render only when `data` or `confirmed`
   changes by `Object.is`, when it shows again after its fallback, when it receives an updater that
   leaves its data as it was, when every Action ends after such an updater or a change of its data,
-  or when it renders for a reason of its own ("構造共有の結果が前の data と同じオブジェクト
-  (Object.is) であれば…通知しない"; "Action の実行中に data が変わってから元と同じ中身に戻ったコン
-  ポーネントは、Action が終わるときに描画する").
+  or when it renders for a reason of its own.
 
 How the oracle knows: the model steps the cache, the mutations, the components, and the Action
 through each action, and predicts what each component shows, how many times `fn` was asked for each
@@ -3133,7 +3124,7 @@ oracleProperty({
     statement:
       "For every history, while an Action runs, a component shows as data the data it showed when the Action started, or when it first committed during it, with the updaters it received applied in the order their mutations started, skipping an updater that throws, and as confirmed that data without them.",
     authority:
-      'SPEC.md, "楽観的更新": "楽観的な値は、ミューテーションが終わるまで useQuery の中の useOptimistic で持つ", "updater が受け取る old は、そのエントリのデータに、先に始まったミューテーションの updater を重ねた値になる", "confirmed には、元のデータが入る", "クライアントは updater をエントリごとに持ち、ミューテーションの実行中に表示した useQuery に当てる"; "アプリが渡した関数の例外": "その updater を当てずに、ミューテーションを続ける".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: useOptimistic holds the predictions inside useQuery, each updater receives the value that earlier mutations predict, and confirmed is the value without them. A component that mounts during the mutation applies them too.",
     limits:
       "Time does not pass; components read data and confirmed; no render throws to an Error Boundary but the caller's (no failed fetch without data while mounted, no mutation after escalation, no queued action behind an escalating mutation); a component cleared during an Action does not restart a fetch removed by updates while in its fallback; after clear() while an Action runs, affected components are not checked until the Action ends; after a mutation escalates while an Action runs, no component is checked again.",
   },
@@ -3195,7 +3186,7 @@ oracleProperty({
     statement:
       "For every history, once no Action runs, a component shows as data and confirmed the data in the cache, with no updater.",
     authority:
-      'SPEC.md, "楽観的更新": "楽観的な値は画面にだけ出し、キャッシュには書かない…最後に画面に出るのはいつもサーバーの値になり", "ロールバックの処理は持たない。失敗しても、Action が終わると React が楽観的な値を消す", "再取得に失敗したエントリは、ミューテーションが終わると、楽観的な値を当てる前の値に戻る".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: predictions are never written to the cache, so the last value on the screen is the server's and no rollback is needed. When the refetch of a predicted entry fails, the component shows the value from before the prediction.",
     limits:
       "Time does not pass; components read data and confirmed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; after a mutation escalates while an Action runs, no component is checked again.",
   },
@@ -3266,7 +3257,7 @@ oracleProperty({
     statement:
       "For every successful mutation, each entry its set points to, except those updates wrote or removed, is invalidated, and the mutation waits for its refetch, also outside invalidates and awaits and with a definition's staleTime: Infinity; a mutation whose optimistic throws gets no such entry; calls through useActionState run one at a time; a mutation whose toError throws rejects and reaches the caller's Error Boundary.",
     authority:
-      'SPEC.md, "楽観的更新": "optimistic の set が指すエントリは、updates が書いたものと消したものを除いて必ず invalidate し、始めた再取得を待つ。invalidates や awaits の範囲から外れていても、定義に staleTime: Infinity を書いていても同じ"; "アプリが渡した関数の例外": "optimistic…updater がないので、対象のエントリを必ず invalidate する扱いもしない"; "ミューテーション": "useActionState は順番待ちの間 Action を呼ばない"; "ミューテーションのエラー": "toError が throw すると、ライブラリはエスカレートとして扱い、元のエラーのまま Error Boundary に届ける", "あわせて promise も元のエラーで reject する".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: a predicted entry is always invalidated and awaited, whatever invalidates and awaits say, because the screen would otherwise return to the old value after a successful mutation. Entries that updates wrote or removed need no refetch. When toError throws, the hook throws the error during render, because React does not pass errors of event handlers to the Error Boundary.",
     limits:
       "No failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; fetches are counted per entry, except while an Action runs for an entry that a component shows whose renders React decides after clear(); after a mutation escalates while an Action runs, only the mutations' promises right after it and the caller once every mutation has settled are checked; a mutation's promise is seen settled or pending after each action.",
   },
@@ -3329,7 +3320,7 @@ oracleProperty({
     statement:
       "For every history, an updater that throws is reported once, when a component first renders it, and an optimistic that throws is reported once, when the mutation is called.",
     authority:
-      'SPEC.md, "アプリが渡した関数の例外": "optimistic の updater は描画の中で呼ばれる…同じ updater の報告は1回にする", "ほかにアプリが渡した関数が throw した場合は…エラーは reportError で報告する".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: when a function of the app throws, reportError receives the error. An updater runs on each render, so its error is reported only the first time.",
     limits:
       "No failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; reports are not checked after any clear(), or after a mutation escalates while an Action runs.",
   },
@@ -3369,7 +3360,7 @@ oracleProperty({
     statement:
       "For every history, a useQuery/useQueries component commits a new render only when data or confirmed changes by Object.is, when it shows again after its fallback, when it receives an updater that leaves its data as it was, when every Action ends after such an updater or a change of its data, or when it renders for a reason of its own.",
     authority:
-      'SPEC.md, "再描画を減らす仕組み": "構造共有の結果が前の data と同じオブジェクト (Object.is) であれば、クライアントは useQuery と useQueries の購読者へ通知しない", "React は Action が止めた更新を Action の終わりにまとめて当てるので、Action の実行中に data が変わってから元と同じ中身に戻ったコンポーネントは、Action が終わるときに描画する"; "楽観的更新": "楽観的な値は、ミューテーションが終わるまで useQuery の中の useOptimistic で持つ".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-18: equal data notifies nobody. React applies the updates that an Action held when it ends, so a component whose data changed and changed back renders then.",
     limits:
       "Renders are observed through commits, so a render React discards without committing is not observed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; after clear() while an Action runs, affected components are not checked until the Action ends; after a mutation escalates while an Action runs, no component is checked again.",
   },

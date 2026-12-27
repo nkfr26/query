@@ -36,29 +36,24 @@ await, which can write another entry; a commit happens only when every entry has
 without showing the Suspense fallback, and right after the commit the component catches up with the
 cache.
 
-The laws, from SPEC.md, "データを読む", "取得", "キャッシュの変更の届け方", and "再描画を減らす仕組み":
+The laws:
 
 - Shown. For every history, the Suspense fallback never commits, every commit shows data for each
   entry that the entry held since it last had no data before commit, and the last commit shows what
-  the cache holds ("描画された時点で data は必ずある"; "transition の待機中にデータが消えたエントリ
-  がある場合は…コミットせず描画し直して再取得を待つ"; "最初の描画からマウントまでの間にキャッシュが変わ
-  った場合も、マウントしたときに同じ規則で届けて取りこぼさない").
+  the cache holds.
 - Fetches. For every history, `fn` is asked for an entry exactly when a render reaches it without
-  data and without a running fetch ("取得が必要になったときに実行中の取得があれば、新しく始めずにその
-  結果を待つ").
+  data and without a running fetch.
 - Warnings. For every history, React logs no warning while it renders the component, waits, and
   renders it again. React's development build warns "A component was suspended by an uncached
   promise" when a `use` call in the repeated render gets another promise than its position got
   before, which happens when the entry's fetch ended in the wait and the render now has data.
 - Promise. For every `useQuery` or `useQueries` component that commits with fetched data (after
-  suspending on initial mount, after suspending again on `clear()`, or after a prior `client.query()`
-  fetch), the committed fiber's `use()` thenable is that fetch's fulfilled promise (preserving the
-  suspended wait duration when it suspended, and committing without a fallback when prefetched),
-  with `displayName` set to the entry's query key when `NODE_ENV !== "production"` and omitted when
-  `NODE_ENV === "production"`; data written only by `set()` commits with a fulfilled unnamed
-  thenable and no fallback ("データがすでにある描画でも毎回 `use()` を呼び、取得で得たデータにはその
-  取得の promise (`status: "fulfilled"`) を渡す"; "開発中 (`process.env.NODE_ENV !== "production"`)
-  は、取得の promise にクエリのキーを `displayName` として付ける。本番では付けない").
+  suspending on initial mount, after suspending again on `clear()`, or after a prior
+  `client.query()` fetch), the committed fiber's `use()` thenable is that fetch's fulfilled promise
+  (preserving the suspended wait duration when it suspended, and committing without a fallback when
+  prefetched), with `displayName` set to the entry's query key when `NODE_ENV !== "production"` and
+  omitted when `NODE_ENV === "production"`; data written only by `set()` commits with a fulfilled
+  unnamed thenable and no fallback.
 
 How the oracle knows: the model steps the cache through the first render, the changes during the
 wait, and the answers after it, and collects the values each entry held since it last had no data
@@ -980,7 +975,7 @@ oracleProperty({
     statement:
       "For every component or sibling group that mounts in a transition, the Suspense fallback never commits, every commit shows data for each entry that the entry held since React last saw it without data before commit, never a result without data or deleted pre-wait data, whatever the cache did while React waited to render it again; and its last commit shows what the cache holds.",
     authority:
-      'SPEC.md, "データを読む": "useQuery は Suspense 前提で、データがない間は suspend する。描画された時点で data は必ずある"; "キャッシュの変更の届け方": "transition の待機中にデータが消えたエントリがある場合は、消えたデータをコミットせず描画し直して再取得を待つ", "値の変更ではなくデータの有無だけを見る".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-16: a rendered component always has data. When the cache loses data while a transition waits, React does not commit the render and waits for a refetch. A commit would show the deleted data and then the fallback.",
     limits:
       "When an entry kept data throughout the wait (or lost and regained data before React checked again), which of those values an intermediate commit shows is not checked: a commit may show the component's state before catching up. fn always answers with data; after the wait only the answers change the cache; one wait, of up to four changes; one definition with two entries.",
   },
@@ -1066,7 +1061,7 @@ oracleProperty({
     statement:
       "For every component or sibling group that mounts in a transition, fn is asked for an entry exactly when a render reaches it without data and without a running fetch, also when React renders the component again after the cache lost the data, and also when another entry's fn removed it as the render started that fetch.",
     authority:
-      'SPEC.md, "取得": "1つのエントリの取得は同時に1つだけにする。取得が必要になったときに実行中の取得があれば、新しく始めずにその結果を待つ".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: an entry has at most one running fetch, and a render that needs data waits on it.",
     limits:
       "fn always answers with data; after the wait only the answers change the cache; one wait, of up to four changes; one definition with two entries.",
   },
@@ -1447,7 +1442,7 @@ oracleProperty({
     statement:
       'For every useQuery or useQueries component that commits with fetched data (after suspending on initial mount, after suspending again on clear(), or after a prior client.query() fetch), the committed fiber\'s use() thenable is that fetch\'s fulfilled promise (preserving the suspended wait duration when it suspended, and committing without a fallback when prefetched), with displayName set to the entry\'s query key when NODE_ENV !== "production" and omitted when NODE_ENV === "production"; data written only by set() commits with a fulfilled unnamed thenable and no fallback.',
     authority:
-      'SPEC.md, "実装の前提": "データがすでにある描画でも毎回 use() を呼び、取得で得たデータにはその取得の promise (status: \\"fulfilled\\") を渡す", "開発中 (process.env.NODE_ENV !== \\"production\\") は、取得の promise にクエリのキーを displayName として付ける。本番では付けない".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-21: every render passes the promise of the fetch to use(), also when the data is there, so that React DevTools shows what the component waited for. The promise carries the query key as displayName in development only.",
     limits:
       "Observed via React's development fiber _debugThenableState and _debugInfo while toggling process.env.NODE_ENV; single entry with useQuery and two entries with useQueries.",
   },

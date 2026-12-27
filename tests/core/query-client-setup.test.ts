@@ -4,7 +4,7 @@ import { makeQueryClient } from "../../examples/todos/api.ts";
 import { toasts } from "../../examples/todos/toast.ts";
 import { defineQueries } from "../../src/index.ts";
 
-describe("the client setup example in SPEC.md", () => {
+describe("the client setup example", () => {
   it("shows a toast only when a refetch of cached data fails", async () => {
     const todoQueries = defineQueries("toast-todos", {
       list: (filters: string) => {

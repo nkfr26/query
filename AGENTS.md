@@ -64,14 +64,20 @@ This repository tests its design with `@tanstack/oracles`. An oracle captures th
 
 ### Repository-specific oracle notes
 
-- **Lint and typecheck.** Run `vp lint` and `vp check`, or `tsc --noEmit -p .`. `@tanstack/eslint-plugin-oracles` does not run here because this repository lints with Oxlint and uses TypeScript 7, which `typescript-eslint` does not support. Disable a lint rule only when React or a vendor forces the behavior, and give the reason in a comment.
-- **React oracle files.** `vp test` runs oracle files across every matching project, including React Compiler. Record render observations in `useLayoutEffect`, not during render. Start every file in `tests/react/` with `// @vitest-environment happy-dom` so the gap check runs it in a DOM environment.
-- **Gap check config and `--no-store`.** `oracle-gaps` does not accept `test.projects` in `vite.config.ts`, so use `vitest.oracle.config.ts`. Pass `--no-store`. With the evidence store enabled, a run after an oracle file changes can find no owned code and report every mutant as unreached.
+- **Gap check.** Run `vp run oracle:gaps --source src/<path>.ts --seed <n>`. The script passes `vitest.oracle.config.ts`, because `oracle-gaps` refuses a config that defines `test.projects`.
+- **Lint and typecheck.** `vp check` does both. `@tanstack/eslint-plugin-oracles` cannot run here, because `typescript-eslint` does not support TypeScript 7. Disable a lint rule only when TypeScript, React, or a vendor forces the code, and give the reason in a comment.
+- **React oracle files.** Start every `tests/react/*.oracle.test.tsx` file with `// @vitest-environment happy-dom`, because the gap check runs in Node by default. Record render observations in `useLayoutEffect`, not during render, because `vp test` also runs these files through React Compiler.
 
-## Formal verification
+## Where the design lives
 
-The `tests/tla/*.tla.ts` files model-check cache lifecycle, hydration, fetching notifications, infinite pagination, optimistic updates, and HTML stream scanning with `tla`.
+- **Usage.** `docs/content/`. Each page is in English (`<page>.mdx`) and Japanese (`<page>.ja.mdx`), so change both. Code blocks come from `examples/` and `tests/` through `<include>`, and a missing region fails the docs build. Run `vp run docs:build` after you change a page or an included file.
+- **Behavior.** The laws in the oracles. Each law's `authority` gives the reason. Add the history of a bug to the oracle that owns the code.
+- **Order of concurrent steps.** The models in `tests/tla/`. Run them with `vp run tla`, or `vp run tla <file>` for one. Only the `direct-*` models import `src/`. The others are written by hand and still pass when `src/` changes, so update them when you change the cache lifecycle, hydration, fetching notifications, infinite pagination, optimistic updates, or SSR transfer.
 
-- **Running models.** Run `vp run tla` to check every model, or pass one or more file paths such as `vp run tla tests/tla/fetching-delivery.tla.ts`.
-- **Keeping models current.** Update the matching model in `tests/tla/` and run `vp run tla` alongside `oracle-gaps` whenever you change one of those subsystems.
-- **Bug fixes.** Add a constructed history in the owning `tests/**/*.oracle.test.{ts,tsx}` file, confirm it fails before the fix and passes after, and run `oracle-gaps`. Do not add standalone `*.property.test.*` files for bug fixes.
+## Naming
+
+- **Public names.** Use TanStack Query's name for the same concept, such as `staleTime`, `signal`, and `pageParam`. Leave out `Query`, `Mutation`, and `Data` where the caller already shows them: `client.set`, not `setQueryData`, and `fn`, not `queryFn`. Use `input`, not `variables`, because it is one value.
+- **Cache targets.** Name a parameter `scope` if it takes any tier, `definition` if it takes a definition, and `entry` if it takes one entry.
+- **Callback arguments.** Pass the main value first and the rest in one last object: `(input, { signal })`. Without a main value, pass one object: `({ input, data })`.
+- **Options.** Give an option the same name on the client, the definition, and the entry.
+- **Internal names.** Take the name from code that does the same job in TanStack Query, then fate or React. End the name of a property that is not public with `_`, because the build shortens only those (`mangleProps` in `vite.config.ts`). Keep SSR payload fields short, because nothing shortens them.

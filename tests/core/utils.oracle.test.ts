@@ -27,7 +27,7 @@ subtree is unchanged and returning `b` otherwise. Development freezing freezes p
 dense arrays recursively up to depth 500 when `NODE_ENV !== "production"`, stopping at values that
 are already frozen.
 
-The laws, from SPEC.md ("設計判断", "再描画を減らす仕組み", and "キャッシュの書き換え"):
+The laws:
 
 - Key. For every namespace, definition name, and input, two entries address the same cache slot if
   and only if they share namespace, definition name, and canonicalized input (object keys sorted,
@@ -38,12 +38,12 @@ The laws, from SPEC.md ("設計判断", "再描画を減らす仕組み", and "�
 - Sharing. For every pair of values `(a, b)`, writing `a` then `b` yields a value equal to `b`
   (`Object.is` at leaves, matching prototypes, own keys, and non-plain values), reuses every
   unchanged plain-object or dense-array subtree of `a` at depth 0..500, never reuses non-plain
-  values, sparse arrays, mismatched prototypes, or subtrees deeper than 500, mutates neither
-  input's contents, and is idempotent when `b` is written again.
+  values, sparse arrays, mismatched prototypes, or subtrees deeper than 500, mutates neither input's
+  contents, and is idempotent when `b` is written again.
 - Freeze. For every value and `NODE_ENV`, writing to the cache freezes plain objects and dense
   arrays up to depth 500 when `NODE_ENV !== "production"`, leaves `Date`, sparse arrays, already-
-  frozen subtrees' unfrozen children, and depth > 500 unfrozen, and freezes nothing when
-  `NODE_ENV === "production"`.
+  frozen subtrees' unfrozen children, and depth > 500 unfrozen, and freezes nothing when `NODE_ENV
+  === "production"`.
 
 How the oracle knows: each law builds values from a pure descriptor AST (`ValueSpec`), computes the
 expected key equality, scope match, sharing/reuse tree, or frozen-path map directly from the
@@ -431,7 +431,7 @@ oracleProperty({
     statement:
       "For every pair of entries, they share a cache slot if and only if they have the same namespace, definition name, and canonicalized input (plain-object keys sorted at every depth, undefined input and undefined object properties omitted).",
     authority:
-      'SPEC.md, "設計判断": "input の構造が等しければ、プロパティの順序が違っても同じエントリとみなす…普通のオブジェクトはキーを並べ替えたうえで JSON.stringify した文字列で比べる".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: entries with equal input are the same entry, whatever the order of its properties. The key is a JSON string, because the server and the browser must make the same one.",
     limits:
       "Inputs cover JSON primitives, undefined, arrays, plain and null-prototype objects, and Date.",
   },
@@ -673,7 +673,7 @@ oracleProperty({
     statement:
       "For every entry, definition, or namespace scope, client.invalidate(scope) invalidates a cached entry if and only if the entry belongs to that scope.",
     authority:
-      'SPEC.md, "設計判断": "キャッシュを指すものをスコープと呼び、スコープには3つの階層がある" (namespace, definition, entry).',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: a scope is a namespace, a definition, or an entry, and matches every entry under it.",
     limits: "Two namespaces, two definitions per namespace, and two numeric inputs.",
   },
   histories: {
@@ -1277,7 +1277,7 @@ oracleProperty({
     statement:
       "For every pair of values (a, b), setting a then b stores a value equal to b (Object.is at leaves and matching prototypes), short-circuits without walking properties when b is Object.is-equal to a, reuses every unchanged plain object and dense array from a at depths 0..500, never reuses Date, sparse arrays, mismatched prototypes, or subtrees past depth 500, and is idempotent on a repeated write.",
     authority:
-      'SPEC.md, "再描画を減らす仕組み": "構造共有は常に有効にする…再取得の結果のうち中身が変わっていない部分は、前のオブジェクトを使い回す", "使い回せるのは普通のオブジェクトと配列だけ。Date などは毎回新しいオブジェクトになる", "入れ子が 500 段より深い部分は比べずに、新しいデータをそのまま使う".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: unchanged parts of new data keep their objects, so a refetch with equal data renders nothing. Only plain objects and arrays are compared, to a depth of 500, because deeper recursion can overflow the stack.",
     limits:
       "Values are composed of primitives (including -0 and NaN), Date, dense and sparse arrays, plain and null-prototype objects, and deep arrays up to depth 2000.",
   },
@@ -1758,7 +1758,7 @@ oracleProperty({
     statement:
       "For every cached write, plain objects and dense arrays up to depth 500 are frozen when NODE_ENV !== 'production', already-frozen containers are not walked, non-plain objects and sparse arrays are not frozen, and nothing is frozen when NODE_ENV === 'production'.",
     authority:
-      'SPEC.md, "キャッシュの書き換え": "開発中はキャッシュに入るデータを凍結する (Object.freeze)", "普通のオブジェクトと配列を、中までたどって凍結する。Date などのほかのオブジェクトは凍結しない", "すでに凍結したオブジェクトはたどらない", "入れ子が 500 段より深い部分は凍結しない", "本番では凍結しない".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: in development the cache freezes plain objects and arrays, because structural sharing, notifications, and the comparison with confirmed fail when an app mutates data. Other objects are not frozen, because a class may change its own fields. The depth limit is 500, as in structural sharing.",
     limits: "Freezing is checked via client.set while toggling process.env.NODE_ENV.",
   },
   histories: {

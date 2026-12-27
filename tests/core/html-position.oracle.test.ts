@@ -26,19 +26,19 @@ HTML tokenizer tracks tags, attributes, comments, bogus comments, raw-text end-t
 `<template>` depth and `<svg>`/`<math>` foreign namespaces together with their HTML integration
 points (`svg`: `title`, `desc`, `foreignObject`; `math`: `mi`, `mo`, `mn`, `ms`, `mtext`).
 
-The laws, from SPEC.md ("SSR"):
+The laws:
 
-- Shell placement. For every HTML document or fragment, when cached data is ready during the
-  shell, `injectQueryData` inserts the script before the first real `</head>` in a document, at
-  byte 0 in a non-document fragment, or at the first safe point after the document prologue when
-  no real `</head>` appears; removing the script yields the input byte for byte, `parse5` builds
-  the identical DOM tree and parser mode, and the script runs.
+- Shell placement. For every HTML document or fragment, when cached data is ready during the shell,
+  `injectQueryData` inserts the script before the first real `</head>` in a document, at byte 0 in a
+  non-document fragment, or at the first safe point after the document prologue when no real
+  `</head>` appears; removing the script yields the input byte for byte, `parse5` builds the
+  identical DOM tree and parser mode, and the script runs.
 - Streaming safe points. For every HTML stream cut at arbitrary byte offsets (including 1-byte
-  chunks) across all HTML tokenizer states, raw-text elements, `<plaintext>`, `<template>`,
-  `<svg>`, and `<math>`, every injected script runs without altering the `parse5` DOM tree, parser
-  mode, or underlying HTML bytes; a script is inserted once the stream reaches a safe point after
-  data arrives, never while the stream stays inside an unsafe context, and `DATA`/`RAWTEXT` runs
-  skip straight to `<` via `indexOf`.
+  chunks) across all HTML tokenizer states, raw-text elements, `<plaintext>`, `<template>`, `<svg>`,
+  and `<math>`, every injected script runs without altering the `parse5` DOM tree, parser mode, or
+  underlying HTML bytes; a script is inserted once the stream reaches a safe point after data
+  arrives, never while the stream stays inside an unsafe context, and `DATA`/`RAWTEXT` runs skip
+  straight to `<` via `indexOf`.
 
 How the oracle knows: each history builds an HTML string from an edge-case catalog plus byte cut
 points, runs it through `injectQueryData` on a fake clock, strips injected scripts to verify
@@ -372,7 +372,7 @@ oracleProperty({
     statement:
       "For every HTML document or fragment, shell data is placed right before the first real </head> in a document, at byte 0 in a fragment, or at the first safe point after the document prologue when no real </head> exists (and omitted if only the document prologue is written), preserving bytes, DOM tree, parser mode, and runnable script status.",
     authority:
-      'SPEC.md, "SSR": "シェルを描画する間に取得したデータは、</head> の前に入れる…document ではなく要素に描画する場合は、ストリームの先頭に入れる", "差し込むのは、タグを閉じる > の直後で、<script> や <style> などの中身、template、svg、math の外にある位置だけにする".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-05: data fetched while the shell renders goes before </head>. In a stream that is not a document, it goes at the start. React hydrates each part as it arrives, and a component whose data is missing fetches it again. A script goes only right after the > of a tag, outside the contents of script and style elements, template, svg, and math.",
     limits:
       "Shell HTML covers documents with and without </head>, fake </head> inside comments/script/template/svg, prologue-only documents, and non-document fragments.",
   },
@@ -1001,7 +1001,7 @@ oracleProperty({
     statement:
       "For every post-shell HTML sequence cut at arbitrary byte boundaries across attributes, comments, raw-text elements, plaintext, template, svg, and math, injectQueryData never injects inside an unsafe context, injects once a safe point is reached when one exists, keeps bytes, DOM tree, and parser mode unchanged, produces only runnable scripts, and uses indexOf fast-skip for non-< runs in DATA and RAWTEXT.",
     authority:
-      'SPEC.md, "SSR": "差し込むのは、タグを閉じる > の直後で、<script> や <style> などの中身、template、svg、math の外にある位置だけにする", "区切りとみなした場所の後で最初に来る、差し込める位置に入れる".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-05: later data goes to the first safe place of the next flush. A safe place is right after the > of a tag and outside the contents of script and style elements, template, svg, and math.",
     limits:
       "Each history tests one post-shell flush over an HTML snippet representing a tokenizer/namespace case, written whole, split at midpoint, or 1 byte at a time.",
   },

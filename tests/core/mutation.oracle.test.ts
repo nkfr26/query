@@ -24,33 +24,24 @@ definition with `staleTime: Infinity`, minus what `updates` touched; an entry wi
 refetches. The wait: the mutation settles when `fn` has settled and every refetch it awaits, those
 in `awaits` or all of them, has ended.
 
-The laws, from SPEC.md, "ミューテーション", "ミューテーションのエラー", and "アプリが渡した関数の例外":
+The laws:
 
 - Result. For every outcome of `fn`, `client.mutate` resolves with `{ success: true, data }`, or
   with `{ success: false, error }` where `error` comes from the definition's `toError`, else the
-  client's, else the default conversion; and rejects with `fn`'s own error when the chosen
-  `toError` throws ("定義に書いたミューテーションでは、mutations.toError の代わりに、定義の toError
-  を使う"; "toError が throw すると…元のエラーのまま"; the default conversion in "Register").
+  client's, else the default conversion; and rejects with `fn`'s own error when the chosen `toError`
+  throws.
 - Writes. For every success with no `clear()` since the call, `updates`' `set` writes its value and
-  `remove` drops the entry; a failure, or a `clear()` before `fn` settles, writes nothing
-  ("updates でキャッシュのデータを書き換え、エントリを消す"; "呼び出した後に client.clear() した場合、
-  ミューテーションはその時点から先、キャッシュに何もしない").
+  `remove` drops the entry; a failure, or a `clear()` before `fn` settles, writes nothing.
 - Scope. For every such success, the entries invalidated are those in `invalidates`, or every entry
   but those of a definition with `staleTime: Infinity` when it is absent or throws, minus those
-  `updates` wrote or removed; an invalidated entry with a running fetch refetches ("既定ですべての
-  エントリを invalidate する"; "定義に staleTime: Infinity を書いたクエリのエントリは、既定の
-  invalidate (すべて) から外れる"; "書いたエントリと消したエントリは invalidate から外れる").
-- Wait. For every call, the mutation settles once `fn` has settled and the refetches in `awaits`,
-  or all it started, have ended, whether they succeed or fail, or `clear()` ends them ("待つのは
-  awaits の範囲…awaits を書かなければすべてを待つ"; "再取得に失敗しても、ミューテーションは成功の
-  まま").
+  `updates` wrote or removed; an invalidated entry with a running fetch refetches.
+- Wait. For every call, the mutation settles once `fn` has settled and the refetches in `awaits`, or
+  all it started, have ended, whether they succeed or fail, or `clear()` ends them.
 - Reports. For every `updates`, `invalidates`, or `awaits` function that throws, its error is
   reported once; when `updates` throws, writes made before it threw stay and are excluded while
   invalidations fall back to the default invalidate (skipping `invalidates`); when `invalidates`
   throws, invalidations fall back to the default invalidate; when `awaits` throws, every started
-  refetch is awaited ("updates、関数で書いた invalidates | ミューテーションは成功のまま、既定の
-  invalidate (すべて) に戻す"; "関数で書いた awaits | ミューテーションは成功のまま、始めた再取得を
-  すべて待つ").
+  refetch is awaited.
 
 How the oracle knows: the model steps the call through `fn`'s settling, the server's answers, and
 `clear()`, and predicts after each step (and right after `fn` settles if the history did not settle
@@ -1551,7 +1542,7 @@ oracleProperty({
     statement:
       "For every outcome of fn, client.mutate resolves with { success: true, data }, or with { success: false, error } where error comes from the definition's toError, else the client's, else the default conversion (an Error as it is, another object as the cause of an Error with no message, a primitive as the message of an Error that keeps it as the cause), and rejects with fn's own error when the chosen toError throws.",
     authority:
-      'SPEC.md, "ミューテーションのエラー": "定義に書いたミューテーションでは、mutations.toError の代わりに、定義の toError を使う", "toError が throw すると、ライブラリはエスカレートとして扱い、元のエラーのまま" and the default conversion "error instanceof Error ? error : new Error(Object(error) === error ? undefined : String(error), { cause: error })".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: a definition's toError replaces the client's, so one function decides the value. When toError throws, the mutation rejects with fn's own error. Without a toError, an Error stays as it is. An object that is not an Error is kept only as the cause of a new Error, because String() of an object can throw or return [object Object].",
     limits:
       "fn's error is an Error, a plain object, a string, or a null-prototype object; toError returns a plain object or throws.",
   },
@@ -1584,7 +1575,7 @@ oracleProperty({
     statement:
       "For every success with no clear() since the call, updates' set writes its value and remove drops the entry; a failure, or a clear() before fn settles, writes nothing.",
     authority:
-      'SPEC.md, "ミューテーション": "updates でキャッシュのデータを書き換え、エントリを消す" and "呼び出した後に client.clear() した場合、ミューテーションはその時点から先、キャッシュに何もしない".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: updates writes and removes entries. After a clear(), a mutation that started before it does not change the cache, because its data belongs to the user who logged out.",
     limits: "No component shows an entry, so remove drops it at once.",
   },
   histories: historiesFor(),
@@ -1619,7 +1610,7 @@ oracleProperty({
     statement:
       "For every success with no clear() since the call, the entries invalidated are those in invalidates, or every entry but those of a definition with staleTime: Infinity when invalidates is absent or it or updates throws, minus those updates wrote or removed; an invalidated entry with a running fetch refetches, and no other fetch starts.",
     authority:
-      'SPEC.md, "ミューテーション": "成功した後は既定ですべてのエントリを invalidate する", "定義に staleTime: Infinity を書いたクエリのエントリは、既定の invalidate (すべて) から外れる", "書いたエントリと消したエントリは invalidate から外れる" and "表示中か取得中のエントリは再取得を始める"; "アプリが渡した関数の例外": "updates、関数で書いた invalidates | ミューテーションは成功のまま、既定の invalidate (すべて) に戻す".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: a success invalidates every entry by default. A scope that the app forgets to list shows old data, and an unneeded scope costs one more fetch. The default leaves out definitions with staleTime: Infinity, because their data never changes. An entry that updates wrote or removed already matches the server. When updates or invalidates throws, the default applies.",
     limits: "Only entries with a running fetch refetch, as no component shows an entry.",
   },
   histories: historiesFor(),
@@ -1655,7 +1646,7 @@ oracleProperty({
     statement:
       "For every call, the mutation settles once fn has settled and the refetches it started that awaits covers, all of them when awaits is absent or throws, have ended, by succeeding, failing, or being ended by clear().",
     authority:
-      'SPEC.md, "ミューテーション": "待つのは awaits の範囲と optimistic の set が指すエントリの再取得で、awaits を書かなければすべてを待つ", "再取得に失敗しても、ミューテーションは成功のまま" and "ミューテーションが再取得を待っている間に clear() した場合は、clear() がその再取得を中断する。ミューテーションはそのまま終わる"; "アプリが渡した関数の例外": "関数で書いた awaits | ミューテーションは成功のまま、始めた再取得をすべて待つ".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: a mutation waits for the refetches it started, so isPending turns false when the screen shows the new data. awaits limits which refetches it waits for. A failed refetch does not fail the mutation, because the server has made the change. clear() ends the refetches, and the mutation then settles.",
     limits: "One mutation at a time.",
   },
   histories: historiesFor(),
@@ -1687,7 +1678,7 @@ oracleProperty({
     statement:
       "For every updates, invalidates, or awaits function that throws, its error is reported once; when updates throws, writes made before it threw stay and are excluded while invalidations fall back to the default invalidate (skipping invalidates); when invalidates throws, invalidations fall back to the default invalidate; when awaits throws, every started refetch is awaited.",
     authority:
-      'SPEC.md, "アプリが渡した関数の例外": "既定の動きに戻し、エラーは reportError で報告する" and its table for updates, invalidates, and awaits.',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: when a function of the app throws, the default behavior applies and reportError receives the error, so the result still reports what the server did.",
     limits:
       "reportError is the runtime's; the Node fallback is in tests/core/report-global-error.test.ts.",
   },

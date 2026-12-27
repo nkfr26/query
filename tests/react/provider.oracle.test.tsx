@@ -26,16 +26,14 @@ The laws:
 
 - Clients. For every sequence of server renders and browser roots, a `QueryProvider` gives its
   components the client passed to it, including across re-renders and when it switches to another
-  client (SPEC.md, "クライアントの準備": "`QueryProvider` にはクライアントを渡す。コンポーネントは
-  `useQueryClient()` でクライアントを受け取る").
+  client.
 - Listeners. For every sequence, the page holds, for each mounted browser provider, one focus
   listener on `document` (`visibilitychange`) when its client refetches on focus and one reconnect
   listener on `window` (`online`) when it refetches on reconnect, and nothing else: a provider that
   switches clients replaces its listeners, one that unmounts leaves no listener, and a server render
-  adds none (decision, below; "フォーカスや再接続の監視は、モジュールを読み込んだ時点では始めない").
-- Outside. For every component that calls `useQueryClient()` outside any provider, the render
-  throws an `Error` with the message "useQueryClient must be used inside a QueryProvider" (decision,
-  below).
+  adds none.
+- Outside. For every component that calls `useQueryClient()` outside any provider, the render throws
+  an `Error` with the message "useQueryClient must be used inside a QueryProvider".
 
 How the oracle knows: the model numbers each client the first time a step shows it, and predicts
 the client each step shows and the listeners the page holds after each step. The driver renders on
@@ -47,12 +45,6 @@ on `document` and `online` listeners on `window` (tracking both `removeEventList
 
 Limits: two client instances; refetching on focus and reconnect themselves belong to the delivery
 oracle.
-
-Decisions by nkfr26 (GitHub nkfr26), 2026-12-12:
-- a provider listens for focus and reconnect only while it is mounted, so a page or a test that
-  unmounts it keeps no listener of a client it no longer shows.
-- `useQueryClient()` outside a `QueryProvider` throws an `Error` with the message
-  "useQueryClient must be used inside a QueryProvider".
 */
 
 import { differs, oracleProperty, pass, violation } from "@tanstack/oracles";
@@ -799,7 +791,7 @@ oracleProperty({
     statement:
       "For every sequence of server renders and browser roots, a QueryProvider gives its components the client passed to it, including across re-renders and when it switches to another client.",
     authority:
-      'SPEC.md, "クライアントの準備": "`QueryProvider` にはクライアントを渡す。コンポーネントは `useQueryClient()` でクライアントを受け取る".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-21: QueryProvider takes the client as a prop, and components read it with useQueryClient().",
     limits: "Two client instances.",
   },
   histories: historiesFor(),
@@ -833,7 +825,7 @@ oracleProperty({
     statement:
       "For every sequence, the page holds, for each mounted browser QueryProvider, one focus listener on document when its client refetches on focus and one reconnect listener on window when it refetches on reconnect, and nothing else: a QueryProvider that switches clients replaces its listeners, one that unmounts leaves no listener, and a server render adds none.",
     authority:
-      'Decision by nkfr26 (GitHub nkfr26), 2026-12-12: a provider listens for focus and reconnect only while it is mounted. SPEC.md, "バンドルに入る処理": "フォーカスや再接続の監視は、モジュールを読み込んだ時点では始めない".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-12: a provider listens for focus and reconnect only while it is mounted, so importing the library adds no listener.",
     limits: "Refetching on focus and reconnect belongs to the delivery oracle.",
   },
   histories: historiesFor(),

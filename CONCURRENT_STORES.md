@@ -2,26 +2,6 @@
 
 React が外部のストアを並行機能に対応させる API を出したときに、`@nkfr26/query` がその API を使うための設計メモ。公開 API を変えずに React 配送層の中身だけを置き換える案を中心に書くが、公開 API を変える案も除かない。例えば、利用者が `use()` でクエリを直接読む形にすると、条件分岐の中でも読める。「置き換え先との対応」と「置き換え時に確認する条件」は、中身だけを置き換える場合について書く。2026年12月時点では、どの API に置き換えるかも React 側の仕様も決まっていないため、現行の構造との対応、置き換えるときに確認する条件、見直すきっかけを記録する。
 
-## 現在の構造と 2 経路モデル
-
-`@nkfr26/query` はキャッシュ本体 (`src/core/`) と React の配送層 (`src/react/use-base-query.ts`、`src/react/use-is-fetching.ts`) を分け、通知経路を「データ経路」と「取得状態経路」の 2 つに分離している。
-
-### コア層 (`src/core/`)
-
-キャッシュ本体 (`src/core/query-client.ts`) は `createNotifier` (`src/core/notify.ts`) を通して次の microtask で各購読先へ通知を届ける。同じ microtask 内の複数回の通知は通知先ごとに 1 回にまとまり、1 回でも `urgent: true` が含まれれば `urgent: true` で届く。
-
-データ経路 (`notifyData`) はエントリのデータが変わったとき、データのない状態で取得に失敗したとき、または `clear()` でデータが消えたときだけデータ観測者 (`query.observers_`) へ通知する。`setData` と既存記録への `hydrate` は前のデータがないか、構造共有 (`replaceEqualDeep`) の結果が `!Object.is(previous, next)` のときだけ `urgent: false` で通知し、`run` はデータを持たない記録 (`current.kind_ !== SETTLED_DATA`) の取得が失敗したときだけ `urgent: false` で通知する。`clear()` は記録のデータを空にして `urgent: true` で通知する。`startFetch`、データ保持中の再取得失敗 (`run`)、`remove` はデータ参照が変わらないため通知しない。
-
-取得状態経路 (`src/core/fetching.ts`) は `useIsFetching(scope?)` が登録する受動的な観測者 (`observers`) へ通知する。`clear()` で取得を中断したときは `cleared: true`、取得の開始 (`startFetch`)、終了 (`run`)、書き込み (`setData` / `hydrate`) や削除 (`remove`) による中断のときは `cleared: false` で対象スコープの観測者へ通知する。配送時に最新の `isFetching(scope)` を計算し、`next || cleared` を `urgent` として渡すため、同じ microtask 内の往復 (`false -> true -> false`) は最新値 1 回にまとまり、`clear()` を伴わない通常の終了が `urgent: true` になることはない。観測者ごとに最後に届けた状態 (`DELIVERED_IDLE` / `DELIVERED_PENDING_IDLE` / `DELIVERED_ACTIVE`) を覚えておき、値が変わらない通知は届けない。ただし、前に `urgent: false` で届けた値は transition の中で待っていることがあるため、今回の通知が `urgent: true` なら同じ値でも届ける。
-
-### React 配送層 (`src/react/`)
-
-React 配送層は安定版 React 19 上で動き、2 つの経路をそれぞれのフックで受け取る。
-
-データ経路 (`src/react/use-base-query.ts`) は `useQuery` と `useQueries` が使う。エントリのスナップショットを `useState` に持ち、`urgent: false` は `startTransition` の中で、`urgent: true` (`clear()`) は `startTransition` の外で書き込む。返り値は `{ data, confirmed }` (無限スクロールでは `fetchNextPage` と `hasNextPage` を含む) の不変なプレーンオブジェクトであり、getter によるプロパティ追跡や `select` は持たない。transition の待機中に `client.remove` や `client.clear` でデータ記録が消えたことをコミット前に検出するため、`usePresent` だけ購読なしの `useSyncExternalStore` を使う。React が Suspense の中身の表示を遅らせたコミットでは、この検出は働かない (`SPEC.md`「キャッシュの変更の届け方」)。楽観的更新は `useOptimistic` と `src/core/optimistic.ts` の `hold` / `held_` で構成する。
-
-取得状態経路 (`src/react/use-is-fetching.ts`) は `useIsFetching(scope?)` が使う。スコープとクライアントを1つの `useState` に持ち、届いた取得状態はスコープごとに作るトークン (`idle` と `active`) として別の `useState` に持つ。React は描画の中で書いた state を、Action が止めた更新が同じフックにないときだけ残すので、スコープの切り替えは取得状態と別の state にしている。`urgent: true` (`true` への変化と `clear()`) は `startTransition` の外で、通常の `false` への変化は `startTransition` の中で書き込む。これにより、取得開始のインジケータは即座に表示され、取得完了による消去は新しいデータのコミットと揃う。受動的な購読であり、suspend、取得の開始、GC の抑止は行わない。
-
 ## React 側の進捗 (2026年12月時点)
 
 2026年12月時点で、外部のストアを並行機能に対応させる API は安定版に収録されておらず、RFC も確定していない。React リポジトリの実験 PR ([react/react#38728](https://github.com/react/react/pull/38728)、`[React] Add experimental createStore and use(store)`) では、`enableStore` フラグの裏で `createStore` が試されている。この PR は `#38698`・`#38706`・`#38725`・`#38730` の上に積まれた変更で、2026年12月14日時点の head は `7e52f52` である。この日にレビュー対応の commit が 11 件入り、別の root が前のストアの transition を持つときの tearing を防ぐ修正も含まれている。
@@ -40,24 +20,26 @@ PR のコメントで、作者は `createStore` を、コンポーネントの�
 
 ## 置き換え先との対応
 
+現在の実装は、データの変化 (`src/core/query-client.ts` の `notifyData`) と取得状態の変化 (`src/core/fetching.ts` の `notify_`) を別の経路で React へ届ける。どちらの経路も、`urgent: true` の更新は `startTransition` の外で、`urgent: false` の更新は中で書き込む。
+
 置き換え先の API は決まっていない。次の表は PR `#38728` の `createStore` に置き換える場合の対応である。外部のストア向けの `use(observer)` が公開されたら、この表を見直す。
 
 | 要素 | 現在の実装 (安定版 React 19) | `createStore` に置き換える場合 |
 | --- | --- | --- |
 | データ購読 (`useQuery` / `useQueries`) | エントリごとのデータ経路 (`notifyData`) + `useState` + `startTransition` | エントリごとのデータ用ストア + `use(dataStore)`。`setData` / `hydrate` は `dataStore.update(...)`、`clear()` は `flushSync(() => dataStore.update(empty))` |
-| 取得状態の購読 (`useIsFetching`) | スコープ単位の取得状態経路 (`notifyFetching`) + `useState` + `startTransition` | スコープごとの取得状態用ストア + `use(fetchingStore)`。`false -> true` と `clear()` は `flushSync`、通常の `true -> false` は `fetchingStore.update(false)` |
+| 取得状態の購読 (`useIsFetching`) | スコープ単位の取得状態経路 (`notify_`) + `useState` + `startTransition` | スコープごとの取得状態用ストア + `use(fetchingStore)`。`false -> true` と `clear()` は `flushSync`、通常の `true -> false` は `fetchingStore.update(false)` |
 | 取得開始と保留中データの分離 | 経路分離により `startFetch` はデータ経路へ通知しない | データ用ストアと取得状態用ストアが別インスタンスのため、`fetchingStore` への `flushSync` が `dataStore` の保留中 transition を一緒にフラッシュしない |
 | 再描画の抑制 | 構造共有 + `!Object.is` 通知抑制 + フック分離 + React Compiler | 構造共有 + ストアの `Object.is` 判定 + ストア分割 + React Compiler |
 
 表の `flushSync` は PR `#38728` の時点で同期の更新に使う方法である。`createOptimisticStore` が公開されれば、同期の更新はそちらに替わりうる。
 
-置き換えで削除や簡素化を見込めるのは、React 配送層の内部だけである。コンポーネントごとの `useState` 複製、`useEffect` での購読と描画からマウントまでの差分補正、`usePresent` の購読なし `useSyncExternalStore` (ストア自身が transition 中の一貫性を保てる場合)、および Action の実行中に transition の外でマウントした `useQuery` と既存コンポーネントの間で表示が食い違う問題 (`SPEC.md`「キャッシュの変更の届け方」の tearing) が対象になる。
+置き換えで削除や簡素化を見込めるのは、React 配送層の内部だけである。コンポーネントごとの `useState` 複製、`useEffect` での購読と描画からマウントまでの差分補正、`usePresent` の購読なし `useSyncExternalStore` (ストア自身が transition 中の一貫性を保てる場合。今は、React が Suspense の中身の表示を遅らせたコミットでは、消えたデータを検出できない)、および Action の実行中に transition の外でマウントした `useQuery` と既存コンポーネントの間で表示が食い違う問題 (tearing) が対象になる。
 
 一方、`useOptimistic` による楽観的更新、Suspense と `use` による初回取得、1 秒の規則 (`MIN_SUSPENSE_TIME_MS`)、構造共有 (`replaceEqualDeep`)、受動的な `useIsFetching`、`queries.onError` と Error Boundary によるエラー処理はクエリの仕様としてそのまま残る。
 
 ## 置き換え時に確認する条件
 
-安定版 API が確定した段階で、仕様 (`SPEC.md`) を崩さずに React 配送層を置き換えられるかを次の 5 点で確認する。
+安定版 API が確定した段階で、オラクルの法則を崩さずに React 配送層を置き換えられるかを次の 5 点で確認する。
 
 ### 1. 同期の更新の方法と呼べる位置
 
@@ -83,16 +65,14 @@ PR `#38728` のストアでは、描画が読む値はその描画の lane で�
 
 現在の実装では、Action の途中に `clear()` でデータが消えたコンポーネントは、描画のたびにキャッシュの最新の値を読む。Action の途中に transition の外でマウントした `useQuery` は、マウントした時点のキャッシュの値を出す。どちらも前から表示しているコンポーネントと表示が違うことがある。置き換えると、どちらもコミット済みの値を出すので、表示の違いはなくなる。一方、`clear()` の後に Action の途中で再取得が終わっても、Action が終わるまで fallback のままになる。
 
-置き換えるときは次の仕様とテストを書き直す。
+置き換えるときは次の法則とテストを書き直す。
 
-- `SPEC.md`「キャッシュを消す操作」の節の例外。`clear()` でデータが消えたコンポーネントは、Action の途中に transition の外で描画し直されると、Action の途中でもキャッシュのデータを表示する
-- `SPEC.md`「キャッシュの変更の届け方」の節の、Action の実行中に transition の外でマウントした `useQuery` の表示の違いの表と、この表を参照する「楽観的更新」の節の `confirmed` の説明
-- `tests/react/delivery.oracle.test.tsx` の法則 `delivery/held`。Action の途中に初めてコミットしたコンポーネントが、そのときの値を出すことを前提にしている
+- `tests/react/delivery.oracle.test.tsx` の法則 `delivery/held` と `tests/react/optimistic.oracle.test.tsx` の法則 `optimistic/predicted`。Action の途中に初めてコミットしたコンポーネントと、`clear()` でデータが消えた後に描画し直されたコンポーネントが、そのときのキャッシュの値を出すことを前提にしている
 - `tests/react/delivery.test.tsx` の「reads the latest cache after clear() until the Action ends, also once a fetch starts」と「reads the refetched data during an Action after clear() runs between render and mount」
 
 ## 見直すきっかけ
 
-- `use(observer)` が公開されたら、「置き換え先との対応」の表を見直し、描画の中で取得を始める形を続けるかを決める (条件 4)。描画が読む値が `createStore` と同じかを確かめ、条件 5 の仕様とテストを書き直す
+- `use(observer)` が公開されたら、「置き換え先との対応」の表を見直し、描画の中で取得を始める形を続けるかを決める (条件 4)。描画が読む値が `createStore` と同じかを確かめ、条件 5 の法則とテストを書き直す
 - `createOptimisticStore` が公開されたら、同期で届ける更新 (取得の開始と `clear()`) をそちらに移すかを決める。`useOptimistic` による楽観的更新を移すかも比べる
 - 既定で transition にする点が変わったら、表の 3 列目と条件 1 を見直す
 - 1 つのストアを複数の root で読めるようになったら、条件 2 のアダプタ層をなくす
@@ -100,7 +80,6 @@ PR `#38728` のストアでは、描画が読む値はその描画の lane で�
 
 ## 関連ファイル
 
-- 仕様: `SPEC.md` (「キャッシュの変更の届け方」「再描画を減らす仕組み」「React Compiler」「クエリのエラー」)
 - 形式検証: `tests/tla/fetching-delivery.tla.ts`、`tests/tla/query-client-hydration.tla.ts`
 - コア通知: `src/core/query.ts`、`src/core/query-client.ts`、`src/core/fetching.ts`、`src/core/notify.ts`
 - React 配送層: `src/react/use-base-query.ts`、`src/react/use-is-fetching.ts`

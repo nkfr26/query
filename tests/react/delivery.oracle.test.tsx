@@ -31,20 +31,19 @@ mounts, and what invalidate, focus, or reconnect finds stale while it is shown. 
 passive: it never suspends, never starts a fetch, never blocks GC, and always returns `false` on
 the server.
 
-The laws, from SPEC.md ("データを読む", "キャッシュの変更の届け方", "Suspense 前提", "クエリのエラー",
-"キャッシュを消す操作", "再描画を減らす仕組み"):
+The laws:
 
-- Shown. For every history, once no Action runs, each `useQuery` and `useQueries` component shows
-  `{ data, confirmed }` as a plain object with no getters and no extra properties, shows the
-  fallback while an entry has no data, shows its Error Boundary with the original error when an
-  entry has no data and failed less than a second ago without being invalidated since, and never
-  shows a fallback when mounting with data; each `useIsFetching` component shows whether any entry
-  in its scope is fetching; and `queries.onError` receives every fetch failure with `hasData`.
+- Shown. For every history, once no Action runs, each `useQuery` and `useQueries` component shows `{
+  data, confirmed }` as a plain object with no getters and no extra properties, shows the fallback
+  while an entry has no data, shows its Error Boundary with the original error when an entry has no
+  data and failed less than a second ago without being invalidated since, and never shows a fallback
+  when mounting with data; each `useIsFetching` component shows whether any entry in its scope is
+  fetching; and `queries.onError` receives every fetch failure with `hasData`.
 - Held. For every history, while an Action runs, a `useQuery` or `useQueries` component keeps
   showing the `{ data, confirmed }` it showed when the Action started (or first committed during it)
   and suspends at once on `clear()`; a `useIsFetching` component reflects `false -> true` (including
-  a fetch started between render and mount) and `clear()` at once, while holding normal
-  `true -> false` until the Action ends.
+  a fetch started between render and mount) and `clear()` at once, while holding normal `true ->
+  false` until the Action ends.
 - Fetches. For every history, `fn` is asked for an entry exactly when a `useQuery`/`useQueries`
   component renders it without data while no fetch runs and its failure, if any, is a second old or
   was invalidated; when a `useQuery`/`useQueries` component first commits and the entry is
@@ -54,22 +53,22 @@ The laws, from SPEC.md ("データを読む", "キャッシュの変更の届け
   invalidated; and never because of `useIsFetching` or for a removed entry.
 - Renders. For every history, a `useQuery`/`useQueries` component commits a new render only when
   `data` or `confirmed` changes by `Object.is`, when it shows again after its fallback, when its
-  props change, or on a documented catch-up (entry switch, `clear()` of the entry it showed before
-  switching while it waits in its fallback, recovery from `clear()` or render-to-mount removal, or
-  Action end after a held change); it never renders on fetch start, equal-data refetch, failed
-  refetch with data, or `remove`. A `useIsFetching` component commits a new render only when its
-  boolean changes, its props change, or on Action end after a held change.
-- Shared. For every history, a `useQuery`/`useQueries` component that shows a value equal to the
-  one it showed before, with no fallback, change of entry, or remount between, shows the same
-  object (`Object.is`).
+  props change, or on a catch-up (entry switch, `clear()` of the entry it showed before switching
+  while it waits in its fallback, recovery from `clear()` or render-to-mount removal, or Action end
+  after a held change); it never renders on fetch start, equal-data refetch, failed refetch with
+  data, or `remove`. A `useIsFetching` component commits a new render only when its boolean changes,
+  its props change, or on Action end after a held change.
+- Shared. For every history, a `useQuery`/`useQueries` component that shows a value equal to the one
+  it showed before, with no fallback, change of entry, or remount between, shows the same object
+  (`Object.is`).
 - Fetching scopes. Across two namespaces and multiple definitions, `useIsFetching` isolates entry,
-  definition, namespace, and omitted scopes, updates on scope switches, delivers `false -> true`
-  and `clear()` urgently during an Action while holding normal `true -> false`, stays passive, and
+  definition, namespace, and omitted scopes, updates on scope switches, delivers `false -> true` and
+  `clear()` urgently during an Action while holding normal `true -> false`, stays passive, and
   always returns `false` on the server.
 
 How the oracle knows: the model replays each history on a model cache of two entries and four
-components, two `useQuery` or `useQueries` slots and two `useIsFetching` slots, with SPEC.md's rules
-as its only source. After each action it predicts what every component shows, how many times `fn`
+components, two `useQuery` or `useQueries` slots and two `useIsFetching` slots, from the
+laws and their limits. After each action it predicts what every component shows, how many times `fn`
 was asked for each entry, what `queries.onError` received, and which components may render once
 with unchanged values. The histories order the client's methods, server edits, time, focus,
 reconnect, mounts, writes between a component's render and its subscription, entry and scope
@@ -569,24 +568,23 @@ function sameContent(a: Content, b: Content): boolean {
   return a.id === b.id && a.title === b.title && a.rev === b.rev;
 }
 
-// The model is a step function over a model cache and model components. Each rule restates a
-// SPEC.md sentence, not the library's algorithm:
+// The model is a step function over a model cache and model components:
 // - `isStale`: empty or invalidated data is stale, and other data once it is older than its
 //   staleTime and at least a second old; a failure is stale after a second or once invalidate marks
-//   it; removed data never is ("Suspense 前提": the 1-second rule; "取得").
+//   it; removed data never is.
 // - `viewOf`: with no Action running a component shows the latest cache. During an Action it shows
-//   `base`, what it showed when the Action started or first committed during it ("キャッシュの変更の
-//   届け方": "実行中の Action があると…画面に出ない"). A component shown during an Action after
-//   clear() emptied its entries renders outside the transition, from the cache of that moment, so it
-//   shows data each entry held since the clear() (`sinceClear`). React decides what a component that
-//   switches entries during an Action renders, so `unheld: "any"` leaves only "shown" to compare.
+//   `base`, what it showed when the Action started or first committed during it. A component shown
+//   during an Action after clear() emptied its entries renders outside the transition, from the
+//   cache of that moment, so it shows data each entry held since the clear() (`sinceClear`). React
+//   decides what a component that switches entries during an Action renders, so `unheld: "any"`
+//   leaves only "shown" to compare.
 // - `shownFetchingOf`: during an Action a `useIsFetching` component shows `base`, replaced by
 //   `urgent` when a change arrives outside the transition: a fetch that starts, or clear().
 // - `waitingFor`: the fetches a component suspended on since it last committed. React renders it
 //   again when any of them ends, also one that an earlier render suspended on, and a render that
 //   suspends adds the fetch of its first entry without data.
-// - `catchUp`: the components allowed one render with unchanged values at this step, the documented
-//   catch-ups of "再描画を減らす仕組み".
+// - `catchUp`: the components allowed one render with unchanged values at this step, the
+//   catch-ups that the renders law lists.
 // - `unshared`: the `useQuery` and `useQueries` components that may show an equal value as a new
 //   object at this step, at the end of an Action after the cache held a different value for their
 //   entries.
@@ -1966,10 +1964,9 @@ function evaluate(history: History): Expected {
     scheduleGc(entry);
   };
 
-  // clear() makes the turn's delivery urgent ("どれかが急ぎなら急ぎになる"), so a
-  // component whose entries have data again by the end of the turn renders outside the transition
-  // with that data ("消したデータを残さないようすぐに suspend させる"), and an Action holds it like
-  // any data the component shows.
+  // clear() makes the turn's delivery urgent, so a component whose entries have data again by the
+  // end of the turn renders outside the transition with that data, and an Action holds it like any
+  // data the component shows.
   const renderClearedSlots = () => {
     for (const slot of slots) {
       if (!slot.mounted || !slot.observing) {
@@ -4954,7 +4951,7 @@ oracleProperty({
     statement:
       "For every history, once no Action runs, each useQuery/useQueries component shows { data, confirmed } as a plain object with no getters and no extra properties, shows its fallback while an entry has no data, shows its Error Boundary with the original error when an entry has no data and failed less than a second ago without being invalidated since, and never shows a fallback when mounting with data; each useIsFetching component shows whether any entry in its scope is fetching; and queries.onError receives every fetch failure with hasData.",
     authority:
-      'SPEC.md, "データを読む", "Suspense 前提", "クエリのエラー", "キャッシュの変更の届け方", "再描画を減らす仕組み".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-17: useQuery suspends without data and throws a failure only without data, so data is never undefined and a failed refetch keeps the screen. For one second after a failure, a render throws the same error and does not fetch, because a fetch on each render would repeat without end. The result has no error property, because a failed refetch would then render components that do not read it.",
     limits: "No optimistic updates or mutations; one namespace with two entries.",
   },
   histories: historiesFor(),
@@ -5052,7 +5049,7 @@ oracleProperty({
     statement:
       "For every history, while an Action runs, a useQuery/useQueries component keeps showing the { data, confirmed } it showed when the Action started (or first committed during it) and suspends at once on clear(); a useIsFetching component reflects false -> true (including a fetch started between render and mount) and clear() at once, while holding normal true -> false until the Action ends.",
     authority:
-      'SPEC.md, "キャッシュの変更の届け方": "実行中の Action があると、transition の中で届けた変更は、実行中の Action がすべて終わるまで画面に出ない", "useIsFetching は対象スコープに取得中のエントリがあるかどうか (boolean) を購読し…".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-14: cache changes are delivered in a transition, so React holds them while an Action runs and replaces a prediction with the new data in one render. clear() is delivered outside a transition, because an Action would otherwise keep the data of the logged-out user on the screen. The start of a fetch is also delivered outside, so useIsFetching shows it at once.",
     limits:
       "One Action at a time; during an Action, a component shown again after a clear() that left its entries empty at the end of its turn is checked, until the next clear(), only to show data they held since that clear(), and one that switches entries only to show data; both are checked in full once the Action ends.",
   },
@@ -5219,7 +5216,7 @@ oracleProperty({
     statement:
       "For every history, fn is asked for an entry exactly when a useQuery/useQueries component renders it without data while no fetch runs and its failure, if any, is a second old or was invalidated; when a useQuery/useQueries component first commits and the entry is invalidated or older than its staleTime (at least a second); when invalidate finds it observed by a query component or fetching; when focus or reconnect finds it observed by a query component, stale, and not fetching; when client.query reads a non-removed entry that is empty, stale, or invalidated; and never because of useIsFetching or for a removed entry. client.query resolves with the cached data when it needs no fetch and otherwise with the result of the fetch it waits on, or with the value that set writes while it waits; it rejects when that fetch fails or when clear() ends it.",
     authority:
-      'SPEC.md, "Suspense 前提", "取得": "キャッシュに新しいデータがあれば (`staleTime` 以内)、取得せず、実行中の取得も待たずに返す。新しいデータがなく、実行中の取得があれば、その結果を返す。どちらもなければ取得し、終わってから返す。失敗したら reject する", "待っている側には書いた値を返す", "キャッシュの変更の届け方", "キャッシュを消す操作": "`client.query()` で待っている側には reject を返す".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: fresh data is returned without a fetch, and otherwise the running or a new fetch answers. A component does not refetch for a second after a result, because React renders a suspended mount from the start and the library cannot tell it from a new mount. Removed data is not refetched, because the server would answer 404.",
     limits: "Fetches are counted per entry; their order across entries is not.",
   },
   histories: historiesFor(),
@@ -5287,9 +5284,9 @@ oracleProperty({
   id: "delivery/renders",
   law: {
     statement:
-      "For every history, a useQuery/useQueries component commits a new render only when data or confirmed changes by Object.is, when it shows again after its fallback, when its props change, or on a documented catch-up; it never renders on fetch start, equal-data refetch, failed refetch with data, or remove. A useIsFetching component commits a new render only when its boolean changes, its props change, or on Action end after a held change.",
+      "For every history, a useQuery/useQueries component commits a new render only when data or confirmed changes by Object.is, when it shows again after its fallback, when its props change, or on a catch-up (entry switch, clear() of the entry it showed before switching while it waits in its fallback, recovery from clear() or render-to-mount removal, or Action end after a held change); it never renders on fetch start, equal-data refetch, failed refetch with data, or remove. A useIsFetching component commits a new render only when its boolean changes, its props change, or on Action end after a held change.",
     authority:
-      'SPEC.md, "再描画を減らす仕組み": "構造共有の結果が前の data と同じオブジェクト (Object.is) であれば、クライアントは useQuery と useQueries の購読者へ通知しない", "データだけを読むコンポーネントは取得の開始や終了、再取得の失敗では再描画されず".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-16: a refetch that returns equal data notifies nobody, and useIsFetching alone reports whether a fetch runs. A component that reads only data does not render when a fetch starts, ends, or fails.",
     limits:
       "Renders are observed through commits, so a render React discards without committing is not observed.",
   },
@@ -5337,9 +5334,9 @@ oracleProperty({
     statement:
       "For every history, a useQuery/useQueries component that shows a value equal to the one it showed before, with no fallback, change of entry, or remount between, shows the same object (Object.is).",
     authority:
-      'SPEC.md, "再描画を減らす仕組み": "構造共有は常に有効にする (TanStack と同じ)。再取得の結果のうち中身が変わっていない部分は、前のオブジェクトを使い回す", "set で書いた値にもかける".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: structural sharing is always on, for set as for a refetch.",
     limits:
-      "Only whole entry values are compared here; nested structural sharing is checked in core property tests. When an Action ends after the cache held a different value for the component's entry, the component may show an equal value as a new object: structural sharing compares a refetch with the cache's previous value, not with what the component shows.",
+      "Only whole entry values are compared here; nested structural sharing is checked in tests/core/utils.oracle.test.ts. When an Action ends after the cache held a different value for the component's entry, the component may show an equal value as a new object: structural sharing compares a refetch with the cache's previous value, not with what the component shows.",
   },
   histories: historiesFor(),
   model,
@@ -5388,7 +5385,7 @@ oracleProperty({
 // The fetching scopes law has its own model: the set of fetching entries across two namespaces,
 // `alpha` with two definitions and `beta` with one, seen by five `useIsFetching` components with an
 // entry, a definition, a namespace, no scope, and a scope that switches. A scope matches an entry
-// by namespace, definition, and input ("スコープ"). During an Action each component shows its value
+// by namespace, definition, and input. During an Action each component shows its value
 // from when the Action started, replaced at once when a fetch starts or clear() runs. The driver
 // fetches with `client.query`, so no `useQuery` holds an entry, and renders `useIsFetching` with
 // `renderToString` while a fetch runs to check the server's `false`.
@@ -6067,7 +6064,8 @@ oracleProperty({
   law: {
     statement:
       "Across multiple namespaces and definitions, useIsFetching isolates entry, definition, namespace, and omitted scopes, updates on scope switch, delivers false -> true and clear() outside startTransition during an Action while holding normal true -> false until the Action ends, and always returns false on the server.",
-    authority: 'SPEC.md, "キャッシュの変更の届け方", "スコープ".',
+    authority:
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-14: useIsFetching subscribes to one boolean for its scope. The start of a fetch and clear() are delivered outside a transition. A normal end is delivered inside one, with the new data. It returns false on a server, so that hydration matches.",
     limits: "Fetches are triggered via client.query; no useQuery components are mounted.",
   },
   histories: {
