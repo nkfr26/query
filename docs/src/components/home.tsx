@@ -71,7 +71,7 @@ export function Home({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
               @nkfr26/query
             </h1>
             <p className="text-lg/relaxed font-semibold md:text-2xl/relaxed">{tagline}</p>
-            <div className="flex flex-wrap gap-3 text-sm">
+            <div className="flex flex-wrap gap-4 text-sm">
               <Link
                 href={toPath(locale, "/getting-started")}
                 className="bg-fd-foreground text-fd-background rounded-md px-4 py-2 font-semibold transition-opacity hover:opacity-85"

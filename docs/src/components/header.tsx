@@ -52,12 +52,12 @@ export function Header({ children, className = "" }: { children?: ReactNode; cla
   const otherLocale = locale === "en" ? "ja" : "en";
 
   return (
-    <header className={`bg-fd-background/85 sticky z-20 border-b backdrop-blur-sm ${className}`}>
-      <div className="mx-auto flex h-14 max-w-[97rem] items-center gap-3 px-4 sm:gap-5 md:px-6">
+    <header className={`bg-fd-background/80 sticky z-20 border-b backdrop-blur-sm ${className}`}>
+      <div className="mx-auto flex h-14 max-w-[97rem] items-center gap-4 px-4 md:px-6">
         <Link href={toPath(locale, "/")} aria-label={text.home}>
           <Logo className="size-6.5" />
         </Link>
-        <nav className={`flex gap-3 sm:gap-4 ${children === undefined ? "" : "max-md:hidden"}`}>
+        <nav className={`flex gap-4 ${children === undefined ? "" : "max-md:hidden"}`}>
           <Link
             href={toPath(locale, "/getting-started")}
             aria-current={isGuide}
