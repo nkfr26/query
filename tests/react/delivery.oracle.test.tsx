@@ -827,6 +827,11 @@ function evaluate(history: History): Expected {
 
   const setData = (id: Input, content: Content) => {
     const entry = build(id);
+
+    if (entry.settled.kind === "data" && entry.settled.removed === true) {
+      reach.add("set writes a removed entry that a component shows");
+    }
+
     entry.fetch = undefined;
     entry.settled = { kind: "data", data: content, at: now };
     entry.sinceClear = [...entry.sinceClear, content];
@@ -3944,6 +3949,7 @@ const STATES = [
   "a shown entry is removed",
   "a component mounts a removed entry",
   "client.query reads a removed observed entry without fetching",
+  "set writes a removed entry that a component shows",
   "an entry is collected",
   "a component switches entries",
   "a component switches entries during an Action",
@@ -4179,6 +4185,35 @@ const constructed = [
           { kind: "invalidate", scope: 1 },
           { kind: "time", ms: 2500 },
           { kind: "visibility", state: "visible" },
+        ],
+      };
+    },
+  },
+  {
+    name: "set writes a removed entry that a component shows, then invalidate, focus, and client.query fetch it",
+    enters: [
+      "a shown entry is removed",
+      "set writes a removed entry that a component shows",
+      "focus or reconnect refetches",
+    ],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        actions: [
+          { kind: "remove", input: 1 },
+          { kind: "set", input: 1 },
+          { kind: "invalidate", scope: 1 },
+          answerAction(1),
+          { kind: "remove", input: 1 },
+          { kind: "set", input: 1 },
+          { kind: "time", ms: 1000 },
+          { kind: "visibility", state: "visible" },
+          answerAction(1),
+          { kind: "remove", input: 1 },
+          { kind: "set", input: 1 },
+          { kind: "time", ms: 1000 },
+          { kind: "client query", input: 1, mode: "plain" },
+          answerAction(1),
         ],
       };
     },
@@ -5200,6 +5235,19 @@ oracleProperty({
       corrupt: (trace) => {
         return corruptStep(trace, 3, (value) => {
           return { ...value, asked: [2, 0] };
+        });
+      },
+    },
+    {
+      name: "invalidate does not refetch an entry that set wrote after remove",
+      law: FETCHES,
+      history: {
+        constructed:
+          "set writes a removed entry that a component shows, then invalidate, focus, and client.query fetch it",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 3, (value) => {
+          return { ...value, asked: [0, 0] };
         });
       },
     },

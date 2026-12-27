@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import { startTransition, useActionState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -63,5 +63,30 @@ describe(useMutation, () => {
 
     await expect(screen.findByText("result: none")).resolves.toBeInTheDocument();
     expect(fn).toHaveBeenCalledOnce();
+  });
+
+  it("returns the same mutate and action when the component renders again", () => {
+    const client = createTestClient();
+
+    const saveTodo = defineMutation((title: string) => {
+      return title;
+    });
+
+    const { result, rerender } = renderHook(
+      () => {
+        return useMutation(saveTodo);
+      },
+      {
+        wrapper: ({ children }) => {
+          return <QueryProvider client={client}>{children}</QueryProvider>;
+        },
+      }
+    );
+
+    const first = result.current;
+    rerender();
+
+    expect(result.current.mutate).toBe(first.mutate);
+    expect(result.current.action).toBe(first.action);
   });
 });
