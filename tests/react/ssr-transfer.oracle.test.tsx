@@ -2789,6 +2789,17 @@ const constructed = [
     },
   },
   {
+    name: "a mount a staleTime after the data that replaced the browser's older data",
+    enters: ["server newer than the browser", "stale at mount", "stale at exact staleTime"],
+    build: (history: History): History => {
+      return plain(history, {
+        events: [{ ...fetchOf(0, 0), gap: 2000 }],
+        priors: [{ kind: "data", at: 0 }, none, none],
+        mountAfter: 55_000,
+      });
+    },
+  },
+  {
     name: "a page that is not a document",
     enters: ["a page that is not a document"],
     build: (history: History): History => {
@@ -2999,6 +3010,16 @@ const constructed = [
         write: { kind: "clear", id: 0, before: 1 },
         scriptGap: 45_000,
         readAfter: 89_999,
+      });
+    },
+  },
+  {
+    name: "an invalidate of one received entry after the scripts, beside another",
+    enters: ["an invalidate reaches unread data"],
+    build: (history: History): History => {
+      return plain(history, {
+        events: [fetchOf(0, 0), fetchOf(1, 1)],
+        write: { kind: "invalidate entry", id: 0, before: 4 },
       });
     },
   },

@@ -2632,6 +2632,39 @@ const constructed = [
     },
   },
   {
+    name: "a mutation predicts a value in the commit that mounts a component, after a refetch returns equal data",
+    enters: ["a mutation starts in the commit that mounts a component it predicts"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot(), slot({ mounted: false })],
+        actions: [
+          { kind: "invalidate", input: 1 },
+          answer(1),
+          mutateStep({ optimistic: "value", via: "mounting" }),
+        ],
+      };
+    },
+  },
+  {
+    name: "a mutation predicts a value in the commit that mounts a component, after a refetch fails",
+    enters: [
+      "a mutation starts in the commit that mounts a component it predicts",
+      "a refetch fails",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot(), slot({ mounted: false })],
+        actions: [
+          { kind: "invalidate", input: 1 },
+          answer(1, "failure"),
+          mutateStep({ optimistic: "value", via: "mounting" }),
+        ],
+      };
+    },
+  },
+  {
     name: "a mutation starts in the commit that mounts a component during another mutation's Action",
     enters: [
       "a mutation starts in the commit that mounts a component it predicts",
