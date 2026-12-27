@@ -64,22 +64,25 @@ export function Home({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
     <>
       <Header className="top-0" />
       <main className="mx-auto w-full max-w-5xl px-4 pt-14 pb-10 md:px-6 md:pt-20">
-        <div className="mb-10 flex flex-col gap-4 border-transparent max-md:border-x max-md:px-5">
-          <h1 className="flex items-center gap-[0.3em] font-mono text-3xl font-semibold tracking-tight whitespace-nowrap md:text-5xl">
-            <Logo className="size-[1.1em] shrink-0" />
-            @nkfr26/query
-          </h1>
-          <p className="text-lg/relaxed font-semibold md:text-2xl/relaxed">{tagline}</p>
-          <div className="flex flex-wrap gap-3 text-sm">
-            <Link
-              href={toPath(locale, "/getting-started")}
-              className="bg-fd-foreground text-fd-background rounded-md px-4 py-2 font-semibold transition-opacity hover:opacity-85"
-            >
-              {start}
-            </Link>
-            <InstallCommand copyLabel={copy} />
+        <div className="mb-10 lg:grid lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:items-center">
+          <div className="flex flex-col gap-4 border-transparent max-md:border-x max-md:px-5">
+            <h1 className="flex items-center gap-2 font-mono text-3xl font-semibold tracking-tight whitespace-nowrap md:gap-4 md:text-5xl">
+              <Logo className="size-[1.1em] shrink-0 lg:hidden" />
+              @nkfr26/query
+            </h1>
+            <p className="text-lg/relaxed font-semibold md:text-2xl/relaxed">{tagline}</p>
+            <div className="flex flex-wrap gap-3 text-sm">
+              <Link
+                href={toPath(locale, "/getting-started")}
+                className="bg-fd-foreground text-fd-background rounded-md px-4 py-2 font-semibold transition-opacity hover:opacity-85"
+              >
+                {start}
+              </Link>
+              <InstallCommand copyLabel={copy} />
+            </div>
+            <p className="text-fd-muted-foreground text-sm">{status}</p>
           </div>
-          <p className="text-fd-muted-foreground text-sm">{status}</p>
+          <Logo className="size-48 justify-self-center max-lg:hidden" />
         </div>
         <Demo lines={lines} locale={locale} />
         <p
