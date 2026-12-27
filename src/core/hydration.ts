@@ -111,7 +111,6 @@ export function hydrate(client: QueryClient, dehydratedState: DehydratedState): 
         holdUntilRead(received_, key, settled, delay);
       } else {
         query.settled_ = settled;
-        query.isInvalidated_ = false;
         changed_(query, !Object.is(previous, next));
       }
     }

@@ -184,7 +184,6 @@ export function createQueryClient(
     const query: Query<T, I> = {
       entry_: createEntry(definition_, input_),
       settled_: settled,
-      isInvalidated_: false,
       fetch_: null,
       observers_: new Set(),
       gcTimeout_: undefined,
@@ -245,7 +244,7 @@ export function createQueryClient(
       return [];
     }
 
-    const wasFetching = cancel(query);
+    cancel(query);
     const { settled_ } = query;
     const previous = settled_.kind_ === SETTLED_DATA ? settled_.data_ : undefined;
     const next = freezeInDevelopment(replaceEqualDeep(previous, data));
@@ -254,16 +253,12 @@ export function createQueryClient(
       promise === undefined
         ? { kind_: SETTLED_DATA, data_: next, dataUpdatedAt_: Date.now() }
         : { kind_: SETTLED_DATA, data_: next, dataUpdatedAt_: Date.now(), promise_: promise };
-    query.isInvalidated_ = false;
 
     if (!Object.is(previous, next)) {
       notifyData(query, false);
     }
 
-    if (wasFetching) {
-      hooks.fetching_?.notify_(query.entry_, false);
-    }
-
+    hooks.fetching_?.notify_(query.entry_, false);
     scheduleGc(query);
 
     return [query.entry_[ENTRY].queryHash_];
@@ -381,15 +376,12 @@ export function createQueryClient(
     };
 
     query.fetch_?.resolve_(promise);
-    const wasFetching = cancel(query);
+    cancel(query);
     controller.signal.addEventListener("abort", done);
     query.fetch_ = fetch;
-    query.isInvalidated_ = false;
     clearTimeout(query.gcTimeout_);
 
-    if (!wasFetching) {
-      hooks.fetching_?.notify_(query.entry_, false);
-    }
+    hooks.fetching_?.notify_(query.entry_, false);
 
     void run(query, fetch).finally(done);
 
@@ -443,15 +435,19 @@ export function createQueryClient(
   }
 
   function invalidateQuery(query: Query<unknown, unknown>): Promise<undefined> | undefined {
-    if (query.settled_.kind_ === SETTLED_DATA) {
-      query.settled_ = { ...query.settled_, isInvalidated_: true };
+    const { settled_ } = query;
+
+    if (settled_.kind_ === SETTLED_DATA) {
+      query.settled_ = { ...settled_, isInvalidated_: true };
     }
 
     if (query.observers_.size > 0 || query.fetch_ !== null) {
       return startFetch(query).promise_;
     }
 
-    query.isInvalidated_ = true;
+    if (settled_.kind_ !== SETTLED_DATA) {
+      query.settled_ = { kind_: SETTLED_EMPTY };
+    }
 
     return undefined;
   }
@@ -495,11 +491,8 @@ export function createQueryClient(
       return;
     }
 
-    const wasFetching = cancel(query);
-
-    if (wasFetching) {
-      hooks.fetching_?.notify_(query.entry_, false);
-    }
+    cancel(query);
+    hooks.fetching_?.notify_(query.entry_, false);
 
     const { settled_ } = query;
 
@@ -573,7 +566,7 @@ export function createQueryClient(
         const [query] = findAll(entry);
 
         return query === undefined
-          ? { settled_: { kind_: SETTLED_EMPTY }, isInvalidated_: false, fetch_: null }
+          ? { settled_: { kind_: SETTLED_EMPTY }, fetch_: null }
           : getSnapshot(query);
       },
       fetch_: (entry, target) => {

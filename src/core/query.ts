@@ -40,7 +40,6 @@ export interface Fetch {
 
 export interface Snapshot<T> {
   readonly settled_: Settled<T>;
-  readonly isInvalidated_: boolean;
   readonly fetch_: Promise<undefined> | null;
 }
 
@@ -58,29 +57,25 @@ export interface Observer<T> {
 export interface Query<T, I> {
   readonly entry_: QueryEntry<T, I>;
   settled_: Settled<T>;
-  isInvalidated_: boolean;
   fetch_: Fetch | null;
   readonly observers_: Set<Observer<T>>;
   gcTimeout_: ReturnType<typeof setTimeout> | undefined;
 }
 
-export function getSnapshot<T, I>({ settled_, isInvalidated_, fetch_ }: Query<T, I>): Snapshot<T> {
-  return { settled_, isInvalidated_, fetch_: fetch_?.promise_ ?? null };
+export function getSnapshot<T, I>({ settled_, fetch_ }: Query<T, I>): Snapshot<T> {
+  return { settled_, fetch_: fetch_?.promise_ ?? null };
 }
 
 export function isRemoved<T>(settled: Settled<T>): boolean {
   return settled.kind_ === SETTLED_DATA && settled.removed_ === true;
 }
 
-export function isStaleByTime<T>(
-  { settled_, isInvalidated_ }: Snapshot<T>,
-  staleTime: number
-): boolean {
+export function isStaleByTime<T>({ settled_ }: Snapshot<T>, staleTime: number): boolean {
   if (isRemoved(settled_)) {
     return false;
   }
 
-  if (settled_.kind_ === SETTLED_EMPTY || isInvalidated_) {
+  if (settled_.kind_ === SETTLED_EMPTY) {
     return true;
   }
 
