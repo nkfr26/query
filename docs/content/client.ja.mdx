@@ -1,0 +1,18 @@
+---
+title: クライアント
+---
+
+<include>../../tests/core/query-client-methods.test.ts#methods</include>
+
+各メソッドの動作は [API](/ja/api#methods) にあります。
+
+描画の中で呼んだ `client.get` は変更に追従しません。表示するデータには `useQuery` を使います。
+
+## loader で使う [#use-it-in-a-loader]
+
+`client.query(entry)` を await すると、データが届くまで前の画面が残ります。
+
+- 開くたびに取得するには、`client.query({ ...entry, staleTime: 0 })` と書きます
+- 画面の描画が1秒より後になる場合は、`staleTime` を長くします。長くしないと、もう一度取得します
+- `fn` で throw した `redirect` で画面が移動するのは、loader がそのクエリを await しているときだけです。ほかの場所ではふつうのエラーとして扱われます
+- ルーター自身のキャッシュは無効にします。TanStack Router では `defaultPreloadStaleTime: 0` を設定します

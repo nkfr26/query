@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .confirmed { fill: #e6f3fc; stroke: #037ac0 }
+    .predicted-soft { fill: #ffeedd }
+    .predicted { fill: none; stroke: #e56b00 }
+    @media (prefers-color-scheme: dark) {
+      .confirmed { fill: #0a3556; stroke: #40befd }
+      .predicted-soft { fill: #46290f }
+      .predicted { stroke: #fe860f }
+    }
+  </style>
+  <rect class="confirmed" x="3" y="11" width="17" height="17" rx="3" stroke-width="3" />
+  <rect class="predicted-soft" x="12" y="4" width="17" height="17" rx="3" fill-opacity="0.6" />
+  <rect class="predicted" x="12" y="4" width="17" height="17" rx="3" stroke-width="3" stroke-dasharray="10 5.713" stroke-dashoffset="-8.356" />
+</svg>

@@ -1,0 +1,109 @@
+---
+title: API
+---
+
+In the types, `Input`, `Data`, `Page`, and `PageParam` stand for your types.
+
+## Query client
+
+<api name="createQueryClient" />
+
+#### `options.queries` [#queries-options]
+
+[Getting started](/getting-started#options) lists the defaults.
+
+<api name="queriesOptions" />
+
+`options.mutations` takes `toError`. See [Errors](/errors#mutations).
+
+#### Second argument of `onError`
+
+<api name="onErrorContext" />
+
+<api name="QueryProvider" />
+
+<api name="useQueryClient" />
+
+## Methods of the client [#methods]
+
+<api name="client.query" />
+
+<api name="client.get" />
+
+<api name="client.set" />
+
+<api name="client.invalidate" />
+
+<api name="client.mutate" />
+
+<api name="client.remove" />
+
+<api name="client.clear" />
+
+## Queries
+
+<api name="defineQueries" />
+
+<api name="definitionOptions" />
+
+#### Second argument of `fn`
+
+<api name="queryContext" />
+
+<api name="infinite" />
+
+<api name="infiniteOptions" />
+
+#### Argument of `getNextPageParam`
+
+<api name="nextPageContext" />
+
+#### `data` of an infinite query
+
+<api name="infiniteData" />
+
+<api name="useQuery" />
+
+<api name="result" />
+
+Only infinite queries have `fetchNextPage` and `hasNextPage`.
+
+<api name="useQueries" />
+
+<api name="useIsFetching" />
+
+<api name="describeScope" />
+
+<api name="scopeDescription" />
+
+## Mutations
+
+<api name="defineMutation" />
+
+[Choose what to refetch](/mutations#choose-what-to-refetch) lists the defaults.
+
+<api name="mutationOptions" />
+
+#### Argument of `updates`
+
+<api name="updatesContext" />
+
+<api name="useMutation" />
+
+<api name="mutate" />
+
+<api name="mutationCall" />
+
+<api name="action" />
+
+## SSR
+
+<api name="injectQueryData" />
+
+<api name="injectQueryDataOptions" />
+
+<api name="receiveQueryData" />
+
+## Other
+
+<api name="noop" />

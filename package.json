@@ -1,7 +1,7 @@
 {
   "name": "@nkfr26/query",
   "version": "0.1.0",
-  "description": "Suspense-first data fetching and caching for Async React",
+  "description": "Data fetching for Async React with Suspense and Actions",
   "homepage": "https://github.com/nkfr26/query#readme",
   "bugs": {
     "url": "https://github.com/nkfr26/query/issues"
@@ -31,6 +31,8 @@
     "test": "vp test",
     "test:dist": "vp run build && vp test --config vitest.dist.config.ts",
     "check": "vp check",
+    "docs:dev": "vp run docs#dev",
+    "docs:build": "vp run docs#build",
     "prepublishOnly": "vp run build",
     "prepare": "vp config",
     "fallow": "fallow",

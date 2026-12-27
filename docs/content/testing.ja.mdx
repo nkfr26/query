@@ -1,0 +1,11 @@
+---
+title: テスト
+---
+
+ネットワークを msw でモックし、テストごとにクライアントを作ります。HTTP クライアントの再試行は無効にします。
+
+<include meta='title="vitest.setup.ts"'>../../tests/react/vitest.setup.ts</include>
+
+`render` は `await act(...)` で包みます。包まないと、suspend したコンポーネントが fallback のまま変わらないことがあります。
+
+<include meta='title="todos.test.tsx"'>../../tests/react/todos.test.tsx</include>

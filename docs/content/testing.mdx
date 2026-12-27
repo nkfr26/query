@@ -1,0 +1,11 @@
+---
+title: Testing
+---
+
+Mock the network with msw, and create a client per test. Turn off retries in the HTTP client.
+
+<include meta='title="vitest.setup.ts"'>../../tests/react/vitest.setup.ts</include>
+
+Wrap `render` in `await act(...)`. Without it, a component that suspends may stay in its fallback.
+
+<include meta='title="todos.test.tsx"'>../../tests/react/todos.test.tsx</include>

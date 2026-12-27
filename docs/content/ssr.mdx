@@ -1,0 +1,37 @@
+---
+title: SSR
+---
+
+Streaming SSR works with any framework that lets you edit both entry points. React Server Components are not supported.
+
+| Framework      | Server          | Browser          |
+| -------------- | --------------- | ---------------- |
+| React Router   | `entry.server`  | `entry.client`   |
+| TanStack Start | `src/server.ts` | `src/client.tsx` |
+
+## Server
+
+Create a client per request, and pipe the HTML through `injectQueryData`.
+
+<include meta='title="server.tsx"'>../../examples/todos/server.tsx</include>
+
+`fn` runs on both sides, so the HTTP client reads the URL and cookies from the current request.
+
+<include meta='title="api.ts"'>../../examples/todos/api.ts#request</include>
+
+- Give loaders the same client to send their data too
+- In TanStack Start, write `readRequestWith(getRequest)`
+- For a CSP, write `injectQueryData(client, { nonce })`
+
+## Browser
+
+Call `receiveQueryData` before `hydrateRoot`.
+
+<include meta='title="main.tsx"'>../../examples/todos/main.tsx</include>
+
+Set the client's `staleTime` above `0`, or the browser fetches the same data again.
+
+## What is sent
+
+- Failed entries are not sent. The browser fetches them again
+- Values go through `JSON.stringify`, so a `Date` becomes a string, and a `Map` or `Set` becomes empty. For other values, pass `serialize`, which returns a JavaScript expression and must escape it, such as `uneval` from devalue

@@ -77,7 +77,7 @@ function serve(requests: string[]) {
   );
 }
 
-describe("the client and mutation examples in SPEC.md", () => {
+describe("the client and mutation examples", () => {
   beforeAll(() => {
     server.listen();
   });
@@ -90,7 +90,7 @@ describe("the client and mutation examples in SPEC.md", () => {
     server.close();
   });
 
-  it("runs as written without React", async () => {
+  it("run without React", async () => {
     const requests: string[] = [];
     serve(requests);
 
@@ -100,20 +100,18 @@ describe("the client and mutation examples in SPEC.md", () => {
     const filters = "all";
     await client.query(todoQueries.list(filters));
 
+    // #region methods
     await client.query(todoQueries.detail(1));
 
+    // prefetch. swallow errors here, because usually they will fetch again in `useQuery`
     client.query(todoQueries.detail(1)).catch(noop);
 
     await client.query({ ...todoQueries.detail(1), staleTime: Infinity });
 
+    // an entry gives `Todo | undefined`, and a definition gives `[entry, Todo][]`
     client.get(todoQueries.detail(1));
 
     client.get(todoQueries.detail);
-
-    expectTypeOf(client.get(todoQueries.detail(1))).toEqualTypeOf<Todo | undefined>();
-    expectTypeOf(client.get(todoQueries.detail)).toEqualTypeOf<
-      [QueryEntry<Todo, number>, Todo][]
-    >();
 
     client.set(todoQueries.detail(1), todo);
 
@@ -123,6 +121,7 @@ describe("the client and mutation examples in SPEC.md", () => {
       });
     });
 
+    // the promise resolves once the refetch settles, and never rejects
     await client.invalidate();
 
     await client.invalidate(todoQueries);
@@ -134,7 +133,12 @@ describe("the client and mutation examples in SPEC.md", () => {
     const result = await client.mutate(addTodo, { input: { title: "Do Laundry" } });
 
     await client.mutate(clearCompletedTodos);
+    // #endregion methods
 
+    expectTypeOf(client.get(todoQueries.detail(1))).toEqualTypeOf<Todo | undefined>();
+    expectTypeOf(client.get(todoQueries.detail)).toEqualTypeOf<
+      [QueryEntry<Todo, number>, Todo][]
+    >();
     expect({ result, requests }).toStrictEqual({
       result: { success: true, data: { id: 3, title: "Do Laundry", done: false } },
       requests: ["/api/todos?filters=all", "POST /api/todos", "DELETE /api/todos?done=true"],

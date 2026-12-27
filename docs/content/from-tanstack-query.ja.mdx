@@ -1,0 +1,36 @@
+---
+title: TanStack Query からの移行
+---
+
+| TanStack Query | @nkfr26/query |
+| --- | --- |
+| `useSuspenseQuery`、`useSuspenseQueries` | `useQuery`、`useQueries` |
+| `useSuspenseInfiniteQuery` | `infinite` と `useQuery` |
+| `isFetching` | `useIsFetching(entry)` |
+| クエリの `error` | Error Boundary、`queries.onError` |
+| `enabled`、`skipToken` | 条件付きの描画 |
+| `select`、`combine` | 描画の中で値を計算する |
+| `initialData` | 一覧の `fn` で呼ぶ `client.set` |
+| `placeholderData` | `useDeferredValue`、または fallback で呼ぶ `client.get` |
+| `refetch`、`refetchQueries`、`resetQueries`、`invalidateQueries` | `client.invalidate` |
+| `fetchQuery` | `client.query(entry)` |
+| `prefetchQuery` | `client.query(entry).catch(noop)` |
+| `ensureQueryData` | `client.query({ ...entry, staleTime: Infinity })` |
+| `getQueryData`、`getQueriesData` | `client.get` |
+| `setQueryData`、`setQueriesData` | `client.set` |
+| `removeQueries` | `client.remove(entry)` |
+| `useQueryErrorResetBoundary` | `onReset` で呼ぶ `client.invalidate()` |
+| `dehydrate`、`HydrationBoundary` | `injectQueryData`、`receiveQueryData` |
+| `mutateAsync` | `mutate` |
+| ミューテーションの `isPending`、`data`、`error`、`reset` | `useTransition`、`useActionState` |
+| `onSuccess` での `invalidateQueries` | 既定の動作。対象は `invalidates` で絞る |
+| `onMutate` と、`onError` でのロールバック | `optimistic` |
+| `retry` | HTTP クライアントの再試行 |
+| ミューテーションを順番に実行する `scope` | `fn` を `pLimit(1)` で包む |
+
+次の機能にはまだ対応していません。
+
+- 届いた分からデータを表示するクエリ（`streamedQuery`）
+- オフライン中の一時停止（`networkMode`）と、キャッシュの保存（`persistQueryClient`）
+- 両方向に読み込む無限リスト（`fetchPreviousPage`）と、ページを捨てる無限リスト（`maxPages`）
+- キャッシュの中身を見る開発者ツール（`ReactQueryDevtools`）

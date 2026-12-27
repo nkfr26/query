@@ -1,0 +1,44 @@
+---
+title: Errors
+---
+
+## Queries
+
+An error reaches the Error Boundary only when the entry has no data. Retry with `invalidate`.
+
+<include meta='title="todo-list-page.tsx"'>
+  ../../examples/todos/todo-list-page.tsx#todo-list-page
+</include>
+
+When a refetch fails, the old data stays on the screen, and `queries.onError` receives the error with `hasData: true`.
+
+The library does not retry. Set retries in your HTTP client.
+
+## Mutations
+
+`mutate` returns a result and does not reject.
+
+```ts
+type MutationResult<T, E> =
+  { success: true; data: T; error?: never } | { success: false; error: E; data?: never };
+```
+
+Define one kind of error for each way your screens handle errors.
+
+<include meta='title="errors.ts"'>../../examples/todos/errors.ts#app-error</include>
+
+`toError` converts what `fn` threw. If `toError` throws, the original error goes to the Error Boundary. Throw only when the screen cannot continue, such as on a 401.
+
+<include meta='title="errors.ts"'>../../examples/todos/errors.ts#to-app-error</include>
+
+Register the type. `createQueryClient` then requires `mutations.toError`.
+
+<include meta='title="api.ts"'>../../examples/todos/api.ts#register</include>
+
+A definition's own `toError` replaces the client's.
+
+<include>../../tests/core/mutation-options.test.ts#to-error</include>
+
+## Errors in your callbacks
+
+When `onError`, `optimistic`, `updates`, `invalidates`, or `awaits` throws, the library reports the error with `reportError` and uses the default behavior.

@@ -1,0 +1,36 @@
+---
+title: Coming from TanStack Query
+---
+
+| TanStack Query | @nkfr26/query |
+| --- | --- |
+| `useSuspenseQuery`, `useSuspenseQueries` | `useQuery`, `useQueries` |
+| `useSuspenseInfiniteQuery` | `infinite` and `useQuery` |
+| `isFetching` | `useIsFetching(entry)` |
+| `error` of a query | Error Boundary, `queries.onError` |
+| `enabled`, `skipToken` | Conditional rendering |
+| `select`, `combine` | Derive values during render |
+| `initialData` | `client.set` in the `fn` of the list |
+| `placeholderData` | `useDeferredValue`, or `client.get` in the fallback |
+| `refetch`, `refetchQueries`, `resetQueries`, `invalidateQueries` | `client.invalidate` |
+| `fetchQuery` | `client.query(entry)` |
+| `prefetchQuery` | `client.query(entry).catch(noop)` |
+| `ensureQueryData` | `client.query({ ...entry, staleTime: Infinity })` |
+| `getQueryData`, `getQueriesData` | `client.get` |
+| `setQueryData`, `setQueriesData` | `client.set` |
+| `removeQueries` | `client.remove(entry)` |
+| `useQueryErrorResetBoundary` | `client.invalidate()` in `onReset` |
+| `dehydrate`, `HydrationBoundary` | `injectQueryData`, `receiveQueryData` |
+| `mutateAsync` | `mutate` |
+| `isPending`, `data`, `error`, `reset` of a mutation | `useTransition`, `useActionState` |
+| `onSuccess` with `invalidateQueries` | The default. Narrow it with `invalidates` |
+| `onMutate` with a rollback in `onError` | `optimistic` |
+| `retry` | Retries of the HTTP client |
+| `scope`, which runs mutations in order | `pLimit(1)` around `fn` |
+
+These are not supported yet:
+
+- Queries that show data as it streams (`streamedQuery`)
+- Pausing while offline (`networkMode`) and saving the cache (`persistQueryClient`)
+- Infinite lists that load in both directions (`fetchPreviousPage`) or drop pages (`maxPages`)
+- Developer tools that show the cache (`ReactQueryDevtools`)

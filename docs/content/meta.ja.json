@@ -1,0 +1,15 @@
+{
+  "pages": [
+    "getting-started",
+    "from-tanstack-query",
+    "---ガイド---",
+    "queries",
+    "mutations",
+    "errors",
+    "client",
+    "ssr",
+    "testing",
+    "---リファレンス---",
+    "api"
+  ]
+}

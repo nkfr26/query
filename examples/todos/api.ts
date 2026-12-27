@@ -5,6 +5,7 @@ import { getErrorMessage, toAppError } from "./errors.ts";
 import type { AppError } from "./errors.ts";
 import { toast } from "./toast.ts";
 
+// #region request
 let getRequest: (() => Request | undefined) | undefined;
 
 export function readRequestWith(read: () => Request | undefined) {
@@ -34,13 +35,17 @@ export const api = ky.create({
     ],
   },
 });
+// #endregion request
 
+// #region register
 declare module "../../src/index.ts" {
   interface Register {
     mutationError: AppError;
   }
 }
+// #endregion register
 
+// #region make-query-client
 export function makeQueryClient() {
   return createQueryClient({
     queries: {
@@ -58,3 +63,4 @@ export function makeQueryClient() {
     mutations: { toError: toAppError },
   });
 }
+// #endregion make-query-client

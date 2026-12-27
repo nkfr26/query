@@ -1,0 +1,37 @@
+---
+title: SSR
+---
+
+ストリーミング SSR はサーバーとブラウザの両方のエントリポイントを編集できるフレームワークなら、どれでも使えます。React Server Components には対応していません。
+
+| フレームワーク | サーバー        | ブラウザ         |
+| -------------- | --------------- | ---------------- |
+| React Router   | `entry.server`  | `entry.client`   |
+| TanStack Start | `src/server.ts` | `src/client.tsx` |
+
+## サーバー [#server]
+
+リクエストごとにクライアントを作り、HTML を `injectQueryData` に通します。
+
+<include meta='title="server.tsx"'>../../examples/todos/server.tsx</include>
+
+`fn` はサーバーとブラウザの両方で動きます。そのため、HTTP クライアントは URL と Cookie を現在のリクエストから読みます。
+
+<include meta='title="api.ts"'>../../examples/todos/api.ts#request</include>
+
+- loader のデータも送るには、loader に同じクライアントを渡します
+- TanStack Start では `readRequestWith(getRequest)` と書きます
+- CSP を使う場合は `injectQueryData(client, { nonce })` と書きます
+
+## ブラウザ [#browser]
+
+`hydrateRoot` の前に `receiveQueryData` を呼びます。
+
+<include meta='title="main.tsx"'>../../examples/todos/main.tsx</include>
+
+クライアントの `staleTime` は `0` より大きくします。`0` のままだと、ブラウザが同じデータをもう一度取得します。
+
+## 送られるデータ [#what-is-sent]
+
+- 失敗したエントリは送られません。ブラウザがもう一度取得します
+- 値は `JSON.stringify` で変換されます。そのため `Date` は文字列になり、`Map` と `Set` は空になります。ほかの値を送るには `serialize` を渡します。`serialize` は JavaScript の式を返す関数で、エスケープもこの関数で行う必要があります。devalue の `uneval` などが使えます

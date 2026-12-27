@@ -1,0 +1,69 @@
+---
+title: はじめに
+---
+
+<Callout type="warn">
+  このライブラリはまだ実験的なものです。今後のリリースで API が変わることがあります。
+</Callout>
+
+@nkfr26/query は [Async React](https://github.com/reactwg/async-react) のためのデータ取得ライブラリです。クエリの読み込み中の表示は Suspense に書き、ミューテーションは Action の中で呼びます。React 19.3 以降に対応しています。
+
+- `useQuery` は suspend するので、`data` が欠けることはありません
+- キャッシュを読み書きするときは、文字列のキーではなく定義を渡します
+- ミューテーションが成功すると、既定ですべてのクエリを invalidate します
+- 楽観的な値は画面に表示されるだけで、キャッシュには書き込まれません
+
+```sh
+npm install @nkfr26/query
+```
+
+## クライアントを作る [#create-a-client]
+
+<include meta='title="api.ts"'>../../examples/todos/api.ts#make-query-client</include>
+
+```tsx
+const client = makeQueryClient();
+
+<QueryProvider client={client}>
+  <App />
+</QueryProvider>;
+```
+
+ブラウザではエントリポイントで1つ作り、サーバーではリクエストごとに1つ作ります。コンポーネントの中では作らないでください。`useQueryClient()` がこのクライアントを返します。
+
+## データを表示する [#show-data]
+
+[定義したクエリ](/ja/queries#define-queries)のエントリを `useQuery` に渡します。
+
+<include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#todo-page</include>
+
+コンポーネントはデータが届くまで suspend し、最初の取得が失敗すると throw します。コンポーネントの上に `Suspense` と [Error Boundary](/ja/errors#queries) を置いてください。
+
+## ページの一覧 [#find-a-page]
+
+- [TanStack Query からの移行](/ja/from-tanstack-query): TanStack Query の API に代わるもの
+- [クエリ](/ja/queries): クエリの定義、複数のエントリの読み込み、無限クエリ
+- [ミューテーション](/ja/mutations): データの変更、再取得の対象の選択、楽観的更新
+- [エラー](/ja/errors): クエリの失敗の表示と再試行、ミューテーションのエラーの型
+- [クライアント](/ja/client): loader など、コンポーネントの外でのキャッシュの読み書き
+- [SSR](/ja/ssr): サーバーのデータを HTML のストリームでブラウザに送る方法
+- [テスト](/ja/testing): msw を使うテストの準備
+- [API](/ja/api): 関数、メソッド、オプションの一覧
+
+## オプション [#options]
+
+書いた場所のうち、対象がいちばん狭いところの値が使われます。
+
+| オプション | クライアント | 定義 | エントリ | 既定値 |
+| --- | --- | --- | --- | --- |
+| `staleTime` | ✓ | ✓ | ✓ | `0` |
+| `gcTime` | ✓ | ✓ |  | 5分。サーバーでは `Infinity` |
+| `toError` | ✓ | ✓ |  | `Error` に変換する |
+| `onError` | ✓ |  |  |  |
+| `refetchOnWindowFocus`、`refetchOnReconnect` | ✓ |  |  | `true` |
+
+`staleTime: 0` でも、コンポーネントは結果が出てから1秒間は再取得しません。`gcTime` は1秒以上になります。サーバーは定義の `gcTime` を無視します。
+
+## 対応ブラウザ [#browsers]
+
+Chrome 119、Edge 119、Firefox 121、Safari 17.4 と、それ以降のバージョンに対応しています。ライブラリが `Promise.withResolvers` を使うためです。パッケージは ESM だけです。

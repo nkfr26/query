@@ -1,0 +1,67 @@
+---
+title: Getting started
+---
+
+<Callout type="warn">@nkfr26/query is experimental. Its API may change in any release.</Callout>
+
+@nkfr26/query is a data fetching library for [Async React](https://github.com/reactwg/async-react). You show loading states with Suspense and call mutations in Actions. It supports React 19.3 and later.
+
+- `useQuery` suspends, so `data` is never missing
+- You pass definitions, not string keys, to read and change the cache
+- A successful mutation invalidates every query by default
+- Optimistic values are shown on the screen and are not written to the cache
+
+```sh
+npm install @nkfr26/query
+```
+
+## Create a client
+
+<include meta='title="api.ts"'>../../examples/todos/api.ts#make-query-client</include>
+
+```tsx
+const client = makeQueryClient();
+
+<QueryProvider client={client}>
+  <App />
+</QueryProvider>;
+```
+
+In the browser, create one client in the entry point. On a server, create one per request. Do not create the client inside a component. `useQueryClient()` returns it.
+
+## Show data
+
+Pass an entry of a [query that you defined](/queries#define-queries) to `useQuery`.
+
+<include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#todo-page</include>
+
+The component suspends until the data arrives, and throws when the first fetch fails. Put a `Suspense` and an [Error Boundary](/errors#queries) above it.
+
+## Find a page
+
+- [Coming from TanStack Query](/from-tanstack-query): find what replaces an API you know
+- [Queries](/queries): define queries, read several entries, and load pages of a list
+- [Mutations](/mutations): change data, choose what to refetch, and show optimistic values
+- [Errors](/errors): show and retry failed queries, and type the errors of mutations
+- [Client](/client): read and write the cache outside components, such as in a loader
+- [SSR](/ssr): send the server's data to the browser in the HTML stream
+- [Testing](/testing): set up tests with msw
+- [API](/api): look up functions, methods, and options
+
+## Options
+
+The most specific value applies.
+
+| Option | Client | Definition | Entry | Default |
+| --- | --- | --- | --- | --- |
+| `staleTime` | ✓ | ✓ | ✓ | `0` |
+| `gcTime` | ✓ | ✓ |  | 5 minutes, `Infinity` on a server |
+| `toError` | ✓ | ✓ |  | Converts to `Error` |
+| `onError` | ✓ |  |  |  |
+| `refetchOnWindowFocus`, `refetchOnReconnect` | ✓ |  |  | `true` |
+
+Components do not refetch for one second after a result, even with `staleTime: 0`. `gcTime` is at least one second. A server ignores the `gcTime` of definitions.
+
+## Browsers
+
+Chrome 119, Edge 119, Firefox 121, Safari 17.4, and later, because the library uses `Promise.withResolvers`. The package is ESM only.

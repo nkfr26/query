@@ -1,0 +1,65 @@
+---
+title: Mutations
+---
+
+## Define mutations
+
+<include meta='title="mutations.ts"'>../../examples/todos/mutations.ts</include>
+
+A success invalidates every entry. Entries that are on the screen or loading refetch now, and the others refetch when they are shown next. Queries defined with `staleTime: Infinity` are left out.
+
+## Call a mutation
+
+Call `mutate` inside an Action. An Action is the function that you pass to the `startTransition` of `useTransition`. The refetched results appear together, and `isPending` is `true` until then. The next example does not use `isPending`, so the user can click again at once.
+
+<include meta='title="toggle-todo-button.tsx"'>../../examples/todos/toggle-todo-button.tsx</include>
+
+Use `action` with `useActionState` to run one call at a time. `add("reset")` in a transition clears the result.
+
+<include meta='title="add-todo-form.tsx"'>../../examples/todos/add-todo-form.tsx</include>
+
+In the submit handler of a form library, call `await mutate(...)` without `startTransition`. Inside `startTransition`, the form library sets `isSubmitting` back to `false` before the mutation ends.
+
+<include meta='title="add-todo-page.tsx"'>../../examples/todos/add-todo-page.tsx</include>
+
+## Choose what to refetch
+
+| Option        | What it does                                       | Default           |
+| ------------- | -------------------------------------------------- | ----------------- |
+| `updates`     | Writes the response to entries, or removes entries | Nothing           |
+| `invalidates` | Chooses what to invalidate                         | Everything        |
+| `awaits`      | Chooses the refetches that the mutation waits for  | Every one started |
+
+Entries that `updates` wrote or removed do not refetch. `invalidates` and `awaits` take an array or a function.
+
+<include>../../tests/core/mutation-options.test.ts#invalidates</include>
+
+This mutation does not wait for a long list of projects.
+
+<include>../../tests/core/mutation-options.test.ts#awaits</include>
+
+Write `invalidates: []` when nothing on the server changes.
+
+## Optimistic updates
+
+`optimistic` shows a predicted value until the mutation ends. Then the server's value replaces it. If the mutation failed, the component shows the old value again.
+
+<OptimisticTimeline />
+
+<include meta='title="clear-completed-button.tsx"'>
+  ../../examples/todos/clear-completed-button.tsx
+</include>
+
+- Updaters must be pure, and must return the same object for items they do not change
+- A predicted entry always refetches, whatever `invalidates` and `awaits` say
+- If that refetch fails, the component shows the old value although the server made the change. To avoid this, write the response with `updates`
+
+`confirmed` holds the data without predictions. Compare it with `data` to mark pending items.
+
+<include meta='title="todo-list-page.tsx"'>
+  ../../examples/todos/todo-list-page.tsx#todo-list
+</include>
+
+## Run calls in order
+
+Wrap `fn` in `pLimit(1)` from [`p-limit`](https://github.com/sindresorhus/p-limit).

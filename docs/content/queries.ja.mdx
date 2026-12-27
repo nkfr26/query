@@ -1,0 +1,65 @@
+---
+title: クエリ
+---
+
+## クエリを定義する [#define-queries]
+
+<include meta='title="queries.ts"'>../../examples/todos/queries.ts</include>
+
+- `fn` が受け取る `input` は1つです。複数の値はオブジェクトにまとめます
+- `input` は JSON にできる値にします。プロパティの順序は問いません
+- `fn` は失敗したら必ず reject させます。`undefined` は失敗として扱われるので、データがないときは `null` を返します
+- 名前空間の名前（`"todos"`）はアプリの中で重複しないようにします
+
+## スコープ [#scopes]
+
+スコープはその下にあるすべてのエントリに一致します。
+
+| スコープ | 例                      |
+| -------- | ----------------------- |
+| 名前空間 | `todoQueries`           |
+| 定義     | `todoQueries.detail`    |
+| エントリ | `todoQueries.detail(1)` |
+
+エントリを作っても取得は始まりません。`describeScope(scope)` は、ログに出すための名前と `input` を返します。
+
+## データを読む [#read-data]
+
+<include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#todo-page</include>
+
+`useIsFetching()` にスコープを渡さなければ、キャッシュ全体が対象になります。`useQuery` が返すオブジェクトは描画のたびに新しくなるので、エフェクトの依存配列にはオブジェクトではなく `data` を入れます。
+
+1つのコンポーネントでだけ `staleTime` を変えるには、エントリをスプレッドします。次のフォームは、ユーザーが編集している間は再取得しません。
+
+<include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#edit-todo-page</include>
+
+`enabled` オプションはありません。データが必要なときだけ描画するコンポーネントに `useQuery` を書きます。
+
+## 複数のエントリを読む [#read-several-entries]
+
+`useQueries` は並列に取得します。1つのコンポーネントで `useQuery` を何度か呼ぶと、1つずつ順に取得します。
+
+<include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#todo-labels-page</include>
+
+コンポーネントが描画される前に取得を始めるには、[loader で `client.query()` を呼びます](/ja/client#use-it-in-a-loader)。
+
+## 無限クエリ [#infinite-queries]
+
+定義を `infinite` で包み、`useQuery` で読みます。
+
+<include meta='title="projects.tsx"'>../../examples/todos/projects.tsx</include>
+
+- `fn` は `getNextPageParam` より前に書きます。後に書くと、TypeScript が `lastPage` の型を推論できません
+- `getNextPageParam` が `undefined` か `null` を返すと、次のページはありません
+- 再取得ではすべてのページを順に読み込み直します。長い一覧では[再取得の対象を絞ります](/ja/mutations#choose-what-to-refetch)
+
+## 読み込み中も画面を残す [#keep-the-screen-while-data-loads]
+
+コンポーネントが読むエントリをデータのないものに切り替えると、Suspense の fallback が表示されます。前の画面を残すには切り替えを transition にします。
+
+- 自分で持つ state は `startTransition` の中で更新します
+- 検索欄や、transition を使わずに更新するライブラリでは、値を `useDeferredValue` に通します
+
+## データを書き換えない [#do-not-mutate-data]
+
+開発中は、キャッシュのデータが凍結されます。`todos.sort()` ではなく `[...todos].sort()` と書きます。

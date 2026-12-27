@@ -1,0 +1,44 @@
+---
+title: エラー
+---
+
+## クエリ [#queries]
+
+エラーが Error Boundary に届くのは、エントリにデータがないときだけです。`invalidate` で再試行します。
+
+<include meta='title="todo-list-page.tsx"'>
+  ../../examples/todos/todo-list-page.tsx#todo-list-page
+</include>
+
+再取得が失敗したときは、古いデータが画面に残り、`queries.onError` がエラーを `hasData: true` とともに受け取ります。
+
+ライブラリは自動で再試行しません。再試行は HTTP クライアントで設定してください。
+
+## ミューテーション [#mutations]
+
+`mutate` は結果を返し、reject しません。
+
+```ts
+type MutationResult<T, E> =
+  { success: true; data: T; error?: never } | { success: false; error: E; data?: never };
+```
+
+画面でのエラーの扱い方ごとに、エラーの種類を1つ定義します。
+
+<include meta='title="errors.ts"'>../../examples/todos/errors.ts#app-error</include>
+
+`toError` は、`fn` が throw したものを変換します。`toError` が throw すると、元のエラーが Error Boundary に届きます。throw するのは 401 のように画面を続けられないときだけにします。
+
+<include meta='title="errors.ts"'>../../examples/todos/errors.ts#to-app-error</include>
+
+型は次のように登録します。登録すると、`createQueryClient` で `mutations.toError` が必須になります。
+
+<include meta='title="api.ts"'>../../examples/todos/api.ts#register</include>
+
+定義に `toError` を書くと、クライアントの `toError` の代わりに使われます。
+
+<include>../../tests/core/mutation-options.test.ts#to-error</include>
+
+## コールバックの中のエラー [#errors-in-your-callbacks]
+
+`onError`、`optimistic`、`updates`、`invalidates`、`awaits` が throw すると、ライブラリはエラーを `reportError` で報告し、既定の動作をします。

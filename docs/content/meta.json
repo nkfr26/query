@@ -1,0 +1,17 @@
+{
+  "title": "@nkfr26/query",
+  "description": "Data fetching for Suspense and Actions in React 19.3 and later. [All pages in one file](/llms-full.txt)",
+  "pages": [
+    "getting-started",
+    "from-tanstack-query",
+    "---Guides---",
+    "queries",
+    "mutations",
+    "errors",
+    "client",
+    "ssr",
+    "testing",
+    "---Reference---",
+    "api"
+  ]
+}

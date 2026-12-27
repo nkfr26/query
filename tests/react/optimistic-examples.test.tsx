@@ -5,37 +5,13 @@ import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { makeQueryClient } from "../../examples/todos/api.ts";
-import { clearCompletedTodos } from "../../examples/todos/mutations.ts";
-import { todoQueries } from "../../examples/todos/queries.ts";
+import { ClearCompletedButton } from "../../examples/todos/clear-completed-button.tsx";
 import { toasts } from "../../examples/todos/toast.ts";
 import { TodoListPage } from "../../examples/todos/todo-list-page.tsx";
-import { QueryProvider, useMutation } from "../../src/index.ts";
+import { QueryProvider } from "../../src/index.ts";
 import { changes, CommitLog, mount } from "../support/mount.tsx";
 import { describeTodo, todosHandlers } from "../support/todos-server.ts";
 import { server } from "./vitest.setup.ts";
-
-function ClearCompletedButton() {
-  const { mutate: clearCompleted } = useMutation(clearCompletedTodos);
-
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        void clearCompleted({
-          optimistic: ({ set }) => {
-            set(todoQueries.list, (old) => {
-              return old.filter((todo) => {
-                return !todo.done;
-              });
-            });
-          },
-        });
-      }}
-    >
-      Clear completed
-    </button>
-  );
-}
 
 function rows(log: readonly string[]): string[] {
   return changes(
@@ -136,7 +112,7 @@ describe("AddTodoForm with optimistic", () => {
 });
 
 describe("clearCompleted with optimistic", () => {
-  it("takes the done todos out at once and keeps them out", async () => {
+  it("takes the done todos out at once, keeps them out, and cannot be pressed until it ends", async () => {
     server.use(
       ...todosHandlers([
         { id: 1, title: "Do Laundry", done: false },
@@ -145,8 +121,12 @@ describe("clearCompleted with optimistic", () => {
     );
     const log = await renderList(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear completed" }));
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Clear completed" });
+    fireEvent.click(button);
 
+    await vi.waitFor(() => {
+      expect(button.disabled).toBeTruthy();
+    });
     await vi.waitFor(() => {
       expect(rows(log)).toStrictEqual([
         "Do Laundry (Mark as done) | Buy Milk (Mark as open)",
@@ -159,5 +139,6 @@ describe("clearCompleted with optimistic", () => {
       "Do Laundry (Mark as done) | Buy Milk (Mark as open)",
       "Do Laundry (Mark as done)",
     ]);
+    expect(button.disabled).toBeFalsy();
   });
 });

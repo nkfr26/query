@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { makeQueryClient } from "../../examples/todos/api.ts";
 import { toAppError } from "../../examples/todos/errors.ts";
 import { removeTodo } from "../../examples/todos/mutations.ts";
-import { EditTodoPage, TodoPage } from "../../examples/todos/todo-page.tsx";
+import { EditTodoPage, TodoLabelsPage, TodoPage } from "../../examples/todos/todo-page.tsx";
 import type { Todo } from "../../examples/todos/types.ts";
 import { createQueryClient, QueryProvider } from "../../src/index.ts";
 import type { QueryClient } from "../../src/index.ts";
@@ -42,6 +42,24 @@ describe("the detail screens", () => {
 
     await expect(screen.findByRole("heading", { name: "Buy Milk" })).resolves.toBeInTheDocument();
     expect(screen.getByRole("textbox")).toHaveProperty("value", "Buy Milk");
+  });
+
+  it("shows the todo and the labels together in TodoLabelsPage", async () => {
+    server.use(
+      http.get("*/labels", () => {
+        return HttpResponse.json([{ id: 1, name: "Home" }]);
+      })
+    );
+
+    await renderWith(
+      makeQueryClient(),
+      <Suspense fallback={<p>loading</p>}>
+        <TodoLabelsPage todoId={2} />
+      </Suspense>
+    );
+
+    await expect(screen.findByRole("heading", { name: "Buy Milk" })).resolves.toBeInTheDocument();
+    expect(screen.getByRole("listitem").textContent).toBe("Home");
   });
 
   it("keeps showing the todo that removeTodo deletes, without refetching it into a 404", async () => {

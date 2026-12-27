@@ -1,0 +1,65 @@
+---
+title: Queries
+---
+
+## Define queries
+
+<include meta='title="queries.ts"'>../../examples/todos/queries.ts</include>
+
+- `fn` takes one `input`. Put several values in an object
+- `input` must be JSON. The order of properties does not matter
+- `fn` must reject on failure. Return `null` for missing data, because `undefined` is a failure
+- Each namespace name (`"todos"`) must be unique in the app
+
+## Scopes
+
+A scope matches every entry under it.
+
+| Scope      | Example                 |
+| ---------- | ----------------------- |
+| Namespace  | `todoQueries`           |
+| Definition | `todoQueries.detail`    |
+| Entry      | `todoQueries.detail(1)` |
+
+Creating an entry does not fetch. `describeScope(scope)` returns its names and `input` for logs.
+
+## Read data
+
+<include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#todo-page</include>
+
+`useIsFetching()` without a scope covers the whole cache. The object that `useQuery` returns is new on every render, so list `data`, not the object, in effect dependencies.
+
+Spread an entry to change its `staleTime` for one component. The next form does not refetch while the user edits it.
+
+<include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#edit-todo-page</include>
+
+There is no `enabled` option. Put the `useQuery` in a component that you render only when you need the data.
+
+## Read several entries
+
+`useQueries` fetches in parallel. Several `useQuery` calls in one component fetch one after another.
+
+<include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#todo-labels-page</include>
+
+To start before the component renders, call [`client.query()` in a loader](/client#use-it-in-a-loader).
+
+## Infinite queries
+
+Wrap the definition in `infinite`, and read it with `useQuery`.
+
+<include meta='title="projects.tsx"'>../../examples/todos/projects.tsx</include>
+
+- Write `fn` before `getNextPageParam`, or TypeScript cannot infer `lastPage`
+- There is no next page when `getNextPageParam` returns `undefined` or `null`
+- A refetch loads every page again, in order. [Narrow the refetch](/mutations#choose-what-to-refetch) for long lists
+
+## Keep the screen while data loads
+
+A component that switches to an entry without data shows the Suspense fallback. To keep the old screen, make the switch a transition.
+
+- For your own state, set it in `startTransition`
+- For a search box, or a library that updates without a transition, pass the value through `useDeferredValue`
+
+## Do not mutate data
+
+In development, cached data is frozen. Write `[...todos].sort()`, not `todos.sort()`.

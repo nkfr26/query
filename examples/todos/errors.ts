@@ -1,10 +1,12 @@
 import { isHTTPError } from "ky";
 import * as v from "valibot";
 
+// #region app-error
 export type AppError =
   | { kind: "conflict"; message: string }
   | { kind: "validation"; message: string; fields: Partial<Record<string, [string, ...string[]]>> }
   | { kind: "unexpected"; message: string; cause: unknown };
+// #endregion app-error
 
 type FieldErrors = Extract<AppError, { kind: "validation" }>["fields"];
 
@@ -45,6 +47,7 @@ export function getErrorMessage(error: unknown, fallback: string): string {
   return problem?.detail ?? problem?.title ?? fallback;
 }
 
+// #region to-app-error
 export function toAppError(error: unknown): AppError {
   if (isHTTPError(error)) {
     switch (error.response.status) {
@@ -76,3 +79,4 @@ export function toAppError(error: unknown): AppError {
     cause: error,
   };
 }
+// #endregion to-app-error

@@ -1,0 +1,18 @@
+---
+title: Client
+---
+
+<include>../../tests/core/query-client-methods.test.ts#methods</include>
+
+The [API](/api#methods) lists what each method does.
+
+`client.get` during render does not follow changes. Use `useQuery` for what you show.
+
+## Use it in a loader
+
+Await `client.query(entry)` to keep the previous screen until the data arrives.
+
+- To fetch on every visit, write `client.query({ ...entry, staleTime: 0 })`
+- If the screen renders more than a second later, set a longer `staleTime`, or it fetches again
+- A `redirect` thrown in `fn` navigates only when the loader awaits the query. Elsewhere it is an ordinary error
+- Turn off the router's own cache. In TanStack Router, set `defaultPreloadStaleTime: 0`

@@ -1,0 +1,109 @@
+---
+title: API
+---
+
+型の中の `Input`、`Data`、`Page`、`PageParam` は、アプリで使う型に置き換えて読んでください。
+
+## クライアント [#query-client]
+
+<api name="createQueryClient" />
+
+#### `options.queries` [#queries-options]
+
+既定値は[はじめに](/ja/getting-started#options)にあります。
+
+<api name="queriesOptions" />
+
+`options.mutations` には `toError` を渡せます。詳しくは[エラー](/ja/errors#mutations)を見てください。
+
+#### `onError` の2つ目の引数 [#second-argument-of-onerror]
+
+<api name="onErrorContext" />
+
+<api name="QueryProvider" />
+
+<api name="useQueryClient" />
+
+## クライアントのメソッド [#methods]
+
+<api name="client.query" />
+
+<api name="client.get" />
+
+<api name="client.set" />
+
+<api name="client.invalidate" />
+
+<api name="client.mutate" />
+
+<api name="client.remove" />
+
+<api name="client.clear" />
+
+## クエリ [#queries]
+
+<api name="defineQueries" />
+
+<api name="definitionOptions" />
+
+#### `fn` の2つ目の引数 [#second-argument-of-fn]
+
+<api name="queryContext" />
+
+<api name="infinite" />
+
+<api name="infiniteOptions" />
+
+#### `getNextPageParam` の引数 [#argument-of-getnextpageparam]
+
+<api name="nextPageContext" />
+
+#### 無限クエリの `data` [#data-of-an-infinite-query]
+
+<api name="infiniteData" />
+
+<api name="useQuery" />
+
+<api name="result" />
+
+`fetchNextPage` と `hasNextPage` は無限クエリにだけあります。
+
+<api name="useQueries" />
+
+<api name="useIsFetching" />
+
+<api name="describeScope" />
+
+<api name="scopeDescription" />
+
+## ミューテーション [#mutations]
+
+<api name="defineMutation" />
+
+既定の動作は[再取得の対象を選ぶ](/ja/mutations#choose-what-to-refetch)にあります。
+
+<api name="mutationOptions" />
+
+#### `updates` の引数 [#argument-of-updates]
+
+<api name="updatesContext" />
+
+<api name="useMutation" />
+
+<api name="mutate" />
+
+<api name="mutationCall" />
+
+<api name="action" />
+
+## SSR [#ssr]
+
+<api name="injectQueryData" />
+
+<api name="injectQueryDataOptions" />
+
+<api name="receiveQueryData" />
+
+## その他 [#other]
+
+<api name="noop" />

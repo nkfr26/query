@@ -1,0 +1,65 @@
+---
+title: ミューテーション
+---
+
+## ミューテーションを定義する [#define-mutations]
+
+<include meta='title="mutations.ts"'>../../examples/todos/mutations.ts</include>
+
+成功すると、すべてのエントリを invalidate します。画面に表示中か取得中のエントリはすぐに再取得し、ほかのエントリは次に表示されるときに再取得します。`staleTime: Infinity` で定義したクエリは対象になりません。
+
+## ミューテーションを呼ぶ [#call-a-mutation]
+
+`mutate` は Action の中で呼びます。Action は `useTransition` の `startTransition` に渡す関数です。再取得した結果がまとめて画面に出て、それまで `isPending` が `true` になります。次の例は続けて押せるように、`isPending` を使いません。
+
+<include meta='title="toggle-todo-button.tsx"'>../../examples/todos/toggle-todo-button.tsx</include>
+
+1回ずつ実行するには、`action` を `useActionState` と使います。transition の中で `add("reset")` を呼ぶと、結果が消えます。
+
+<include meta='title="add-todo-form.tsx"'>../../examples/todos/add-todo-form.tsx</include>
+
+フォームライブラリの送信ハンドラでは、`startTransition` で囲まずに `await mutate(...)` と書きます。囲むと、ミューテーションが終わる前にフォームライブラリの `isSubmitting` が `false` に戻ります。
+
+<include meta='title="add-todo-page.tsx"'>../../examples/todos/add-todo-page.tsx</include>
+
+## 再取得の対象を選ぶ [#choose-what-to-refetch]
+
+| オプション    | すること                                         | 既定               |
+| ------------- | ------------------------------------------------ | ------------------ |
+| `updates`     | レスポンスをエントリに書く、またはエントリを消す | 何もしない         |
+| `invalidates` | invalidate する対象を選ぶ                        | すべて             |
+| `awaits`      | ミューテーションが待つ再取得を選ぶ               | 始めた再取得すべて |
+
+`updates` で書いたエントリと消したエントリは再取得されません。`invalidates` と `awaits` には配列か関数を渡します。
+
+<include>../../tests/core/mutation-options.test.ts#invalidates</include>
+
+次のミューテーションはプロジェクトの長い一覧を待ちません。
+
+<include>../../tests/core/mutation-options.test.ts#awaits</include>
+
+サーバーで何も変わらないときは `invalidates: []` と書きます。
+
+## 楽観的更新 [#optimistic-updates]
+
+`optimistic` はミューテーションが終わるまで予測した値を表示します。終わるとサーバーの値に置き換わります。ミューテーションが失敗した場合は、コンポーネントが元の値を再び表示します。
+
+<OptimisticTimeline />
+
+<include meta='title="clear-completed-button.tsx"'>
+  ../../examples/todos/clear-completed-button.tsx
+</include>
+
+- updater は純粋な関数にし、変えない項目は同じオブジェクトのまま返します
+- 予測したエントリは `invalidates` と `awaits` の指定にかかわらず必ず再取得されます
+- その再取得が失敗すると、サーバーで変更が済んでいても、コンポーネントは元の値を表示します。これを避けるには `updates` でレスポンスを書きます
+
+`confirmed` には予測を含まないデータが入っています。`data` と比べると、未確定の項目に印を付けられます。
+
+<include meta='title="todo-list-page.tsx"'>
+  ../../examples/todos/todo-list-page.tsx#todo-list
+</include>
+
+## 順番に実行する [#run-calls-in-order]
+
+[`p-limit`](https://github.com/sindresorhus/p-limit) の `pLimit(1)` で `fn` を包みます。

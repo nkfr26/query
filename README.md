@@ -1,23 +1,38 @@
-# vite-plus-starter
+# @nkfr26/query
 
-A starter for creating a Vite Plus project.
+> [!WARNING]
+> @nkfr26/query is experimental. Its API may change in any release.
+
+A data fetching library for [Async React](https://github.com/reactwg/async-react). You show loading states with Suspense and call mutations in Actions. It supports React 19.3 and later.
+
+- `useQuery` suspends, so `data` is never missing.
+- You pass definitions, not string keys, to read and change the cache.
+- A successful mutation invalidates every query by default.
+- Optimistic values are shown on the screen and are not written to the cache.
+
+## Documentation
+
+The pages are in [`docs/content`](docs/content), in English and Japanese. To read them in a browser, run the site:
+
+```sh
+vp install
+vp run docs:dev
+```
+
+It opens at `http://localhost:5173`, and the Japanese pages are under `/ja`.
+
+[`examples/todos`](examples/todos) is a small app that uses the library.
 
 ## Development
 
-- Install dependencies:
-
-```bash
-vp install
-```
-
-- Run the unit tests:
-
-```bash
+```sh
+vp check
 vp test
+vp run tla
 ```
 
-- Build the library:
+[AGENTS.md](AGENTS.md) says how to change the code.
 
-```bash
-vp pack
-```
+## License
+
+[MIT](LICENSE)
