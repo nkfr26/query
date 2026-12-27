@@ -60,31 +60,17 @@ function isPlainObject(value: unknown): value is PlainObject {
   return prototype === Object.prototype || prototype === null;
 }
 
-export function replaceEqualDeep<T>(a: T | undefined, b: T, depth?: number): T;
-
-export function replaceEqualDeep(a: unknown, b: unknown, depth = 0): unknown {
-  if (Object.is(a, b) || depth > MAX_DEPTH) {
-    return b;
-  }
-
-  if (isPlainArray(a) && isPlainArray(b)) {
-    // oxlint-disable-next-line eslint/no-use-before-define -- replaceEqualArray recurses through replaceEqualDeep
-    return replaceEqualArray(a, b, depth);
-  }
-
-  // oxlint-disable-next-line eslint/no-use-before-define -- replaceEqualObject recurses through replaceEqualDeep
-  return isPlainObject(a) && isPlainObject(b) ? replaceEqualObject(a, b, depth) : b;
-}
+type Replace = (a: unknown, b: unknown) => unknown;
 
 function replaceEqualArray(
   a: readonly unknown[],
   b: readonly unknown[],
-  depth: number
+  replace: Replace
 ): readonly unknown[] {
   let copy: unknown[] | undefined = a.length === b.length ? undefined : [];
 
   for (const [index, bItem] of b.entries()) {
-    const value = replaceEqualDeep(a[index], bItem, depth + 1);
+    const value = replace(a[index], bItem);
 
     if (copy === undefined && !Object.is(value, a[index])) {
       copy = a.slice(0, index);
@@ -96,7 +82,7 @@ function replaceEqualArray(
   return copy ?? a;
 }
 
-function replaceEqualObject(a: PlainObject, b: PlainObject, depth: number): PlainObject {
+function replaceEqualObject(a: PlainObject, b: PlainObject, replace: Replace): PlainObject {
   const prototype: unknown = Object.getPrototypeOf(b);
   const keys = Object.keys(b);
   let unchanged = Object.getPrototypeOf(a) === prototype && keys.length === Object.keys(a).length;
@@ -104,7 +90,7 @@ function replaceEqualObject(a: PlainObject, b: PlainObject, depth: number): Plai
   const values = keys.map((key) => {
     const owned = Object.hasOwn(a, key);
     const aItem = owned ? a[key] : undefined;
-    const value = replaceEqualDeep(aItem, b[key], depth + 1);
+    const value = replace(aItem, b[key]);
     unchanged &&= owned && Object.is(value, aItem);
 
     return value;
@@ -125,6 +111,24 @@ function replaceEqualObject(a: PlainObject, b: PlainObject, depth: number): Plai
   }
 
   return copy;
+}
+
+export function replaceEqualDeep<T>(a: T | undefined, b: T, depth?: number): T;
+
+export function replaceEqualDeep(a: unknown, b: unknown, depth = 0): unknown {
+  if (Object.is(a, b) || depth > MAX_DEPTH) {
+    return b;
+  }
+
+  const replace: Replace = (aItem, bItem) => {
+    return replaceEqualDeep(aItem, bItem, depth + 1);
+  };
+
+  if (isPlainArray(a) && isPlainArray(b)) {
+    return replaceEqualArray(a, b, replace);
+  }
+
+  return isPlainObject(a) && isPlainObject(b) ? replaceEqualObject(a, b, replace) : b;
 }
 
 function deepFreeze(value: unknown, depth: number) {
