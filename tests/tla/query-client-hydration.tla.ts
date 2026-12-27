@@ -62,6 +62,24 @@ function dropQueryRef() {
   }
 }
 
+function emptySettled() {
+  settledKind = "empty";
+  settledAt = 0;
+  settledHasError = false;
+  settledInvalidated = false;
+  settledRemoved = false;
+}
+
+function dropQuery() {
+  if (observers > 0 && settledKind === "data") {
+    dataLossWhileObserved = true;
+  }
+
+  inQueries = false;
+  dropQueryRef();
+  emptySettled();
+}
+
 function takeHydrationValue(): boolean {
   if (!inReceived) {
     return false;
@@ -96,11 +114,7 @@ function build() {
 
   inQueries = true;
   dropQueryRef();
-  settledKind = "empty";
-  settledAt = 0;
-  settledHasError = false;
-  settledInvalidated = false;
-  settledRemoved = false;
+  emptySettled();
   observers = 0;
   fetchActive = false;
   gcArmed = false;
@@ -132,7 +146,6 @@ function doStartFetch() {
 }
 
 function doSetData() {
-  const hadData = settledKind === "data";
   cancelQuery();
 
   if (cqWaiting && !fetchActive) {
@@ -145,10 +158,6 @@ function doSetData() {
   settledInvalidated = false;
   settledRemoved = false;
   markSettledChanged();
-
-  if (hadData && observers > 0 && settledKind !== "data") {
-    dataLossWhileObserved = true;
-  }
 
   scheduleGc();
 }
@@ -189,7 +198,7 @@ export const hydrate = (at: Clock) => {
   const hasCurrentData = inQueries ? settledKind === "data" : inReceived;
   const currentAt: Clock = inQueries ? settledAt : recvAt;
 
-  if (!hasCurrentData || currentAt < at) {
+  if (!hasCurrentData || currentAt <= at) {
     if (inQueries) {
       const wasFetching = cancelQuery();
 
@@ -197,7 +206,7 @@ export const hydrate = (at: Clock) => {
         cqFetchDone = true;
       }
 
-      hydratedDuringCurrentFetch = false;
+      hydratedDuringCurrentFetch = fetchActive;
       settledKind = "data";
       settledAt = at;
       settledHasError = false;
@@ -335,13 +344,7 @@ export const remove = () => {
 
   if (observers === 0) {
     gcArmed = false;
-    inQueries = false;
-    dropQueryRef();
-    settledKind = "empty";
-    settledAt = 0;
-    settledHasError = false;
-    settledInvalidated = false;
-    settledRemoved = false;
+    dropQuery();
   } else if (settledKind === "data") {
     settledHasError = false;
     settledInvalidated = false;
@@ -374,19 +377,9 @@ export const clear = () => {
   gcArmed = false;
 
   if (observers === 0) {
-    inQueries = false;
-    dropQueryRef();
-    settledKind = "empty";
-    settledAt = 0;
-    settledHasError = false;
-    settledInvalidated = false;
-    settledRemoved = false;
+    dropQuery();
   } else {
-    settledKind = "empty";
-    settledAt = 0;
-    settledHasError = false;
-    settledInvalidated = false;
-    settledRemoved = false;
+    emptySettled();
     markSettledChanged();
   }
 };
@@ -401,13 +394,7 @@ export const gcFire = () => {
   }
 
   gcArmed = false;
-  inQueries = false;
-  dropQueryRef();
-  settledKind = "empty";
-  settledAt = 0;
-  settledHasError = false;
-  settledInvalidated = false;
-  settledRemoved = false;
+  dropQuery();
 };
 
 export const recvGcFire = () => {

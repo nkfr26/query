@@ -14,6 +14,7 @@ let phase: StreamPhase = "shell";
 let timerArmed = false;
 let shellHasChunk = false;
 let sentHasKey = false;
+let sentVal: Val = 0;
 let sentAt: Clock = 0;
 
 let scriptCount: 0 | 1 | 2 = 0;
@@ -21,13 +22,14 @@ let lastSentVal: Val = 0;
 let lastSentAt: Clock = 0;
 
 let duplicateSend = false;
+let missedSend = false;
 
 function takeScript() {
   if (!serverHasData) {
     return;
   }
 
-  if (sentHasKey && sentAt === serverAt) {
+  if (sentHasKey && sentVal === serverVal && sentAt === serverAt) {
     return;
   }
 
@@ -36,12 +38,24 @@ function takeScript() {
   }
 
   sentHasKey = true;
+  sentVal = serverVal;
   sentAt = serverAt;
   lastSentVal = serverVal;
   lastSentAt = serverAt;
 
   if (scriptCount < 2) {
     scriptCount = scriptCount === 0 ? 1 : 2;
+  }
+}
+
+function flushBeforeHtml() {
+  takeScript();
+
+  if (
+    serverHasData &&
+    (scriptCount === 0 || lastSentVal !== serverVal || lastSentAt !== serverAt)
+  ) {
+    missedSend = true;
   }
 }
 
@@ -88,7 +102,7 @@ export const transformChunk = (hasSafePoint: boolean) => {
   }
 
   if (hasSafePoint) {
-    takeScript();
+    flushBeforeHtml();
     phase = "in_flush";
   }
 
@@ -104,7 +118,7 @@ export const timerFire = () => {
 
   if (phase === "shell") {
     if (shellHasChunk) {
-      takeScript();
+      flushBeforeHtml();
     }
 
     phase = "between";
@@ -121,7 +135,7 @@ export const flushStream = () => {
   timerArmed = false;
 
   if (phase === "shell" && shellHasChunk) {
-    takeScript();
+    flushBeforeHtml();
   }
 
   phase = "closed";
@@ -138,6 +152,10 @@ export const cancelStream = () => {
 
 export const noDuplicateSend = () => {
   return !duplicateSend;
+};
+
+export const laterDataIsSentBeforeItsHtml = () => {
+  return !missedSend;
 };
 
 export const noTimerAfterCloseOrCancel = () => {

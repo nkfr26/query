@@ -101,7 +101,7 @@ export function hydrate(client: QueryClient, dehydratedState: DehydratedState): 
     const arrived = received_.get(key);
     const current = query?.settled_ ?? arrived?.settled_;
 
-    if (current?.kind_ !== SETTLED_DATA || current.dataUpdatedAt_ < at) {
+    if (current?.kind_ !== SETTLED_DATA || current.dataUpdatedAt_ <= at) {
       const previous = current?.kind_ === SETTLED_DATA ? current.data_ : undefined;
       const next = freezeInDevelopment(replaceEqualDeep(previous, data));
 

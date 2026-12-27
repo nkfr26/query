@@ -1,7 +1,8 @@
 import { trackHtml } from "./html-position.ts";
 import { dehydrate, hydrate } from "./hydration.ts";
-import type { DehydratedState } from "./hydration.ts";
+import type { DehydratedQuery, DehydratedState } from "./hydration.ts";
 import type { QueryClient } from "./query-client.ts";
+import { replaceEqualDeep } from "./utils.ts";
 
 interface Receiver {
   readonly push: (dehydratedState: DehydratedState) => void;
@@ -72,7 +73,7 @@ export function injectQueryData(
 ): TransformStream<Uint8Array, Uint8Array> {
   const encoder = new TextEncoder();
   const html = trackHtml();
-  const sent = new Map<string, number>();
+  const sent = new Map<string, DehydratedQuery>();
 
   // JSON.parse, not an object literal: a literal's `"__proto__": value` sets the prototype.
   const toScript =
@@ -90,16 +91,18 @@ export function injectQueryData(
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function takeScript(): Uint8Array | undefined {
-    const dehydratedState = dehydrate(client).filter(({ key, at }) => {
-      return sent.get(key) !== at;
+    const dehydratedState = dehydrate(client).filter(({ key, data, at }) => {
+      const last = sent.get(key);
+
+      return last?.at !== at || !Object.is(replaceEqualDeep(last.data, data), last.data);
     });
 
     if (dehydratedState.length === 0) {
       return undefined;
     }
 
-    for (const { key, at } of dehydratedState) {
-      sent.set(key, at);
+    for (const query of dehydratedState) {
+      sent.set(query.key, query);
     }
 
     return encoder.encode(

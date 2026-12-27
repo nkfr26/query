@@ -12,7 +12,7 @@ that takes received data into the cache (`src/core/query-client.ts#createQueryCl
 await server.query(todoQueries.detail(1)); // the API answered {"tags":{"__proto__":{"n":3}}}
 html.pipeThrough(injectQueryData(server, { nonce })); // → the same HTML bytes, plus <script nonce>s
 receiveQueryData(browser); browser.get(todoQueries.detail(1)); // → {"tags":{"__proto__":{"n":3}}}, own key
-// the browser already holds the entry from time b → replaced only by data fetched after b
+// the browser already holds the entry from time b → replaced by data fetched at b or later
 // a component that mounts within staleTime of the data's time → does not fetch
 browser.invalidate(todoQueries.detail(2)); // → every entry received and not read yet is invalidated
 ```
@@ -25,7 +25,7 @@ Three parts make up the handoff. The flushes: React writes HTML in flushes, chun
 macrotask, and each flush carries, at its first point where a script may go, the data the server
 cache got since the last one; the shell's data goes before `</head>`, or at the start of a page
 that is not a document. The arrival: the browser's cache takes received data unless it holds data
-for the entry from the same time or later, and updates any mounted component showing that entry
+for the entry from a later time, and updates any mounted component showing that entry
 once no React Action is running. The holding: unread received data counts as written when it
 arrived and stays the client's `gcTime` from then, while an entry already in the cache uses its
 definition's `gcTime` (reset from arrival when replaced); received data is fresh for `staleTime`
@@ -33,41 +33,31 @@ from the time it was fetched, like data that `set` wrote. Until someone reads it
 it only by its key, without its definition's `staleTime` or its `input`, so an invalidate or a
 `set` over a definition invalidates it whatever the scope.
 
-The laws, from SPEC.md, "SSR":
+The laws:
 
 - Round trip. For every JSON text the server's `fn` parsed whose data reaches the browser's cache,
   the browser's cache holds a value equal to `JSON.parse` of that text with every `-0` as `0`: the
-  same own keys (`__proto__` included), plain prototypes, and numbers ("サーバーで取得したデータは、
-  ブラウザが hydrate する前にキャッシュへ入れる"; the default serialization loses `Date`, `Map`,
-  and `Set` only). The `-0` rule is a decision (below).
-- Arrival and holding. For every entry, received data replaces what the browser holds only when it
-  was fetched later, and updates any mounted component showing that entry once no Action runs; data
+  same own keys (`__proto__` included), plain prototypes, and numbers.
+- Arrival and holding. For every entry, received data replaces what the browser holds unless that is
+  from a later time, and updates any mounted component showing that entry once no Action runs; data
   nobody reads is gone the client's `gcTime` after it arrived, while an entry already in the cache
   uses its definition's `gcTime`; a `remove` of the entry, or `clear()`, drops it, read or not,
   until data for it arrives again; every invalidate, and every `set` over a definition, invalidates
-  all data nobody has read yet, whatever its scope, until newer data arrives; and a component that
+  all data nobody has read yet, whatever its scope, until received data replaces it; and a component that
   mounts fetches exactly when the data it finds is `staleTime` old or more or invalidated, or there
-  is none, whatever happened to the entry before ("届いたデータの方が後に取得したものなら置き換え";
-  "受け取ってからクライアント全体の gcTime が過ぎると消す"; "届いた時点から gcTime を数え直す";
-  "invalidate と、定義を渡した set は、範囲にかかわらず、受け取ったまま一度も読まれないエントリを
-  すべて invalidate する"; "実行中の Action があると、transition の中で届けた変更は、実行中の
-  Action がすべて終わるまで画面に出ない").
+  is none, whatever happened to the entry before.
 - Flushes. For every sequence of flushes, each flush's script sits at the flush's first point where
   a script may go (before `</head>` for a document's shell, at the start of a page that is not a
-  document), and carries the data each entry holds when the script is written, unless that same
-  data was sent before; nothing is sent twice ("シェルを描画する間に取得したデータは、</head> の前
-  に入れる"; "後から取得したデータは、React が次に HTML を書き出すときに、その先頭に入れる"; "区切
-  りとみなした場所の後で最初に来る、差し込める位置に入れる").
+  document), and carries the data each entry holds when the script is written, unless that same data
+  was sent before; nothing is sent twice.
 - Failures. For every entry whose latest server fetch failed, or that the server invalidated or
   removed after its latest successful fetch, no script carries its data until a later fetch
-  succeeds ("サーバーで失敗したエントリは送らない"; "remove はサーバーで消したデータのエントリを
-  消す"; the invalidated case is a decision, below).
+  succeeds.
 - The HTML. For every response, the output without the injected scripts is the input byte for byte
   and parses via `parse5` to the same DOM tree and parser mode; each script carries the nonce; no
   output chunk is empty; the stream ends without an error, also when the reader cancels it, leaving
   no timer; and when `serialize` throws, the response fails with that error and ends before the
-  chunk that would have held the script ("差し込む <script> にその nonce を付
-  ける").
+  chunk that would have held the script.
 
 How the oracle knows: the model replays the server's fetches against the chunks and macrotasks to
 predict each script's place and `{ key, at }` items, then replays the browser's clock (prior
@@ -85,10 +75,10 @@ component's views, and the fetches a mount makes.
 
 Limits: one clock for the server and the browser (the data's time is the server's clock, as in
 TanStack Query); the HTML is a small document or fragment without raw text, `template`, `svg`, or
-`math` (`tests/core/html-position.property.test.ts` checks those places against parse5); only
+`math` (`tests/core/html-position.oracle.test.ts` checks those places against parse5); only
 default and throwing `serialize` (custom non-throwing `serialize` is not exercised); only finite
 `gcTime` (`gcTime: Infinity` is not exercised); cancelled responses require a macrotask after the
-shell (shell-phase `cancel()` is covered in `tests/core/ssr-transfer.property.test.ts`); among the
+shell (shell-phase `cancel()` is covered in `tests/core/ssr-transfer.test.tsx`); among the
 scripts, `set` with a direct value is not exercised; reads use
 `get(entry)` rather than `get(definition)`; `watch` is only enabled on an entry with a browser
 prior and no conflicting write (except `remove entry` during a running Action, which starts a
@@ -141,7 +131,8 @@ interface ServerEvent {
   readonly before: number;
   readonly kind: "fetch" | "fail" | "invalidate" | "remove";
   readonly response: JsonTree;
-  // Milliseconds since the server's previous event; -5000 is a server clock that goes back.
+  // Milliseconds since the server's previous event: 0 is two events in one millisecond, and -5000
+  // is a server clock that goes back.
   readonly gap: number;
 }
 
@@ -258,7 +249,7 @@ const histories: fc.Arbitrary<History> = fc.record({
         "remove" as const
       ),
       response: jsonTree,
-      gap: fc.oneof(fc.integer({ min: 1, max: 2000 }), fc.constant(-5000)),
+      gap: fc.oneof(fc.integer({ min: 0, max: 2000 }), fc.constantFrom(0, -5000)),
     }),
     { maxLength: 6 }
   ),
@@ -702,10 +693,25 @@ interface Carried {
   readonly stopped: readonly PushedItem[];
 }
 
+// Two fetches in one millisecond have the same time, so the time alone does not tell their data
+// apart.
+function isSameData(a: PlannedEvent, b: PlannedEvent): boolean {
+  return (
+    a.at === b.at &&
+    differs(
+      "pushes",
+      FLUSHES,
+      recordOf(JSON.parse(a.text), "keep"),
+      recordOf(JSON.parse(b.text), "keep"),
+      ""
+    ) === undefined
+  );
+}
+
 function carriedBy(
   plan: Plan,
   dataUpTo: number,
-  sent: Map<number, number>,
+  sent: Map<number, PlannedEvent>,
   reach: Set<string>
 ): Carried {
   const server = serverAfter(plan, dataUpTo);
@@ -713,9 +719,21 @@ function carriedBy(
   const items = [...server.values()].flatMap((entry) => {
     const { latest } = entry;
 
-    return latest !== undefined && !entry.blocked && sent.get(latest.id) !== latest.at
-      ? [latest]
-      : [];
+    if (latest === undefined || entry.blocked) {
+      return [];
+    }
+
+    const last = sent.get(latest.id);
+
+    if (last === undefined || !isSameData(last, latest)) {
+      return [latest];
+    }
+
+    if (last !== latest) {
+      reach.add("equal data of the same time is not sent again");
+    }
+
+    return [];
   });
 
   const stopped = [...server.values()].flatMap((entry) => {
@@ -733,11 +751,13 @@ function carriedBy(
   }
 
   for (const item of items) {
-    if (sent.has(item.id)) {
-      reach.add("sent again");
+    const last = sent.get(item.id);
+
+    if (last !== undefined) {
+      reach.add(last.at === item.at ? "sent again with the same time" : "sent again");
     }
 
-    sent.set(item.id, item.at);
+    sent.set(item.id, item);
   }
 
   return { items, stopped };
@@ -791,7 +811,7 @@ function scriptsOf(plan: Plan, reach: Set<string>): Planned {
   });
 
   const groups = groupsOf(plan, reach);
-  const sent = new Map<number, number>();
+  const sent = new Map<number, PlannedEvent>();
   const sentScriptIndex = new Map<string, number>();
   const scripts: Script[] = [];
   const allStopped: StoppedRecord[] = [];
@@ -866,7 +886,7 @@ function shouldWatchRefetch(history: History, draft: Plan): boolean {
 
   return scriptsOf(draft, new Set()).scripts.some((script) => {
     return script.items.some((item) => {
-      return item.id === watch && item.at > priorAt;
+      return item.id === watch && item.at >= priorAt;
     });
   });
 }
@@ -964,11 +984,6 @@ interface WriteRule {
   readonly effect: "invalidate" | "set" | "remove";
 }
 
-// SPEC.md, "SSR": "invalidate と、定義を渡した set は、範囲にかかわらず、受け取ったまま一度も読まれな
-// いエントリをすべて invalidate する" and "set は受け取ったエントリに値を書かずに invalidate する";
-// "client.get と client.set": "エントリを渡すと…set は、値か updater を受け取る" and "set の updater
-// はデータのあるエントリにだけ当てる"; "キャッシュを消す操作": remove and clear() drop an entry
-// that no component shows.
 const WRITE_RULES: Record<Exclude<BrowserWrite["kind"], "none">, WriteRule> = {
   "invalidate all": {
     names: false,
@@ -1144,7 +1159,13 @@ function expire(
 
 function arrivalReach(record: Held | undefined, item: PlannedEvent, reach: Set<string>): void {
   if (record?.source === "browser" && record.data !== undefined) {
-    reach.add("server newer than the browser");
+    reach.add(
+      record.data.at === item.at ? "same time on both sides" : "server newer than the browser"
+    );
+  }
+
+  if (record?.source === "server" && record.data?.at === item.at) {
+    reach.add("an arrival with the time of the one before");
   }
 
   if (record !== undefined && record.data === undefined) {
@@ -1176,8 +1197,7 @@ function arrivalReach(record: Held | undefined, item: PlannedEvent, reach: Set<s
   }
 }
 
-// The arrival: the cache takes received data unless it holds data for the entry from the same time
-// or later.
+// The arrival: the cache takes received data unless it holds data for the entry from a later time.
 function arrive(
   held: Map<number, Held>,
   item: PlannedEvent,
@@ -1186,11 +1206,9 @@ function arrive(
 ): void {
   const record = held.get(item.id);
 
-  if (record?.data !== undefined && record.data.at >= item.at) {
+  if (record?.data !== undefined && record.data.at > item.at) {
     if (record.source === "browser") {
-      reach.add(
-        record.data.at === item.at ? "same time on both sides" : "browser newer than the server"
-      );
+      reach.add("browser newer than the server");
     } else if (record.where === "received") {
       reach.add("an older arrival after a newer one");
     }
@@ -1212,7 +1230,7 @@ function arrive(
     reach.add("a cached entry receives equal server data again");
   }
 
-  // Newer data clears an invalidate.
+  // Data that replaces the browser's clears an invalidate.
   const base: Held = {
     where: record?.where ?? "received",
     data: { recorded, at: item.at },
@@ -2562,6 +2580,9 @@ const STATES = [
   "serialize throws in the shell",
   "serialize throws at stream end",
   "same time on both sides",
+  "sent again with the same time",
+  "equal data of the same time is not sent again",
+  "an arrival with the time of the one before",
   "held back before it was sent",
   "an older arrival after a newer one",
   "an invalidate reaches unread data",
@@ -2835,6 +2856,30 @@ const constructed = [
       return plain(history, {
         events: [fetchOf(1, 0, literal('"a"'))],
         priors: [none, { kind: "data", at: 1 }, none],
+      });
+    },
+  },
+  {
+    name: "one entry is fetched twice in one millisecond, in two flushes",
+    enters: ["sent again with the same time", "an arrival with the time of the one before"],
+    build: (history: History): History => {
+      return plain(history, {
+        events: [fetchOf(0, 0), { ...fetchOf(0, 1, literal('"a"')), gap: 0 }],
+      });
+    },
+  },
+  {
+    name: "one entry is removed and fetched again with equal data in one millisecond",
+    enters: ["equal data of the same time is not sent again"],
+    build: (history: History): History => {
+      const response: JsonTree = { kind: "array", items: [one] };
+
+      return plain(history, {
+        events: [
+          fetchOf(0, 0, response),
+          { ...fetchOf(0, 1), kind: "remove", gap: 0 },
+          { ...fetchOf(0, 1, response), gap: 0 },
+        ],
       });
     },
   },
@@ -3160,7 +3205,7 @@ oracleProperty({
     statement:
       "For every JSON text that the server's fn parsed and whose data reaches the browser's cache, the cache holds a value equal to JSON.parse of that text with every -0 as 0: the same own keys, a __proto__ key included, the same plain prototypes, and the same numbers.",
     authority:
-      'SPEC.md, "SSR": "サーバーで取得したデータは、ブラウザが hydrate する前にキャッシュへ入れる" and "送る値は既定では JSON.stringify で文字列にし…Date は文字列になり、Map と Set は中身が失われる". The -0 rule: decision by nkfr26 (GitHub nkfr26), 2026-12-10: -0 arrives as 0, as JSON.stringify writes it; an app that needs -0 passes serialize.',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-05: the server writes values with JSON.stringify and the browser reads them with JSON.parse. In an object literal, a __proto__ key would set the prototype. Decision by nkfr26 (GitHub nkfr26), 2026-12-10: -0 arrives as 0, as JSON.stringify writes it; an app that needs -0 passes serialize.",
     limits:
       "JSON values only: Date, Map, Set, and class instances need custom non-throwing serialize, which is not exercised. Reads use get(entry), not get(definition), and freezeInDevelopment / replaceEqualDeep reference preservation are not asserted here. Up to three entries and six server events per history.",
   },
@@ -3205,9 +3250,9 @@ oracleProperty({
   id: "ssr-transfer/arrival-and-holding",
   law: {
     statement:
-      "For every entry, received data replaces what the browser's cache holds only when the cache holds no data or data from an earlier time, and updates any mounted component showing that entry once no Action runs; data that nobody reads is gone the client's gcTime after it arrived, while an entry already in the cache uses its definition's gcTime; a remove of the entry, or clear(), drops it, read or not, until data for it arrives again; every invalidate, and every set over a definition, invalidates all received data that nobody has read yet, whatever its scope, until newer data arrives; and a component that mounts fetches exactly when the data it finds is staleTime old or more or invalidated, or there is none, whatever happened to the entry before the data arrived.",
+      "For every entry, received data replaces what the browser's cache holds unless the cache holds data from a later time, and updates any mounted component showing that entry once no Action runs; data that nobody reads is gone the client's gcTime after it arrived, while an entry already in the cache uses its definition's gcTime; a remove of the entry, or clear(), drops it, read or not, until data for it arrives again; every invalidate, and every set over a definition, invalidates all received data that nobody has read yet, whatever its scope, until received data replaces it; and a component that mounts fetches exactly when the data it finds is staleTime old or more or invalidated, or there is none, whatever happened to the entry before the data arrived.",
     authority:
-      'SPEC.md, "SSR": "同じエントリのデータがすでにあるときは、届いたデータの方が後に取得したものなら置き換え、そうでなければ届いたデータを捨てる", "データを置き換えたエントリを表示しているコンポーネントがなければ、届いた時点から gcTime を数え直す", "受け取ったまま一度も読まれないエントリは、受け取ってからクライアント全体の gcTime が過ぎると消す", "invalidate と、定義を渡した set は、範囲にかかわらず、受け取ったまま一度も読まれないエントリをすべて invalidate する" and "set は受け取ったエントリに値を書かずに invalidate する"; "キャッシュの変更の届け方": "実行中の Action があると、transition の中で届けた変更は、実行中の Action がすべて終わるまで画面に出ない"; "取得": "invalidate したデータは、新しいデータが入るまで、staleTime 以内でも古いとみなす"; "client.get と client.set": "set の updater はデータのあるエントリにだけ当てる". Decision by nkfr26 (GitHub nkfr26), 2026-12-10: received data clears an earlier invalidate as set does, as TanStack Query\'s hydrate replaces the whole state.',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-14: the data with the later time stays. The browser knows an entry that nobody has read only by its key, so every invalidate marks it as stale. This can cause an extra fetch but never shows old data. The cache drops it after the client's gcTime. Decision by nkfr26 (GitHub nkfr26), 2026-12-10: received data clears an earlier invalidate as set does, as TanStack Query's hydrate replaces the whole state. Decision by nkfr26 (GitHub nkfr26), 2026-12-27: when the times are equal, the data that arrives last stays, because two writes on the server can have the same millisecond.",
     limits:
       "One clock: the data's time is the server's clock, compared with the browser's as it is, so a server clock that goes back makes data fetched later look older, and the browser keeps the data it already has. Only finite gcTime is exercised (gcTime: Infinity is not). Mounts happen at least 1 second after the last arrival, so the 1-second rule for failures does not apply. Reads use get(entry), not get(definition). The browser's own data comes from set, from a failed fetch and invalidate, and from one write among the scripts; that write is an invalidate of every entry or of one, or a set with an updater over the definition or one entry, a remove of one entry, or clear(), never a set with a direct value. A mounted watch component is enabled only on an entry with a browser prior and no conflicting write except remove entry during a running Action (which starts a refetch while pinned).",
   },
@@ -3228,6 +3273,14 @@ oracleProperty({
       history: { constructed: "the browser's data is newer" },
       corrupt: (trace) => {
         return replaceCache(trace, 2, "a");
+      },
+    },
+    {
+      name: "the browser keeps its own data when server data of the same time arrives",
+      law: ARRIVAL,
+      history: { constructed: "the browser's data and the server's data have the same time" },
+      corrupt: (trace) => {
+        return replaceCache(trace, 1, { date: T0 + 1 });
       },
     },
     {
@@ -3297,7 +3350,7 @@ oracleProperty({
     statement:
       "For every sequence of flushes, each flush's script sits at the flush's first place where a script may go (before </head> for a document's shell, at the start of a page that is not a document) and carries the data that each entry holds when the script is written, unless that same data was sent before; nothing is sent twice.",
     authority:
-      'SPEC.md, "SSR": "シェルを描画する間に取得したデータは、</head> の前に入れる…document ではなく要素に描画する場合は、ストリームの先頭に入れる", "後から取得したデータは、React が次に HTML を書き出すときに、その先頭に入れる" and "区切りとみなした場所の後で最初に来る、差し込める位置に入れる".',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-05: data arrives before the HTML that reads it, because React hydrates each part as it arrives, and a component whose data is missing fetches it again.",
     limits:
       "The HTML has no raw text, template, svg, or math; tests/core/html-position.oracle.test.ts checks those places.",
   },
@@ -3316,6 +3369,16 @@ oracleProperty({
       name: "data fetched again is not sent again",
       law: FLUSHES,
       history: { constructed: "a macrotask after each chunk" },
+      corrupt: (trace) => {
+        return replaceAt(trace, "pushes", (value) => {
+          return isList(value) ? value.slice(0, 1) : value;
+        });
+      },
+    },
+    {
+      name: "a second fetch in the same millisecond is not sent",
+      law: FLUSHES,
+      history: { constructed: "one entry is fetched twice in one millisecond, in two flushes" },
       corrupt: (trace) => {
         return replaceAt(trace, "pushes", (value) => {
           return isList(value) ? value.slice(0, 1) : value;
@@ -3348,7 +3411,7 @@ oracleProperty({
     statement:
       "For every entry whose latest server fetch failed, or that the server invalidated or removed after its latest successful fetch, no script carries its data until a later fetch succeeds.",
     authority:
-      'SPEC.md, "SSR": "サーバーで失敗したエントリは送らない"; "キャッシュを消す操作": "remove はサーバーで消したデータのエントリを消す". The invalidated case: decision by nkfr26 (GitHub nkfr26), 2026-12-10: data the server invalidated is not sent, so the browser fetches it, as it would refetch data that TanStack Query sends marked invalidated.',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: a failure is not sent, because it would expose the server's error to the browser. The browser fetches the entry again. Decision by nkfr26 (GitHub nkfr26), 2026-12-10: data the server invalidated is not sent, so the browser fetches it, as it would refetch data that TanStack Query sends marked invalidated.",
     limits:
       "The server mounts an observer only around a remove event so the removed_ state is exercised; invalidates run without a mounted observer so they only mark the data.",
   },
@@ -3416,7 +3479,7 @@ oracleProperty({
     statement:
       "For every response, the output with the injected scripts removed equals the input byte for byte and parses via parse5 to the same DOM tree and parser mode, each script carries the nonce, no chunk of the output is empty, and the stream ends without an error, also when its reader cancels it, leaving no timer; when serialize throws, the response fails with that error and ends before the chunk that would have held the script.",
     authority:
-      'SPEC.md, "SSR": "injectQueryData(client) は HTML のストリームにつなぐ TransformStream を返す…<script> にして HTML に差し込む" and "injectQueryData は差し込む <script> にその nonce を付ける". Serialize error and no empty chunk: decision by nkfr26 (GitHub nkfr26), 2026-12-10: serialize failures abort the response before the chunk that would have held the script, and the stream passes on only chunks with bytes, as React writes them.',
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-05: injectQueryData is a TransformStream over any framework's HTML and puts the nonce on each script. Decision by nkfr26 (GitHub nkfr26), 2026-12-10: serialize failures abort the response before the chunk that would have held the script, and the stream passes on only chunks with bytes, as React writes them.",
     limits:
       "A small document or fragment; cancelled responses require a macrotask after the shell (shell-phase cancel() and arbitrary React HTML cut anywhere are in tests/core/ssr-transfer.test.tsx and tests/core/html-position.oracle.test.ts).",
   },
