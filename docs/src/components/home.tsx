@@ -24,7 +24,7 @@ const texts = {
     tagline: <>Data fetching for {asyncReact}</>,
     start: "Get started",
     copy: "Copy",
-    status: "This library is experimental. Its API may change in any release.",
+    status: "This library is experimental. Its API may change in future releases.",
   },
   ja: {
     tagline: <>{asyncReact} のためのデータ取得ライブラリ</>,

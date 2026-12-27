@@ -1,7 +1,7 @@
 # <img src="docs/public/favicon.svg" alt="" width="32" align="absmiddle"> @nkfr26/query
 
 > [!WARNING]
-> @nkfr26/query is experimental. Its API may change in any release.
+> @nkfr26/query is experimental. Its API may change in future releases.
 
 A data fetching library for [Async React](https://github.com/reactwg/async-react). You show loading states with Suspense and call mutations in Actions. It supports React 19.3 and later.
 
