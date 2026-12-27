@@ -58,21 +58,23 @@ This repository tests its design with `@tanstack/oracles`. An oracle captures th
 - Before you act on review findings, read `node_modules/@tanstack/oracles/skills/oracles-evaluate-review/SKILL.md` in full.
 - Lint each oracle file and each changed production file after you edit it. Fix every report. Do not disable a rule.
 - Typecheck each oracle file after you edit it (Vitest strips types without checking them).
-- Oracle files: `tests/**/*.oracle.test.{ts,tsx}`. Gap check: `node_modules/.bin/oracle-gaps --package . --config vitest.oracle.config.ts --source src/<path>.ts --seed <n> --no-store`.
+- Oracle files: `tests/**/*.oracle.test.{ts,tsx}`. Gap check: `vp run oracle:gaps --source src/<path>.ts --seed <n>`.
 
 <!-- END @tanstack/oracles -->
 
 ### Repository-specific oracle notes
 
-- **Gap check.** Run `vp run oracle:gaps --source src/<path>.ts --seed <n>`. The script passes `vitest.oracle.config.ts`, because `oracle-gaps` refuses a config that defines `test.projects`.
-- **Lint and typecheck.** `vp check` does both. `@tanstack/eslint-plugin-oracles` cannot run here, because `typescript-eslint` does not support TypeScript 7. Disable a lint rule only when TypeScript, React, or a vendor forces the code, and give the reason in a comment.
-- **React oracle files.** Start every `tests/react/*.oracle.test.tsx` file with `// @vitest-environment happy-dom`, because the gap check runs in Node by default. Record render observations in `useLayoutEffect`, not during render, because `vp test` also runs these files through React Compiler.
+- **Lint.** Disable a lint rule only when TypeScript, React, or a vendor requires the code that breaks it, and give the reason in a comment.
+- **Render observations.** In `tests/react/*.oracle.test.tsx`, record them in `useLayoutEffect`, not during render, because `vp test` also runs these files through React Compiler.
+
+## Protected files
+
+Ask before you change any of these with any tool: `vite.config.ts`, `tsconfig.json`, `.fallowrc.json`, `package.json`, `pnpm-workspace.yaml`, `.claude/settings.json`, `.vite-hooks/`, and `scripts/`.
 
 ## Where the design lives
 
-- **Usage.** `docs/content/`. Each page is in English (`<page>.mdx`) and Japanese (`<page>.ja.mdx`), so change both. Code blocks come from `examples/` and `tests/` through `<include>`, and a missing region fails the docs build. Run `vp run docs:build` after you change a page or an included file.
-- **Behavior.** The laws in the oracles. Each law's `authority` gives the reason. Add the history of a bug to the oracle that owns the code.
-- **Order of concurrent steps.** The models in `tests/tla/`. Run them with `vp run tla`, or `vp run tla <file>` for one. Only the `direct-*` models import `src/`. The others are written by hand and still pass when `src/` changes, so update them when you change the cache lifecycle, hydration, fetching notifications, infinite pagination, optimistic updates, or SSR transfer.
+- **Usage.** The pages are in `docs/content/`. Each page has an English file (`<page>.mdx`) and a Japanese file (`<page>.ja.mdx`), so change both. Run `vp run docs:build` after you change a page, or a file in `examples/` or `tests/` that a page includes.
+- **Order of concurrent steps.** The models are in `tests/tla/`. Run all of them with `vp run tla`, or one with `vp run tla tests/tla/<model>.tla.ts`. Only the `direct-*` models import `src/`. The others still pass when `src/` changes, so update them when you change the behavior they model.
 
 ## Naming
 

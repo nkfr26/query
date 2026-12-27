@@ -3,7 +3,7 @@
 > [!WARNING]
 > @nkfr26/query is experimental. Its API may change in future releases.
 
-A data fetching library for [Async React](https://github.com/reactwg/async-react). You show loading states with Suspense and call mutations in Actions. It supports React 19.3 and later.
+@nkfr26/query is a data fetching library for [Async React](https://github.com/reactwg/async-react). You show loading states with Suspense and call mutations in Actions. It supports React 19.3 and later.
 
 - `useQuery` suspends, so `data` is never missing.
 - You pass definitions, not string keys, to read and change the cache.
@@ -19,9 +19,9 @@ vp install
 vp run docs:dev
 ```
 
-It opens at `http://localhost:5173`, and the Japanese pages are under `/ja`.
+The site is at `http://localhost:5173`. The Japanese pages are under `/ja`.
 
-[`examples/todos`](examples/todos) has the code that the documentation shows. The tests import it.
+Most of the code in the documentation is from [`examples/todos`](examples/todos), which the tests import.
 
 ## Development
 
@@ -31,7 +31,7 @@ vp test
 vp run tla
 ```
 
-[AGENTS.md](AGENTS.md) says how to change the code.
+Read [AGENTS.md](AGENTS.md) before you change the code.
 
 ## License
 
