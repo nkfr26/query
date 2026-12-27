@@ -24,6 +24,8 @@ export type Settled<T> =
       readonly removed_?: true;
     };
 
+export const empty: Settled<never> = { kind_: SETTLED_EMPTY };
+
 export type SettledData<T> = Extract<Settled<T>, { readonly kind_: typeof SETTLED_DATA }>;
 
 export const FETCH_REFETCH = 0;
@@ -59,7 +61,7 @@ export interface Query<T, I> {
   settled_: Settled<T>;
   fetch_: Fetch | null;
   readonly observers_: Set<Observer<T>>;
-  gcTimeout_: ReturnType<typeof setTimeout> | undefined;
+  gcTimeout_?: ReturnType<typeof setTimeout>;
 }
 
 export function getSnapshot<T, I>({ settled_, fetch_ }: Query<T, I>): Snapshot<T> {
@@ -71,10 +73,6 @@ export function isRemoved<T>(settled: Settled<T>): boolean {
 }
 
 export function isStaleByTime<T>({ settled_ }: Snapshot<T>, staleTime: number): boolean {
-  if (isRemoved(settled_)) {
-    return false;
-  }
-
   if (settled_.kind_ === SETTLED_EMPTY) {
     return true;
   }
@@ -84,7 +82,8 @@ export function isStaleByTime<T>({ settled_ }: Snapshot<T>, staleTime: number): 
   }
 
   return (
-    settled_.isInvalidated_ === true ||
-    Date.now() - settled_.dataUpdatedAt_ >= Math.max(MIN_SUSPENSE_TIME_MS, staleTime || 0)
+    settled_.removed_ !== true &&
+    (settled_.isInvalidated_ === true ||
+      Date.now() - settled_.dataUpdatedAt_ >= Math.max(MIN_SUSPENSE_TIME_MS, staleTime || 0))
   );
 }

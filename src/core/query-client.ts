@@ -9,10 +9,19 @@ import {
   SETTLED_DATA,
   SETTLED_EMPTY,
   SETTLED_FAILED,
+  empty,
   getSnapshot,
   isRemoved,
 } from "./query.ts";
-import type { Fetch, FetchTarget, Observer, Query, Settled, Snapshot } from "./query.ts";
+import type {
+  Fetch,
+  FetchTarget,
+  Observer,
+  Query,
+  Settled,
+  SettledData,
+  Snapshot,
+} from "./query.ts";
 import { attempt } from "./report-global-error.ts";
 import { ENTRY, INTERNAL } from "./types.ts";
 import type {
@@ -70,6 +79,8 @@ export type InvalidateAction =
   | typeof INVALIDATE_ONLY
   | typeof INVALIDATE_AWAIT;
 
+type SetDataOptions = Partial<Pick<SettledData<unknown>, "dataUpdatedAt_" | "promise_">>;
+
 export interface QueryClientInternals {
   readonly observe_: <T>(entry: QueryEntry<T>, observer: Observer<T>) => () => void;
   readonly read_: <T>(entry: QueryEntry<T>) => Snapshot<T>;
@@ -84,7 +95,11 @@ export interface QueryClientInternals {
   ) => ReadonlyMap<string, Promise<undefined>>;
   readonly clears_: () => number;
   readonly queries_: ReadonlyMap<string, Query<unknown, unknown>>;
-  readonly changed_: (query: Query<unknown, unknown>, dataChanged: boolean) => void;
+  readonly setData_: (
+    query: Query<unknown, unknown>,
+    data: unknown,
+    options: SetDataOptions
+  ) => string;
   readonly toError_: ToError<MutationError> | undefined;
   readonly staleTime_: number;
   readonly gcTime_: number;
@@ -186,7 +201,6 @@ export function createQueryClient(
       settled_: settled,
       fetch_: null,
       observers_: new Set(),
-      gcTimeout_: undefined,
     };
 
     queries.set(queryHash_, query);
@@ -232,36 +246,25 @@ export function createQueryClient(
   function build<T, I>(entry: QueryEntry<T, I>): Query<T, I> {
     const [existing] = findAll(entry);
 
-    return existing ?? add(entry, { kind_: SETTLED_EMPTY });
+    return existing ?? add(entry, empty);
   }
 
-  function setData<T, I>(
-    query: Query<T, I>,
-    data: T,
-    promise?: Promise<undefined>
-  ): readonly string[] {
-    if (data === undefined) {
-      return [];
-    }
-
+  function setData<T, I>(query: Query<T, I>, data: T, options?: SetDataOptions): string {
     cancel(query);
     const { settled_ } = query;
     const previous = settled_.kind_ === SETTLED_DATA ? settled_.data_ : undefined;
     const next = freezeInDevelopment(replaceEqualDeep(previous, data));
 
-    query.settled_ =
-      promise === undefined
-        ? { kind_: SETTLED_DATA, data_: next, dataUpdatedAt_: Date.now() }
-        : { kind_: SETTLED_DATA, data_: next, dataUpdatedAt_: Date.now(), promise_: promise };
+    query.settled_ = { kind_: SETTLED_DATA, data_: next, dataUpdatedAt_: Date.now(), ...options };
 
     if (!Object.is(previous, next)) {
-      notifyData(query, false);
+      notifyData(query);
     }
 
     hooks.fetching_?.notify_(query.entry_, false);
     scheduleGc(query);
 
-    return [query.entry_[ENTRY].queryHash_];
+    return query.entry_[ENTRY].queryHash_;
   }
 
   function set<T, I>(
@@ -269,23 +272,30 @@ export function createQueryClient(
     value: T | Updater<T, I>
   ): readonly string[] {
     if (!isUpdater(value) && ENTRY in scope) {
-      return value === undefined ? [] : setData(build(scope), value);
+      return value === undefined ? [] : [setData(build(scope), value)];
     }
 
     if (!(ENTRY in scope)) {
       hooks.hydration_?.invalidate_();
     }
 
-    return findAll(scope).flatMap((query) => {
+    const written: string[] = [];
+
+    for (const query of findAll(scope)) {
       const { entry_, settled_ } = query;
 
-      return settled_.kind_ === SETTLED_DATA
-        ? setData(
-            query,
-            isUpdater(value) ? value(settled_.data_, { input: entry_[ENTRY].input_ }) : value
-          )
-        : [];
-    });
+      if (settled_.kind_ === SETTLED_DATA) {
+        const data = isUpdater(value)
+          ? value(settled_.data_, { input: entry_[ENTRY].input_ })
+          : value;
+
+        if (data !== undefined) {
+          written.push(setData(query, data));
+        }
+      }
+    }
+
+    return written;
   }
 
   async function run<T, I>(query: Query<T, I>, fetch: Fetch) {
@@ -332,7 +342,9 @@ export function createQueryClient(
     hooks.fetching_?.notify_(query.entry_, false);
 
     if ("data_" in outcome) {
-      setData(query, outcome.data_, Object.assign(fetch.promise_, { status: "fulfilled" }));
+      setData(query, outcome.data_, {
+        promise_: Object.assign(fetch.promise_, { status: "fulfilled" }),
+      });
 
       return;
     }
@@ -345,7 +357,7 @@ export function createQueryClient(
         : { kind_: SETTLED_FAILED, error_, errorUpdatedAt_: Date.now() };
 
     if (current.kind_ !== SETTLED_DATA) {
-      notifyData(query, false);
+      notifyData(query);
     }
 
     scheduleGc(query);
@@ -437,16 +449,11 @@ export function createQueryClient(
   function invalidateQuery(query: Query<unknown, unknown>): Promise<undefined> | undefined {
     const { settled_ } = query;
 
-    if (settled_.kind_ === SETTLED_DATA) {
-      query.settled_ = { ...settled_, isInvalidated_: true };
-    }
+    query.settled_ =
+      settled_.kind_ === SETTLED_DATA ? { ...settled_, isInvalidated_: true } : empty;
 
     if (query.observers_.size > 0 || query.fetch_ !== null) {
       return startFetch(query).promise_;
-    }
-
-    if (settled_.kind_ !== SETTLED_DATA) {
-      query.settled_ = { kind_: SETTLED_EMPTY };
     }
 
     return undefined;
@@ -527,7 +534,7 @@ export function createQueryClient(
       if (query.observers_.size === 0) {
         queries.delete(key);
       } else {
-        query.settled_ = { kind_: SETTLED_EMPTY };
+        query.settled_ = empty;
         notifyData(query, true);
       }
     }
@@ -565,9 +572,7 @@ export function createQueryClient(
       read_: (entry) => {
         const [query] = findAll(entry);
 
-        return query === undefined
-          ? { settled_: { kind_: SETTLED_EMPTY }, fetch_: null }
-          : getSnapshot(query);
+        return query === undefined ? { settled_: empty, fetch_: null } : getSnapshot(query);
       },
       fetch_: (entry, target) => {
         const query = build(entry);
@@ -580,16 +585,7 @@ export function createQueryClient(
         return generation;
       },
       queries_: queries,
-      changed_: (query, dataChanged) => {
-        cancel(query);
-        hooks.fetching_?.notify_(query.entry_, false);
-
-        if (dataChanged) {
-          notifyData(query, false);
-        }
-
-        scheduleGc(query);
-      },
+      setData_: setData,
       toError_: mutations?.toError,
       staleTime_: staleTime,
       gcTime_: gcTime,

@@ -91,7 +91,7 @@ function holdUntilRead(
 }
 
 export function hydrate(client: QueryClient, dehydratedState: DehydratedState): void {
-  const { queries_, changed_, gcTime_, hooks_ } = client[INTERNAL];
+  const { queries_, setData_, gcTime_, hooks_ } = client[INTERNAL];
   hooks_.hydration_ ??= createHydrationHook();
   const { received_ } = hooks_.hydration_;
   const delay = gcDelay(gcTime_);
@@ -102,16 +102,12 @@ export function hydrate(client: QueryClient, dehydratedState: DehydratedState): 
     const current = query?.settled_ ?? arrived?.settled_;
 
     if (current?.kind_ !== SETTLED_DATA || current.dataUpdatedAt_ <= at) {
-      const previous = current?.kind_ === SETTLED_DATA ? current.data_ : undefined;
-      const next = freezeInDevelopment(replaceEqualDeep(previous, data));
-
-      const settled = { kind_: SETTLED_DATA, data_: next, dataUpdatedAt_: at } as const;
-
       if (query === undefined) {
+        const next = freezeInDevelopment(replaceEqualDeep(arrived?.settled_.data_, data));
+        const settled = { kind_: SETTLED_DATA, data_: next, dataUpdatedAt_: at } as const;
         holdUntilRead(received_, key, settled, delay);
       } else {
-        query.settled_ = settled;
-        changed_(query, !Object.is(previous, next));
+        setData_(query, data, { dataUpdatedAt_: at });
       }
     }
   }
