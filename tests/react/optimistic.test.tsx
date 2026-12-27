@@ -544,6 +544,9 @@ async function runQueue(burned: number): Promise<string[]> {
     });
     await sleep(20);
     calls[0]?.reject(new Error("rejected"));
+    await vi.waitFor(() => {
+      expect(commits.at(-1)).toBe("data=1001 confirmed=10");
+    });
     await sleep(20);
     const started = commits.length;
     calls[1]?.resolve({ id: 1, value: 15 });

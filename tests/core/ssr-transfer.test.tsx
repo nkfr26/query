@@ -145,21 +145,47 @@ describe("where injectQueryData puts the data", () => {
   });
 
   it("puts the data of a Suspense boundary in front of the flush that shows it", async () => {
-    const html = await renderPage(
-      createTestClient(),
-      <main>
-        <Title id={1} />
-        <Suspense fallback={<p>Loading...</p>}>
-          <Title id={3} />
-        </Suspense>
-      </main>
+    const late = Promise.withResolvers<Todo>();
+
+    const lateQueries = defineQueries("late", {
+      todo: async () => {
+        return await late.promise;
+      },
+    });
+
+    function LateTitle() {
+      return <h1>{useQuery(lateQueries.todo()).data.title}</h1>;
+    }
+
+    const client = createTestClient();
+
+    const stream = await renderToReadableStream(
+      <QueryProvider client={client}>
+        <main>
+          <Title id={1} />
+          <Suspense fallback={<p>Loading...</p>}>
+            <LateTitle />
+          </Suspense>
+        </main>
+      </QueryProvider>
     );
+
+    const decoder = new TextDecoder();
+    let html = "";
+
+    for await (const chunk of stream.pipeThrough(injectQueryData(client))) {
+      html += decoder.decode(chunk, { stream: true });
+
+      if (html.includes("</main>")) {
+        late.resolve(todo(3));
+      }
+    }
 
     const boundary = html.indexOf('<div hidden id="S:0">');
 
-    expect(sentKeys(html)).toStrictEqual([['["todos","detail",1]'], ['["todos","detail",3]']]);
+    expect(sentKeys(html)).toStrictEqual([['["todos","detail",1]'], ['["late","todo"]']]);
     expect(sentKeys(html.slice(html.indexOf("</main>"), boundary))).toStrictEqual([
-      ['["todos","detail",3]'],
+      ['["late","todo"]'],
     ]);
     expect(html.slice(0, boundary)).toMatch(/<\/script>$/u);
   });
