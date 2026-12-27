@@ -1,4 +1,4 @@
-import { RotateCw } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 import { Suspense, useLayoutEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 
@@ -103,7 +103,7 @@ export function Demo({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
               className="text-fd-muted-foreground hover:bg-fd-accent hover:text-fd-accent-foreground grid size-8 cursor-pointer place-items-center rounded-md transition-colors"
               onClick={restart}
             >
-              <RotateCw className="size-4.25" />
+              <RotateCcw className="size-4.25" />
             </button>
           </div>
           <ul className="min-h-30 divide-y">
