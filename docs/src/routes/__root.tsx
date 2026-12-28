@@ -4,9 +4,15 @@ import { RootProvider } from "fumadocs-ui/provider/tanstack";
 
 import { SearchDialog } from "../components/search-dialog.tsx";
 import { parsePath, translations } from "../lib/i18n.ts";
+import type { Locale } from "../lib/i18n.ts";
 
 import appCss from "../styles/app.css?url";
 import japaneseFontCss from "../styles/japanese-font.css?url";
+
+const descriptions: Record<Locale, string> = {
+  en: "Data fetching for Async React",
+  ja: "Async React のためのデータ取得ライブラリ",
+};
 
 function RootComponent() {
   const { locale } = useLocation({
@@ -34,12 +40,19 @@ function RootComponent() {
 }
 
 export const Route = createRootRoute({
-  head: () => {
+  head: ({ matches }) => {
+    const description = descriptions[parsePath(matches.at(-1)?.pathname ?? "/").locale];
+
     return {
       meta: [
         { charSet: "utf-8" },
         { name: "viewport", content: "width=device-width, initial-scale=1" },
         { title: "@nkfr26/query" },
+        { name: "description", content: description },
+        { property: "og:type", content: "website" },
+        { property: "og:title", content: "@nkfr26/query" },
+        { property: "og:description", content: description },
+        { name: "twitter:card", content: "summary_large_image" },
       ],
       links: [
         { rel: "stylesheet", href: appCss },

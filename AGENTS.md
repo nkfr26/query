@@ -71,7 +71,7 @@ This repository tests its design with `@tanstack/oracles`. An oracle captures th
 
 Ask before you change any of these with any tool: `vite.config.ts`, `tsconfig.json`, `.fallowrc.json`, `package.json`, `pnpm-workspace.yaml`, `.claude/settings.json`, `.vite-hooks/`, and `scripts/`.
 
-## Where the design lives
+## Docs and TLA models
 
 - **Usage.** The pages are in `docs/content/`. Each page has an English file (`<page>.mdx`) and a Japanese file (`<page>.ja.mdx`), so change both. Run `vp run docs:build` after you change a page, or a file in `examples/` or `tests/` that a page includes.
 - **Order of concurrent steps.** The models are in `tests/tla/`. Run all of them with `vp run tla`, or one with `vp run tla tests/tla/<model>.tla.ts`. Only the `direct-*` models import `src/`. The others still pass when `src/` changes, so update them when you change the behavior they model.

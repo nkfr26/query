@@ -81,11 +81,15 @@ export const Route = createFileRoute("/_docs/$")({
     return data;
   },
   head: ({ loaderData }) => {
-    return loaderData
-      ? {
-          meta: [{ title: `${loaderData.title} | @nkfr26/query` }],
-          links: [{ rel: "alternate", type: "text/markdown", href: loaderData.markdownUrl }],
-        }
-      : {};
+    if (loaderData === undefined) {
+      return {};
+    }
+
+    const title = `${loaderData.title} | @nkfr26/query`;
+
+    return {
+      meta: [{ title }, { property: "og:title", content: title }],
+      links: [{ rel: "alternate", type: "text/markdown", href: loaderData.markdownUrl }],
+    };
   },
 });

@@ -62,9 +62,10 @@ The laws:
   it showed before, with no fallback, change of entry, or remount between, shows the same object
   (`Object.is`).
 - Fetching scopes. Across two namespaces and multiple definitions, `useIsFetching` isolates entry,
-  definition, namespace, and omitted scopes, updates on scope switches, delivers `false -> true` and
-  `clear()` urgently during an Action while holding normal `true -> false`, stays passive, and
-  always returns `false` on the server.
+  definition, namespace, and omitted scopes, updates on scope switches and no longer reads the
+  scope it showed before, also after it unmounts, delivers `false -> true` and `clear()` urgently
+  during an Action while holding normal `true -> false`, stays passive, and always returns `false`
+  on the server.
 
 How the oracle knows: the model replays each history on a model cache of two entries and four
 components, two `useQuery` or `useQueries` slots and two `useIsFetching` slots, from the
@@ -6288,7 +6289,7 @@ oracleProperty({
   id: "delivery/fetching-scopes",
   law: {
     statement:
-      "Across multiple namespaces and definitions, useIsFetching isolates entry, definition, namespace, and omitted scopes, updates on scope switch, delivers false -> true and clear() outside startTransition during an Action while holding normal true -> false until the Action ends, and always returns false on the server.",
+      "Across multiple namespaces and definitions, useIsFetching isolates entry, definition, namespace, and omitted scopes, updates on scope switch and no longer reads the scope it showed before, also after it unmounts, delivers false -> true and clear() outside startTransition during an Action while holding normal true -> false until the Action ends, and always returns false on the server.",
     authority:
       "Decision by nkfr26 (GitHub nkfr26), 2026-12-14: useIsFetching subscribes to one boolean for its scope. The start of a fetch and clear() are delivered outside a transition. A normal end is delivered inside one, with the new data. It returns false on a server, so that hydration matches.",
     limits: "Fetches are triggered via client.query; no useQuery components are mounted.",
