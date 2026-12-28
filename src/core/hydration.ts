@@ -1,6 +1,6 @@
 import { gcDelay } from "./query-client.ts";
 import type { QueryClient } from "./query-client.ts";
-import { SETTLED_DATA } from "./query.ts";
+import { DATA_INVALIDATED, SETTLED_DATA } from "./query.ts";
 import type { SettledData } from "./query.ts";
 import { INTERNAL } from "./types.ts";
 import { freezeInDevelopment, replaceEqualDeep } from "./utils.ts";
@@ -42,7 +42,10 @@ function createHydrationHook(): HydrationHook {
     },
     invalidate_: () => {
       for (const [key, arrived] of received) {
-        received.set(key, { ...arrived, settled_: { ...arrived.settled_, isInvalidated_: true } });
+        received.set(key, {
+          ...arrived,
+          settled_: { ...arrived.settled_, dataStatus_: DATA_INVALIDATED },
+        });
       }
     },
     clear_: () => {
@@ -62,8 +65,7 @@ export function dehydrate(client: QueryClient): DehydratedQuery[] {
     if (
       settled_.kind_ === SETTLED_DATA &&
       !("error_" in settled_) &&
-      settled_.isInvalidated_ !== true &&
-      settled_.removed_ !== true
+      settled_.dataStatus_ === undefined
     ) {
       dehydrated.push({ key, data: settled_.data_, at: settled_.dataUpdatedAt_ });
     }

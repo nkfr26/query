@@ -1,5 +1,11 @@
 import type { QueryClient } from "./query-client.ts";
-import { FETCH_NEXT_PAGE, FETCH_REFETCH, SETTLED_DATA } from "./query.ts";
+import {
+  DATA_INVALIDATED,
+  DATA_REMOVED,
+  FETCH_NEXT_PAGE,
+  FETCH_REFETCH,
+  SETTLED_DATA,
+} from "./query.ts";
 import type { FetchTarget } from "./query.ts";
 import { INTERNAL } from "./types.ts";
 import type { InfiniteDefinitionInput, QueryBehavior, QueryContext, QueryEntry } from "./types.ts";
@@ -113,13 +119,14 @@ export function infinite<I, P, Param>({
       client[INTERNAL].clears_() !== clears ||
       (running === undefined &&
         (settled_.kind_ !== SETTLED_DATA ||
-          settled_.removed_ === true ||
+          settled_.dataStatus_ === DATA_REMOVED ||
           !hasNextPage(settled_.data_)))
     ) {
       return;
     }
 
-    const refetchFirst = settled_.kind_ === SETTLED_DATA && settled_.isInvalidated_ === true;
+    const refetchFirst =
+      settled_.kind_ === SETTLED_DATA && settled_.dataStatus_ === DATA_INVALIDATED;
 
     const started = fetch_(entry, refetchFirst ? FETCH_REFETCH : FETCH_NEXT_PAGE);
     await started.promise_;

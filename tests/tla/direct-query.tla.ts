@@ -1,4 +1,10 @@
-import { isRemoved, SETTLED_DATA, SETTLED_EMPTY, SETTLED_FAILED } from "../../src/core/query.ts";
+import {
+  DATA_REMOVED,
+  isRemoved,
+  SETTLED_DATA,
+  SETTLED_EMPTY,
+  SETTLED_FAILED,
+} from "../../src/core/query.ts";
 import type { Settled } from "../../src/core/query.ts";
 
 let kind: 0 | 1 | 2 = 0;
@@ -14,7 +20,7 @@ export const removedOnlyOnData = () => {
 
   if (kind === SETTLED_DATA) {
     settled = removed
-      ? { kind_: SETTLED_DATA, data_: 1, dataUpdatedAt_: 0, removed_: true }
+      ? { kind_: SETTLED_DATA, data_: 1, dataUpdatedAt_: 0, dataStatus_: DATA_REMOVED }
       : { kind_: SETTLED_DATA, data_: 1, dataUpdatedAt_: 0 };
   } else if (kind === SETTLED_FAILED) {
     settled = { kind_: SETTLED_FAILED, error_: "e", errorUpdatedAt_: 0 };

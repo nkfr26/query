@@ -4,6 +4,8 @@ import type { HydrationHook } from "./hydration.ts";
 import { createNotifier } from "./notify.ts";
 import type { OptimisticHook } from "./optimistic.ts";
 import {
+  DATA_INVALIDATED,
+  DATA_REMOVED,
   FETCH_REFETCH,
   MIN_SUSPENSE_TIME_MS,
   SETTLED_DATA,
@@ -403,8 +405,8 @@ export function createQueryClient(
 
     if (
       cached.kind_ === SETTLED_DATA &&
-      (cached.removed_ === true ||
-        (cached.isInvalidated_ !== true &&
+      (cached.dataStatus_ === DATA_REMOVED ||
+        (cached.dataStatus_ === undefined &&
           Math.max(0, Date.now() - cached.dataUpdatedAt_) < (entry.staleTime ?? staleTime)))
     ) {
       return cached.data_;
@@ -446,7 +448,7 @@ export function createQueryClient(
     const { settled_ } = query;
 
     query.settled_ =
-      settled_.kind_ === SETTLED_DATA ? { ...settled_, isInvalidated_: true } : empty;
+      settled_.kind_ === SETTLED_DATA ? { ...settled_, dataStatus_: DATA_INVALIDATED } : empty;
 
     if (query.observers_.size > 0 || query.fetch_ !== null) {
       return startFetch(query).promise_;
@@ -506,7 +508,7 @@ export function createQueryClient(
         kind_: SETTLED_DATA,
         data_: settled_.data_,
         dataUpdatedAt_: settled_.dataUpdatedAt_,
-        removed_: true,
+        dataStatus_: DATA_REMOVED,
       };
     }
   }

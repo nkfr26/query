@@ -3434,7 +3434,7 @@ oracleProperty({
     authority:
       "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: a failure is not sent, because it would expose the server's error to the browser. The browser fetches the entry again. Decision by nkfr26 (GitHub nkfr26), 2026-12-10: data the server invalidated is not sent, so the browser fetches it, as it would refetch data that TanStack Query sends marked invalidated.",
     limits:
-      "The server mounts an observer only around a remove event so the removed_ state is exercised; invalidates run without a mounted observer so they only mark the data.",
+      "The server mounts an observer only around a remove event so the removed state is exercised; invalidates run without a mounted observer so they only mark the data.",
   },
   histories: historiesFor(),
   resolve,
