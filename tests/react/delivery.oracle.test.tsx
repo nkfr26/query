@@ -867,6 +867,11 @@ function evaluate(history: History): Expected {
     for (const id of slot.inputs) {
       const entry = build(id);
       entry.observers.add(slot.index);
+
+      if (entry.gcAt !== undefined) {
+        reach.add("a component shows an entry again before it is collected");
+      }
+
       entry.gcAt = undefined;
     }
 
@@ -3999,6 +4004,7 @@ const STATES = [
   "client.query reads a removed observed entry without fetching",
   "set writes a removed entry that a component shows",
   "an entry is collected",
+  "a component shows an entry again before it is collected",
   "a component switches entries",
   "a component switches entries during an Action",
   "clear() and set end a client.query that waits on an entry a component shows",
@@ -4296,6 +4302,23 @@ const constructed = [
           { kind: "visibility", state: "visible" },
           { kind: "online" },
           { kind: "time", ms: 1000 },
+        ],
+      };
+    },
+  },
+  {
+    name: "a component shows an entry again before it is collected, then set reaches it later",
+    enters: ["a component shows an entry again before it is collected"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        clientStaleTime: Infinity,
+        actions: [
+          { kind: "toggle", slot: 0, writeBeforeSubscribe: "none" },
+          { kind: "time", ms: 1000 },
+          { kind: "toggle", slot: 0, writeBeforeSubscribe: "none" },
+          { kind: "time", ms: 2500 },
+          { kind: "set", input: 1 },
         ],
       };
     },

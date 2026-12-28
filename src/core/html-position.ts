@@ -92,7 +92,7 @@ function isAsciiLetter(byte: number): boolean {
 }
 
 export interface HtmlPosition {
-  readonly toSafePoint_: (bytes: Uint8Array, start: number) => number | undefined;
+  readonly toSafePoint_: (bytes: Uint8Array) => number | undefined;
   readonly read_: (bytes: Uint8Array, start: number) => void;
   readonly headCloseOffset_: () => number | undefined;
   readonly firstSafeOffset_: () => number | undefined;
@@ -379,8 +379,8 @@ export function trackHtml(): HtmlPosition {
   }
 
   return {
-    toSafePoint_: (bytes, start) => {
-      return readUntil(bytes, start, true);
+    toSafePoint_: (bytes) => {
+      return readUntil(bytes, 0, true);
     },
     read_: (bytes, start) => {
       readUntil(bytes, start, false);

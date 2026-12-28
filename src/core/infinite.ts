@@ -111,7 +111,7 @@ export function infinite<I, P, Param>({
 
     if (
       client[INTERNAL].clears_() !== clears ||
-      (running === null &&
+      (running === undefined &&
         (settled_.kind_ !== SETTLED_DATA ||
           settled_.removed_ === true ||
           !hasNextPage(settled_.data_)))

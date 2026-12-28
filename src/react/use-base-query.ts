@@ -183,7 +183,7 @@ function fetchOptimistic(
 ): Pick<Fetch, "promise_"> {
   const { settled_, fetch_ } = snapshot;
 
-  if (settled_.kind_ === SETTLED_FAILED && fetch_ === null && !isStaleByTime(snapshot, 0)) {
+  if (settled_.kind_ === SETTLED_FAILED && fetch_ === undefined && !isStaleByTime(snapshot, 0)) {
     throw settled_.error_;
   }
 

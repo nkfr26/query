@@ -100,7 +100,7 @@ export const feed = (token: Token) => {
   const html = trackHtml();
   const bytes = encodeAscii(seq.join(""));
   html.read_(bytes, 0);
-  safeNow = html.toSafePoint_(new Uint8Array(0), 0) !== undefined;
+  safeNow = html.toSafePoint_(new Uint8Array(0)) !== undefined;
   firstSafe = html.firstSafeOffset_();
   headClose = html.headCloseOffset_();
 };

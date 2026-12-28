@@ -151,7 +151,7 @@ export function injectQueryData(
         html.read_(chunk, 0);
         controller.enqueue(chunk);
       } else {
-        const at = html.toSafePoint_(chunk, 0);
+        const at = html.toSafePoint_(chunk);
 
         if (at === undefined) {
           controller.enqueue(chunk);

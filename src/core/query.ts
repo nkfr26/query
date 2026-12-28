@@ -42,7 +42,7 @@ export interface Fetch {
 
 export interface Snapshot<T> {
   readonly settled_: Settled<T>;
-  readonly fetch_: Promise<undefined> | null;
+  readonly fetch_?: Promise<undefined> | undefined;
 }
 
 type Deliver<T> = {
@@ -65,7 +65,7 @@ export interface Query<T, I> {
 }
 
 export function getSnapshot<T, I>({ settled_, fetch_ }: Query<T, I>): Snapshot<T> {
-  return { settled_, fetch_: fetch_?.promise_ ?? null };
+  return { settled_, fetch_: fetch_?.promise_ };
 }
 
 export function isRemoved<T>(settled: Settled<T>): boolean {

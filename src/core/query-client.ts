@@ -140,14 +140,6 @@ export function isUpdater<T, I>(value: T | Updater<T, I>): value is Updater<T, I
   return typeof value === "function";
 }
 
-function cancel(query: Query<unknown, unknown>): boolean {
-  const { fetch_ } = query;
-  query.fetch_ = null;
-  fetch_?.abortController_.abort();
-
-  return fetch_ !== null;
-}
-
 export function createQueryClient(
   ...args: Registered extends true ? [options: QueryClientOptions] : [options?: QueryClientOptions]
 ): QueryClient {
@@ -176,6 +168,20 @@ export function createQueryClient(
       observer.onQueryUpdate_(snapshot, urgent);
     }
   });
+
+  function setFetch(query: Query<unknown, unknown>, next: Fetch | null, cleared = false) {
+    query.fetch_ = next;
+    hooks.fetching_?.notify_(query.entry_, cleared);
+  }
+
+  function cancel(query: Query<unknown, unknown>, cleared?: boolean) {
+    const { fetch_ } = query;
+
+    if (fetch_ !== null) {
+      setFetch(query, null, cleared);
+      fetch_.abortController_.abort();
+    }
+  }
 
   function scheduleGc(query: Query<unknown, unknown>) {
     clearTimeout(query.gcTimeout_);
@@ -257,11 +263,7 @@ export function createQueryClient(
 
     query.settled_ = { kind_: SETTLED_DATA, data_: next, dataUpdatedAt_: Date.now(), ...options };
 
-    if (!Object.is(previous, next)) {
-      notifyData(query);
-    }
-
-    hooks.fetching_?.notify_(query.entry_, false);
+    notifyData(query);
     scheduleGc(query);
 
     return query.entry_[ENTRY].queryHash_;
@@ -338,8 +340,7 @@ export function createQueryClient(
       return;
     }
 
-    query.fetch_ = null;
-    hooks.fetching_?.notify_(query.entry_, false);
+    setFetch(query, null);
 
     if ("data_" in outcome) {
       setData(query, outcome.data_, {
@@ -356,10 +357,7 @@ export function createQueryClient(
         ? { ...current, error_ }
         : { kind_: SETTLED_FAILED, error_, errorUpdatedAt_: Date.now() };
 
-    if (current.kind_ !== SETTLED_DATA) {
-      notifyData(query);
-    }
-
+    notifyData(query);
     scheduleGc(query);
 
     attempt(() => {
@@ -390,10 +388,8 @@ export function createQueryClient(
     query.fetch_?.resolve_(promise);
     cancel(query);
     controller.signal.addEventListener("abort", done);
-    query.fetch_ = fetch;
+    setFetch(query, fetch);
     clearTimeout(query.gcTimeout_);
-
-    hooks.fetching_?.notify_(query.entry_, false);
 
     void run(query, fetch).finally(done);
 
@@ -499,7 +495,6 @@ export function createQueryClient(
     }
 
     cancel(query);
-    hooks.fetching_?.notify_(query.entry_, false);
 
     const { settled_ } = query;
 
@@ -524,12 +519,8 @@ export function createQueryClient(
     hooks.hydration_?.clear_();
 
     for (const [key, query] of queries) {
-      const wasFetching = cancel(query);
+      cancel(query, true);
       clearTimeout(query.gcTimeout_);
-
-      if (wasFetching) {
-        hooks.fetching_?.notify_(query.entry_, true);
-      }
 
       if (query.observers_.size === 0) {
         queries.delete(key);
@@ -572,7 +563,7 @@ export function createQueryClient(
       read_: (entry) => {
         const [query] = findAll(entry);
 
-        return query === undefined ? { settled_: empty, fetch_: null } : getSnapshot(query);
+        return query === undefined ? { settled_: empty } : getSnapshot(query);
       },
       fetch_: (entry, target) => {
         const query = build(entry);
