@@ -4998,6 +4998,43 @@ const constructed = [
     },
   },
   {
+    name: "a write reaches a component as it mounts, then clear() and a later set reach it during an Action",
+    enters: [
+      "the cache changes between a render and its mount",
+      "a component shows again after clear() during an Action",
+    ],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [],
+        slots: [querySlot({ mounted: false }), querySlot({ input: 2, mounted: false })],
+        actions: [
+          { kind: "toggle", slot: 0, writeBeforeSubscribe: "remove then set" },
+          { kind: "action starts" },
+          { kind: "clear" },
+          { kind: "set", input: 1 },
+        ],
+      };
+    },
+  },
+  {
+    name: "useIsFetching switches scopes during an Action while a component starts a fetch of the previous scope",
+    enters: ["a fetching observer switches scopes"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [],
+        slots: [querySlot({ mounted: false }), querySlot({ kind: "queries" })],
+        fetchingSlots: [fetchingSlot({ scope: 2 }), fetchingSlot({ scope: 1, mounted: false })],
+        actions: [
+          { kind: "remove", input: 2 },
+          { kind: "action starts" },
+          { kind: "switch fetching", slot: 0, scope: 1 },
+        ],
+      };
+    },
+  },
+  {
     name: "an Action holds a set value and ends on a refetch equal to the value before it",
     enters: [
       "an Action holds a change",
@@ -5784,6 +5821,21 @@ function SsrFetchingProbe({ scope }: { readonly scope: QueryScope | undefined })
   return String(useIsFetching(scope));
 }
 
+function withReadCallback(
+  scope: QueryScope | undefined,
+  onRead: () => void
+): QueryScope | undefined {
+  return scope === undefined
+    ? undefined
+    : new Proxy(scope, {
+        has: (target, key) => {
+          onRead();
+
+          return Reflect.has(target, key);
+        },
+      });
+}
+
 async function driveScopes(
   history: ScopeHistory,
   observe: (checkpoint: string, value: unknown) => void
@@ -5900,6 +5952,21 @@ async function driveScopes(
 
   const values: boolean[] = [false, false, false, false, false];
   let dynamicScope: DynamicScopeName = history.initialDynamic;
+  let shown = 0;
+  let formerReads = 0;
+
+  const showScope = (name: DynamicScopeName): QueryScope | undefined => {
+    shown += 1;
+    const own = shown;
+
+    return withReadCallback(scopeOfDynamic(name), () => {
+      if (own !== shown) {
+        formerReads += 1;
+      }
+    });
+  };
+
+  let shownScope = showScope(dynamicScope);
   const starterRef: Starter = { current: undefined };
 
   function ScopeProbeView({
@@ -5927,7 +5994,7 @@ async function driveScopes(
         <ScopeProbe index={1} scope={alpha.a} />
         <ScopeProbe index={2} scope={alpha} />
         <ScopeProbe index={3} scope={undefined} />
-        <ScopeProbe index={4} scope={scopeOfDynamic(dynamicScope)} />
+        <ScopeProbe index={4} scope={shownScope} />
         <Upload starterRef={starterRef} />
       </QueryProvider>
     );
@@ -5991,7 +6058,11 @@ async function driveScopes(
           }
 
           case "switch": {
-            dynamicScope = step.scope;
+            if (dynamicScope !== step.scope) {
+              dynamicScope = step.scope;
+              shownScope = showScope(step.scope);
+            }
+
             created.render(tree());
             break;
           }
@@ -6025,6 +6096,12 @@ async function driveScopes(
         await flushMicrotasks();
       });
       observe("step", [...values]);
+
+      if (step.kind !== "switch") {
+        observe("former scope reads", formerReads);
+      }
+
+      formerReads = 0;
     });
   } catch (error) {
     observe("crash", String(error));
@@ -6038,7 +6115,13 @@ async function driveScopes(
       await flushMicrotasks();
     });
     container.remove();
+    shown += 1;
+    formerReads = 0;
     client.clear();
+    const fetching = client.query(alpha.a(1)).catch(() => {});
+    client.clear();
+    await fetching;
+    observe("former scope reads", formerReads);
   }
 }
 
@@ -6083,7 +6166,21 @@ function checkScopes(
     }
   }
 
-  return pass;
+  const formerReads = observations.flatMap((observation) => {
+    return observation.checkpoint === "former scope reads" ? [observation.value] : [];
+  });
+
+  return (
+    differs(
+      "former scope reads",
+      FETCHING_SCOPES,
+      formerReads,
+      formerReads.map(() => {
+        return 0;
+      }),
+      "useIsFetching reads a scope that no component shows"
+    ) ?? pass
+  );
 }
 
 const SCOPE_STATES = [
@@ -6187,6 +6284,20 @@ oracleProperty({
   driver: driveScopes,
   check: checkScopes,
   calibrations: [
+    {
+      name: "a component keeps observing the scope it showed before",
+      law: FETCHING_SCOPES,
+      history: {
+        constructed: "same-tier definition, namespace, and omitted scopes switch cleanly",
+      },
+      corrupt: (trace) => {
+        return trace.map((observation) => {
+          return observation.checkpoint === "former scope reads"
+            ? { ...observation, value: 1 }
+            : observation;
+        });
+      },
+    },
     {
       name: "namespace scope leaks fetches from another namespace",
       law: FETCHING_SCOPES,

@@ -74,6 +74,10 @@ export function useIsFetching(scope?: QueryScope): boolean {
 
   const renderedClears = clears_();
 
+  const isCurrent = useEffectEvent((idle: symbol) => {
+    return idle === idle_;
+  });
+
   const subscribe = useEffectEvent(
     (activeClient: QueryClient, activeIdle: symbol, activeTrue: symbol) => {
       return observeFetching(activeClient, {
@@ -81,6 +85,12 @@ export function useIsFetching(scope?: QueryScope): boolean {
         value_: rendered,
         clears_: renderedClears,
         onQueryUpdate_: (fetching, urgent) => {
+          // React runs passive effects after it commits, so the observer of the scope shown before can
+          // still be notified.
+          if (!isCurrent(activeIdle)) {
+            return;
+          }
+
           const next = fetching ? activeTrue : activeIdle;
 
           if (urgent) {

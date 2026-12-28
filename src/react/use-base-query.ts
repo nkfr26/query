@@ -216,26 +216,12 @@ function deliverSnapshot(
   snapshot: Snapshot<unknown>,
   urgent: boolean
 ): void {
+  // React drops a render whose state did not change, also when the render read another value from the
+  // cache, so clear() changes the state of a component that has no item for the entry yet.
   const update = (items: readonly Delivered[]): readonly Delivered[] => {
-    // React drops a render whose state did not change, also when the render read another value from
-    // the cache, so clear() changes the state of a component that has no item for the entry yet.
-    let changed =
-      urgent &&
-      items.every((item) => {
-        return item.queryHash_ !== key;
-      });
-
-    const updated = items.map((item) => {
-      if (item.queryHash_ !== key || sameData(item.snapshot_, snapshot)) {
-        return item;
-      }
-
-      changed = true;
-
-      return { queryHash_: key, snapshot_: snapshot };
+    return items.map((item) => {
+      return item.queryHash_ === key ? { queryHash_: key, snapshot_: snapshot } : item;
     });
-
-    return changed ? updated : items;
   };
 
   if (urgent) {
@@ -422,9 +408,16 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
 
   const subscribe = useEffectEvent(({ observe_ }: QueryClientInternals, keys: string) => {
     const unobserves = rendered.map(({ entry_, queryHash_ }, index) => {
+      let delivered = read_(entry_);
+
       return observe_(entry_, {
         onQueryUpdate_: (snapshot, urgent) => {
-          deliverSnapshot(setState, queryHash_, snapshot, urgent);
+          // React keeps an update that does not change the state in the queue, and renders once more
+          // when an urgent render skips it.
+          if (!hasData(snapshot) || !sameData(delivered, snapshot)) {
+            delivered = snapshot;
+            deliverSnapshot(setState, queryHash_, snapshot, urgent);
+          }
         },
         receive_: (prediction) => {
           // React keeps an optimistic update made while the component suspends, and commits it
