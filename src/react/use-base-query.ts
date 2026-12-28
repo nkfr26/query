@@ -34,10 +34,7 @@ export interface InfiniteQueryResult<T> extends QueryResult<T> {
 
 type DataSnapshot = Snapshot<unknown> & { readonly settled_: SettledData<unknown> };
 
-interface Delivered {
-  readonly queryHash_: string;
-  readonly snapshot_: Snapshot<unknown>;
-}
+type Delivered = ReadonlyMap<string, Snapshot<unknown>>;
 
 interface Rendered {
   readonly entry_: QueryEntry;
@@ -210,18 +207,24 @@ function createResult(
       };
 }
 
+function readAll(entries: readonly QueryEntry[], read: QueryClientInternals["read_"]): Delivered {
+  return new Map(
+    entries.map((entry) => {
+      return [keyOf(entry), read(entry)];
+    })
+  );
+}
+
 function deliverSnapshot(
-  setState: Dispatch<SetStateAction<readonly Delivered[]>>,
+  setState: Dispatch<SetStateAction<Delivered>>,
   key: string,
   snapshot: Snapshot<unknown>,
   urgent: boolean
 ): void {
   // React drops a render whose state did not change, also when the render read another value from the
   // cache, so clear() changes the state of a component that has no item for the entry yet.
-  const update = (items: readonly Delivered[]): readonly Delivered[] => {
-    return items.map((item) => {
-      return item.queryHash_ === key ? { queryHash_: key, snapshot_: snapshot } : item;
-    });
+  const update = (delivered: Delivered): Delivered => {
+    return new Map(delivered).set(key, snapshot);
   };
 
   if (urgent) {
@@ -264,21 +267,15 @@ function isFulfilled(promise: PromiseLike<void> | undefined): promise is Promise
 
 function useRendered(
   entries: readonly QueryEntry[],
-  state: readonly Delivered[],
+  state: Delivered,
   { read_, fetch_ }: QueryClientInternals,
   thenables: RefObject<readonly PromiseLike<void>[]>
 ): Rendered[] {
   const delivered = entries.map((entry) => {
-    const key = keyOf(entry);
-
-    const item = state.find((candidate) => {
-      return candidate.queryHash_ === key;
-    });
-
+    const item = state.get(keyOf(entry));
     const cached = read_(entry);
 
-    const snapshot =
-      item !== undefined && hasData(item.snapshot_) && hasData(cached) ? item.snapshot_ : cached;
+    const snapshot = item !== undefined && hasData(item) && hasData(cached) ? item : cached;
 
     if (!hasData(snapshot)) {
       fetchOptimistic(entry, snapshot, fetch_);
@@ -364,10 +361,8 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
   const [optimisticState, setOptimistic] = useOptimistic(noLayers, reducer);
   const [, startPrediction] = useTransition();
 
-  const [state, setState] = useState<readonly Delivered[]>(() => {
-    return entries.map((entry) => {
-      return { queryHash_: keyOf(entry), snapshot_: read_(entry) };
-    });
+  const [state, setState] = useState(() => {
+    return readAll(entries, read_);
   });
 
   const thenables = useRef<readonly PromiseLike<void>[]>([]);
@@ -377,18 +372,18 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
   // React replays a suspended mount with the state its first attempt created, before the fetch
   // filled the cache, so an entry can show data that the state has no data for.
   const stale = rendered.some(({ queryHash_, snapshot_ }) => {
-    const item = state.find((candidate) => {
-      return candidate.queryHash_ === queryHash_;
-    });
+    const item = state.get(queryHash_);
 
-    return item !== undefined && !hasData(item.snapshot_) && hasData(snapshot_);
+    return item !== undefined && !hasData(item) && hasData(snapshot_);
   });
 
   if (stale) {
     setState(
-      rendered.map(({ queryHash_, snapshot_ }) => {
-        return { queryHash_, snapshot_ };
-      })
+      new Map(
+        rendered.map(({ queryHash_, snapshot_ }) => {
+          return [queryHash_, snapshot_];
+        })
+      )
     );
   }
 
@@ -436,45 +431,31 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
       });
     });
 
-    const latest = rendered.map(({ entry_, queryHash_, snapshot_ }) => {
-      return { entry_, queryHash_, rendered_: snapshot_, snapshot_: read_(entry_) };
+    const latest = rendered.map(({ entry_, snapshot_ }) => {
+      return { entry_, rendered_: snapshot_, snapshot_: read_(entry_) };
     });
 
-    const cleared = new Map(
-      latest.flatMap(({ queryHash_, snapshot_ }) => {
-        return hasData(snapshot_) ? [] : [[queryHash_, snapshot_] as const];
-      })
-    );
+    const next = readAll(entries, read_);
 
-    if (cleared.size > 0) {
-      setState((previous) => {
-        return previous.map((item) => {
-          const empty = cleared.get(item.queryHash_);
-
-          return empty === undefined ? item : { queryHash_: item.queryHash_, snapshot_: empty };
-        });
+    const switched =
+      next.size !== state.size ||
+      keys.split("\n").some((key) => {
+        return !state.has(key);
       });
-    }
-
-    const reordered =
-      keys !==
-      state
-        .map(({ queryHash_ }) => {
-          return queryHash_;
-        })
-        .join("\n");
 
     const changed = latest.some(({ rendered_: shown, snapshot_ }) => {
       return !sameData(shown, snapshot_);
     });
 
-    if (reordered || changed) {
+    for (const [key, snapshot] of next) {
+      if (!hasData(snapshot)) {
+        deliverSnapshot(setState, key, snapshot, true);
+      }
+    }
+
+    if (switched || changed) {
       startTransition(() => {
-        setState(
-          latest.map(({ queryHash_, snapshot_ }) => {
-            return { queryHash_, snapshot_ };
-          })
-        );
+        setState(next);
       });
     }
 

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
-import { mount } from "../support/mount.tsx";
+import { changes, CommitLog, mount } from "../support/mount.tsx";
 
 interface Todo {
   id: number;
@@ -125,6 +125,69 @@ describe("useQuery edge cases outside oracle limits", () => {
       ).toStrictEqual(refetched);
     }
   );
+
+  it("shows the latest data of an entry that comes back to useQueries", async () => {
+    const todoQueries = defineQueries("todos", {
+      detail: async (id: number) => {
+        return await Promise.resolve(todo(`Todo ${id}`));
+      },
+    });
+
+    const client = createTestClient({ queries: { staleTime: Number.POSITIVE_INFINITY } });
+    client.set(todoQueries.detail(1), todo("Do Laundry"));
+    client.set(todoQueries.detail(2), todo("Walk Dog"));
+    const log: string[] = [];
+
+    function Titles() {
+      const [ids, setIds] = useState([1, 2]);
+
+      const titles = useQueries(ids.map(todoQueries.detail))
+        .map(({ data }) => {
+          return data.title;
+        })
+        .join(" | ");
+
+      return (
+        <CommitLog log={log}>
+          <button
+            type="button"
+            onClick={() => {
+              setIds(ids.length === 2 ? [1] : [1, 2]);
+            }}
+          >
+            Toggle
+          </button>
+          <p>{titles}</p>
+        </CommitLog>
+      );
+    }
+
+    const container = mount(
+      <QueryProvider client={client}>
+        <Titles />
+      </QueryProvider>
+    );
+
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("Do Laundry | Walk Dog");
+    });
+    container.querySelector("button")?.click();
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("Do Laundry");
+    });
+    await sleep(0);
+    client.set(todoQueries.detail(2), todo("Buy Milk"));
+    container.querySelector("button")?.click();
+    await vi.waitFor(() => {
+      expect(log.at(-1)).toBe("Do Laundry | Buy Milk");
+    });
+
+    expect(changes(log)).toStrictEqual([
+      "Do Laundry | Walk Dog",
+      "Do Laundry",
+      "Do Laundry | Buy Milk",
+    ]);
+  });
 
   it("treats staleTime NaN as 0 on focus refetch in useQuery", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
