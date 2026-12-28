@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { startTransition, Suspense, useLayoutEffect, useState } from "react";
+import { startTransition, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { defineQueries, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
@@ -37,77 +37,94 @@ describe("useQuery edge cases outside oracle limits", () => {
     vi.restoreAllMocks();
   });
 
-  it("refetches on a focus that comes while an entry leaves useQueries", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
+  it.each([
+    { staleTime: 0, refetched: [2, 1] },
+    { staleTime: Number.POSITIVE_INFINITY, refetched: [1] },
+  ])(
+    "refetches $refetched on a focus that comes while an entry with staleTime $staleTime leaves useQueries",
+    async ({ staleTime, refetched }) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
 
-    const fn = vi.fn<(id: number) => Promise<Todo>>(async () => {
-      await sleep(5);
+      const fn = vi.fn<(id: number) => Promise<Todo>>(async () => {
+        await sleep(5);
 
-      return todo("Buy Milk");
-    });
+        return todo("Buy Milk");
+      });
 
-    const todoQueries = defineQueries("todos", { detail: fn });
-    const client = createTestClient();
-    client.set(todoQueries.detail(2), todo("Walk Dog"));
-    client.set(todoQueries.detail(1), todo("Do Laundry"));
+      const todoQueries = defineQueries("todos", { detail: fn });
+      const client = createTestClient();
+      client.set(todoQueries.detail(2), todo("Walk Dog"));
+      client.set(todoQueries.detail(1), todo("Do Laundry"));
 
-    function Titles() {
-      const [ids, setIds] = useState([1, 2]);
+      const subscribed = vi.fn<() => void>();
 
-      const results = useQueries(
-        ids.map((id) => {
-          return todoQueries.detail(id);
+      function Titles() {
+        const [ids, setIds] = useState([1, 2]);
+
+        const results = useQueries(
+          ids.map((id) => {
+            return id === 2 ? { ...todoQueries.detail(id), staleTime } : todoQueries.detail(id);
+          })
+        );
+
+        useEffect(subscribed, []);
+
+        return (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                startTransition(() => {
+                  setIds([1]);
+                });
+              }}
+            >
+              {results
+                .map(({ data }) => {
+                  return data.title;
+                })
+                .join(" | ")}
+            </button>
+            <FocusOnCommit ids={ids} />
+          </>
+        );
+      }
+
+      const errors: unknown[] = [];
+
+      const collect = (event: ErrorEvent) => {
+        errors.push(event.error);
+      };
+
+      window.addEventListener("error", collect);
+
+      const container = mount(
+        <QueryProvider client={client}>
+          <Suspense fallback={<p>loading</p>}>
+            <Titles />
+          </Suspense>
+        </QueryProvider>
+      );
+
+      await vi.waitFor(() => {
+        expect(subscribed).toHaveBeenCalledWith();
+      });
+      vi.setSystemTime(Date.now() + 1000);
+      container.querySelector("button")?.click();
+
+      await vi.waitFor(() => {
+        expect(fn).toHaveBeenCalledWith(1, expect.anything());
+      });
+      window.removeEventListener("error", collect);
+
+      expect(errors).toStrictEqual([]);
+      expect(
+        fn.mock.calls.map(([id]) => {
+          return id;
         })
-      );
-
-      return (
-        <>
-          <button
-            type="button"
-            onClick={() => {
-              startTransition(() => {
-                setIds([1]);
-              });
-            }}
-          >
-            {results
-              .map(({ data }) => {
-                return data.title;
-              })
-              .join(" | ")}
-          </button>
-          <FocusOnCommit ids={ids} />
-        </>
-      );
+      ).toStrictEqual(refetched);
     }
-
-    const errors: unknown[] = [];
-
-    const collect = (event: ErrorEvent) => {
-      errors.push(event.error);
-    };
-
-    window.addEventListener("error", collect);
-
-    const container = mount(
-      <QueryProvider client={client}>
-        <Suspense fallback={<p>loading</p>}>
-          <Titles />
-        </Suspense>
-      </QueryProvider>
-    );
-
-    await sleep(20);
-    vi.setSystemTime(Date.now() + 1000);
-    container.querySelector("button")?.click();
-
-    await vi.waitFor(() => {
-      expect(fn).toHaveBeenCalledWith(2, expect.anything());
-    });
-    window.removeEventListener("error", collect);
-
-    expect(errors).toStrictEqual([]);
-  });
+  );
 
   it("treats staleTime NaN as 0 on focus refetch in useQuery", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });

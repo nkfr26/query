@@ -416,8 +416,8 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
 
   const nextPages = useNextPages(client, entries, keyList);
 
-  const staleTimeAt = useEffectEvent((index: number) => {
-    return entries[index]?.staleTime ?? client[INTERNAL].staleTime_;
+  const staleTimeAt = useEffectEvent((index: number, subscribed: QueryEntry) => {
+    return (entries[index] ?? subscribed).staleTime ?? client[INTERNAL].staleTime_;
   });
 
   const subscribe = useEffectEvent(({ observe_ }: QueryClientInternals, keys: string) => {
@@ -438,7 +438,7 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
           }
         },
         staleTime_: () => {
-          return staleTimeAt(index);
+          return staleTimeAt(index, entry_);
         },
       });
     });
@@ -486,7 +486,7 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     }
 
     for (const [index, item] of latest.entries()) {
-      if (isStaleByTime(item.snapshot_, staleTimeAt(index))) {
+      if (isStaleByTime(item.snapshot_, staleTimeAt(index, item.entry_))) {
         fetch_(item.entry_);
       }
     }

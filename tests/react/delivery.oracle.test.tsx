@@ -194,6 +194,8 @@ type Action =
   | { readonly kind: "switch"; readonly slot: 0 | 1 }
   | { readonly kind: "switch fetching"; readonly slot: 0 | 1; readonly scope: FetchingScope }
   | { readonly kind: "parent renders" }
+  // The parent renders with another staleTime for one component.
+  | { readonly kind: "change staleTime"; readonly slot: 0 | 1; readonly staleTime: number | Absent }
   | { readonly kind: "action starts" }
   | { readonly kind: "action ends" };
 
@@ -425,6 +427,14 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
     }),
   },
   { weight: 2, arbitrary: fc.record({ kind: fc.constant("parent renders" as const) }) },
+  {
+    weight: 2,
+    arbitrary: fc.record({
+      kind: fc.constant("change staleTime" as const),
+      slot: fc.constantFrom<0 | 1>(0, 1),
+      staleTime: staleTimeArb,
+    }),
+  },
   { weight: 3, arbitrary: fc.record({ kind: fc.constant("action starts" as const) }) },
   { weight: 3, arbitrary: fc.record({ kind: fc.constant("action ends" as const) }) }
 );
@@ -532,7 +542,7 @@ interface QuerySlotModel {
   readonly slotId: "query:0" | "query:1";
   readonly config: QuerySlotConfig;
   inputs: readonly Input[];
-  readonly staleTime: number;
+  staleTime: number;
   mounted: boolean;
   phase: Phase;
   observing: boolean;
@@ -1858,6 +1868,22 @@ function evaluate(history: History): Expected {
     }
   };
 
+  const changeStaleTime = (step: ActionOf<"change staleTime">) => {
+    const slot = slots[step.slot];
+
+    if (slot !== undefined) {
+      const staleTime = given(step.staleTime, definitionStaleTime);
+
+      if (slot.mounted && isShown(slot) && slot.staleTime !== staleTime) {
+        reach.add("the staleTime of a shown component changes");
+      }
+
+      slot.staleTime = staleTime;
+    }
+
+    parentRenders();
+  };
+
   const startAction = () => {
     if (inAction) {
       return;
@@ -1932,6 +1958,7 @@ function evaluate(history: History): Expected {
       step.kind === "toggle query and fetching" ||
       step.kind === "retry" ||
       step.kind === "parent renders" ||
+      step.kind === "change staleTime" ||
       (step.kind === "switch" && slots[step.slot]?.config.kind === "query") ||
       (step.kind === "switch fetching" && fetchingSlots[step.slot]?.scope !== step.scope)
     );
@@ -2276,6 +2303,11 @@ function evaluate(history: History): Expected {
 
       case "parent renders": {
         parentRenders();
+        break;
+      }
+
+      case "change staleTime": {
+        changeStaleTime(step);
         break;
       }
 
@@ -2749,13 +2781,15 @@ async function render(
     },
   };
 
+  const staleTimes = history.slots.map((config) => {
+    return config.staleTime;
+  });
+
   const entryOf = (slot: number, id: Input): Item => {
-    const config = history.slots[slot];
+    const staleTime = staleTimes[slot];
     const entry = items.item(id);
 
-    return config === undefined || config.staleTime === "absent"
-      ? entry
-      : { ...entry, staleTime: config.staleTime };
+    return staleTime === undefined || staleTime === "absent" ? entry : { ...entry, staleTime };
   };
 
   const scopeValueOf = (scope: FetchingScope): QueryScope | undefined => {
@@ -2790,10 +2824,14 @@ async function render(
     return config.kind === "query" ? config.input : 1;
   });
 
-  const entries = history.slots.map((config, slot) => {
-    return config.kind === "queries"
+  const entriesOf = (slot: number): Item[] => {
+    return history.slots[slot]?.kind === "queries"
       ? [entryOf(slot, 1), entryOf(slot, 2)]
-      : [entryOf(slot, config.input)];
+      : [entryOf(slot, inputs[slot] ?? 1)];
+  };
+
+  const entries = history.slots.map((_, slot) => {
+    return entriesOf(slot);
   });
 
   let epoch = 0;
@@ -3269,7 +3307,7 @@ async function render(
 
       const next: Input = inputs[step.slot] === 1 ? 2 : 1;
       inputs[step.slot] = next;
-      entries[step.slot] = [entryOf(step.slot, next)];
+      entries[step.slot] = entriesOf(step.slot);
       contents[step.slot] = elementOf(step.slot);
       events.push({ slot: step.slot, kind: "props", instance: 0, codes: [] });
       created.render(tree());
@@ -3354,6 +3392,13 @@ async function render(
         }
 
         case "parent renders": {
+          parentRenders();
+          break;
+        }
+
+        case "change staleTime": {
+          staleTimes[step.slot] = step.staleTime;
+          entries[step.slot] = entriesOf(step.slot);
           parentRenders();
           break;
         }
@@ -3934,6 +3979,7 @@ const STATES = [
   "an aborted fetch's answer is dropped",
   "focus or reconnect refetches",
   "stale on mount",
+  "the staleTime of a shown component changes",
   "data a second old within its staleTime is not fetched on mount",
   "an Action holds a change",
   "a fetch starts during an Action",
@@ -4928,6 +4974,25 @@ const constructed = [
           { kind: "clear" },
           { kind: "set", input: 2 },
           { kind: "action ends" },
+        ],
+      };
+    },
+  },
+  {
+    name: "the parent changes the staleTime of a component to Infinity before a focus, then to 0 before a reconnect",
+    enters: ["the staleTime of a shown component changes", "focus or reconnect refetches"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [1],
+        actions: [
+          { kind: "time", ms: 1000 },
+          { kind: "change staleTime", slot: 0, staleTime: Infinity },
+          { kind: "visibility", state: "visible" },
+          { kind: "change staleTime", slot: 0, staleTime: 0 },
+          { kind: "online" },
+          { kind: "server edits", input: 1, retitle: true },
+          answerAction(1),
         ],
       };
     },
