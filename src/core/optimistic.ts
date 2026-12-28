@@ -13,7 +13,7 @@ export interface OptimisticLayer {
   readonly sets_: readonly OptimisticWrite[];
   readonly clears_: number;
   readonly done_: Promise<undefined>;
-  keys_?: ReadonlySet<string>;
+  keys_?: Set<string>;
 }
 
 export interface Prediction {
@@ -24,6 +24,7 @@ export interface Prediction {
 export interface OptimisticHook {
   readonly layers_: Set<OptimisticLayer>;
   readonly held_: (entry: QueryEntry) => Prediction[];
+  readonly release_: (entry: QueryEntry) => void;
   readonly clear_: () => void;
 }
 
@@ -56,6 +57,11 @@ function createOptimisticHook(): OptimisticHook {
       }
 
       return predictions;
+    },
+    release_: (entry) => {
+      for (const { keys_ } of layers) {
+        keys_?.delete(entry[ENTRY].queryHash_);
+      }
     },
     clear_: () => {
       layers.clear();

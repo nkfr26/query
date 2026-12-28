@@ -35,7 +35,8 @@ The laws:
 - Predicted. For every history, while an Action runs, a component shows as `data` the data it showed
   when the Action started, or when it first committed during it, with the updaters it received
   applied in the order their mutations started, skipping an updater that throws, and as `confirmed`
-  that data without them.
+  that data without them; a component that mounts while an Action runs applies a prediction only to
+  data from before that mutation's refetch.
 - Settled. For every history, once no Action runs, a component shows as `data` and `confirmed` the
   data in the cache, with no updater.
 - Refetches. For every successful mutation, each entry its `set` points to, except those `updates`
@@ -56,7 +57,8 @@ entry, how each mutation's promise settled, how many errors were reported, and w
 commit once with the objects they showed. The driver renders two components and a caller under one
 `QueryProvider`, calls the real `useMutation`'s `mutate` with `optimistic`, answers each `fn` of the
 queries and mutations as the history decides, records every commit, and gives a code to each
-object a component commits.
+object a component commits. A history can mount a component in the microtask that writes a fetch's
+data, and can make one refetch of a mutation write or remove the entry of another.
 
 Limits: time does not pass; components read `data` and `confirmed`; one definition of queries with
 two entries; four definitions of mutations that differ in `invalidates` and `awaits`, called with
@@ -94,6 +96,7 @@ import {
   useTransition,
 } from "react";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { ErrorBoundary } from "react-error-boundary";
@@ -107,7 +110,13 @@ import {
   useQueries,
   useQuery,
 } from "../../src/index.ts";
-import type { MutationResult, QueryClient, QueryEntry, QueryResult } from "../../src/index.ts";
+import type {
+  MutationResult,
+  QueryClient,
+  QueryContext,
+  QueryEntry,
+  QueryResult,
+} from "../../src/index.ts";
 import { createTestClient } from "../support/client.ts";
 import { inOrder } from "../support/in-order.ts";
 import { isolateReact } from "../support/isolate-react.ts";
@@ -138,6 +147,7 @@ interface MutateStep {
   readonly definition: 0 | 1 | 2 | 3;
   readonly invalidates: "none" | "named";
   readonly updates: "set" | "remove" | "none";
+  readonly otherRefetchWritesTarget: "set" | "remove" | "none";
   readonly optimistic: OptimisticKind;
   // "transition": mutate in useTransition's startTransition; "direct": mutate outside any
   // transition; "action": useMutation's action through useActionState, which runs one at a time
@@ -157,6 +167,7 @@ type Action =
       readonly result: "success" | "failure" | "escalation";
     }
   | { readonly kind: "answer"; readonly input: Input; readonly result: "data" | "failure" }
+  | { readonly kind: "mount as data arrives"; readonly input: Input }
   | { readonly kind: "server edits"; readonly input: Input }
   | { readonly kind: "invalidate"; readonly input: Input }
   | { readonly kind: "toggle"; readonly slot: 0 | 1 }
@@ -183,6 +194,12 @@ const mutate: fc.Arbitrary<MutateStep> = fc.record({
   definition: fc.constantFrom<0 | 1 | 2 | 3>(0, 1, 2, 3),
   invalidates: fc.constantFrom("none" as const, "named" as const),
   updates: fc.constantFrom("none" as const, "none" as const, "set" as const, "remove" as const),
+  otherRefetchWritesTarget: fc.constantFrom(
+    "none" as const,
+    "none" as const,
+    "set" as const,
+    "remove" as const
+  ),
   optimistic: fc.constantFrom<OptimisticKind>(
     "entry",
     "entry",
@@ -247,7 +264,35 @@ const action: fc.Arbitrary<Action> = fc.oneof(
       slot: fc.constantFrom<0 | 1>(0, 1),
     }),
   },
-  { weight: 1, arbitrary: fc.record({ kind: fc.constant("clear" as const) }) }
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant("clear" as const) }) },
+  {
+    weight: 1,
+    arbitrary: fc.record({ kind: fc.constant("mount as data arrives" as const), input }),
+  }
+);
+
+const refetchedMount: fc.Arbitrary<readonly Action[]> = fc
+  .record({
+    before: fc.array(action, { maxLength: 6 }),
+    call: mutate,
+    optimistic: fc.constantFrom<OptimisticKind>("entry", "definition", "value"),
+    between: fc.array(action, { maxLength: 1 }),
+    after: fc.array(action, { maxLength: 6 }),
+  })
+  .map(({ before, call, optimistic, between, after }) => {
+    return [
+      ...before,
+      { ...call, updates: "none", optimistic },
+      { kind: "settle", which: "newest", result: "success" },
+      ...between,
+      { kind: "mount as data arrives", input: call.target },
+      ...after,
+    ];
+  });
+
+const actions: fc.Arbitrary<readonly Action[]> = fc.oneof(
+  { weight: 4, arbitrary: fc.array(action, { maxLength: 20 }) },
+  { weight: 1, arbitrary: refetchedMount }
 );
 
 const slotConfig = (
@@ -264,7 +309,7 @@ const generated: fc.Arbitrary<History> = fc.record({
     slotConfig(fc.constant(1), fc.constant("query")),
     slotConfig(input, fc.constantFrom("query" as const, "queries" as const))
   ),
-  actions: fc.array(action, { maxLength: 20 }),
+  actions,
 });
 
 interface Item {
@@ -299,9 +344,7 @@ interface Step {
   readonly reports: readonly string[] | undefined;
   readonly action: boolean;
   readonly catchUp: readonly number[];
-  // In a "mounting" step, the slot it mounts and what that slot's commits owe until its mutation
-  // starts in their layout effect.
-  readonly mounting: { readonly slot: number; readonly view: View | undefined } | undefined;
+  readonly atMount: { readonly slot: number; readonly view: View | undefined } | undefined;
 }
 
 interface Expected {
@@ -431,7 +474,7 @@ function model(history: History): Expected {
   });
 
   let catchUp: number[] = [];
-  let mounting: Step["mounting"];
+  let atMount: Step["atMount"];
 
   const itemOf = (id: Input): Item => {
     return { id, value: server.get(id) ?? 0 };
@@ -477,11 +520,15 @@ function model(history: History): Expected {
     });
   };
 
+  let stillShown = new Map<SlotModel, Item[]>();
+
   // The Action starts: each shown component keeps what it shows now.
   const openWindow = () => {
     for (const slot of slots) {
       if (slot.mounted && slot.phase === "shown") {
-        slot.base = latestOf(slot);
+        const shown = stillShown.get(slot);
+        slot.base = shown ?? latestOf(slot);
+        slot.catchUpAtActionEnd ||= shown !== undefined;
       }
     }
   };
@@ -640,14 +687,20 @@ function model(history: History): Expected {
     }
   };
 
+  const release = (id: Input, call: ModelCall) => {
+    for (const mutation of mutations) {
+      if (mutation.keys !== "all" && mutation.awaiting.get(id) === call) {
+        mutation.keys.delete(id);
+      }
+    }
+  };
+
   const endFetch = (id: Input, call: ModelCall) => {
+    release(id, call);
+
     for (const mutation of mutations) {
       if (mutation.phase === "awaiting" && mutation.awaiting.get(id) === call) {
         mutation.awaiting.delete(id);
-
-        if (mutation.keys !== "all") {
-          mutation.keys.delete(id);
-        }
 
         if (mutation.awaiting.size === 0) {
           end(mutation);
@@ -917,22 +970,38 @@ function model(history: History): Expected {
     return undefined;
   };
 
+  const writeTarget = (how: "set" | "remove" | "none", id: Input, data: Item) => {
+    if (how === "set") {
+      setData(id, data);
+    } else if (how === "remove") {
+      removeEntry(id);
+    }
+  };
+
+  const dropEnded = (awaiting: Map<Input, ModelCall>) => {
+    for (const [id, refetch] of awaiting) {
+      if (!isRunning(refetch)) {
+        reach.add("a refetch ends another that the mutation would await");
+        awaiting.delete(id);
+      }
+    }
+  };
+
   // After fn succeeds: updates, then invalidate, waiting for the refetches it must.
   const invalidateAfter = (mutation: MutationModel, data: number) => {
     const { step } = mutation;
     const written = new Set<Input>();
 
-    if (step.updates === "set") {
-      setData(step.target, { id: step.target, value: data });
-      written.add(step.target);
-    } else if (step.updates === "remove") {
+    if (step.updates === "remove") {
       const entry = cache.get(step.target);
 
       if (entry !== undefined && entry.observers.size > 0 && entry.settled.kind !== "data") {
         reach.add("updates removes an observed empty entry");
       }
+    }
 
-      removeEntry(step.target);
+    if (step.updates !== "none") {
+      writeTarget(step.updates, step.target, { id: step.target, value: data });
       written.add(step.target);
     }
 
@@ -992,9 +1061,14 @@ function model(history: History): Expected {
         if (kind === "await" && refetch !== undefined) {
           mutation.awaiting.set(id, refetch);
         }
+
+        if (id !== step.target && refetch !== undefined) {
+          writeTarget(step.otherRefetchWritesTarget, step.target, itemOf(step.target));
+        }
       }
     }
 
+    dropEnded(mutation.awaiting);
     mutation.keys = new Set(mutation.awaiting.keys());
 
     if (mutation.awaiting.size === 0) {
@@ -1091,10 +1165,10 @@ function model(history: History): Expected {
       reports: cleared || recovered ? undefined : [...reports],
       action: windowOpen(),
       catchUp,
-      mounting,
+      atMount,
     });
     catchUp = [];
-    mounting = undefined;
+    atMount = undefined;
 
     if (recovered) {
       reachAtStop = [...reach];
@@ -1161,7 +1235,7 @@ function model(history: History): Expected {
 
     if (mounted !== undefined) {
       toggle(mounted);
-      mounting = { slot: mounted.index, view: viewOf(mounted) };
+      atMount = { slot: mounted.index, view: viewOf(mounted) };
     }
 
     callMutation(step);
@@ -1230,20 +1304,20 @@ function model(history: History): Expected {
     }
   };
 
-  const answer = (step: ActionOf<"answer">) => {
+  const receiveAnswer = (step: ActionOf<"answer">): ModelCall | undefined => {
     const call = calls.find((candidate) => {
       return candidate.input === step.input && !candidate.answered;
     });
 
     if (call === undefined) {
-      return;
+      return undefined;
     }
 
     call.answered = true;
     const entry = cache.get(step.input);
 
     if (entry?.fetch !== call) {
-      return;
+      return undefined;
     }
 
     leftOut ||= entry.undecided;
@@ -1268,7 +1342,15 @@ function model(history: History): Expected {
       });
     }
 
-    endFetch(step.input, call);
+    return call;
+  };
+
+  const answer = (step: ActionOf<"answer">) => {
+    const call = receiveAnswer(step);
+
+    if (call !== undefined) {
+      endFetch(step.input, call);
+    }
   };
 
   const rerender = (slot: SlotModel) => {
@@ -1348,6 +1430,68 @@ function model(history: History): Expected {
     renderRoot();
   };
 
+  const mountBeforeDelivery = (slot: SlotModel, id: Input, shownBefore: Map<SlotModel, Item[]>) => {
+    if (
+      slots.some((candidate) => {
+        return candidate.phase === "hidden" && candidate.inputs.includes(id);
+      })
+    ) {
+      reach.add(
+        "a component in its fallback shows again as another mounts, before its data is delivered"
+      );
+    }
+
+    stillShown = shownBefore;
+    toggle(slot);
+    stillShown = new Map();
+    atMount = { slot: slot.index, view: viewOf(slot) };
+  };
+
+  const mountAsDataArrives = ({ input: id }: ActionOf<"mount as data arrives">) => {
+    const slot = slots.find((candidate) => {
+      return !candidate.mounted;
+    });
+
+    const predicted = mutations.some((mutation) => {
+      return mutation.phase === "awaiting" && holds(mutation, id);
+    });
+
+    const shownBefore = new Map(
+      slots.flatMap((candidate): [SlotModel, Item[]][] => {
+        return candidate.phase === "shown" && candidate.inputs.includes(id)
+          ? [[candidate, latestOf(candidate)]]
+          : [];
+      })
+    );
+
+    const before = dataOf(id)?.value;
+    const call = receiveAnswer({ kind: "answer", input: id, result: "data" });
+
+    if (call === undefined || dataOf(id)?.value === before) {
+      if (call !== undefined) {
+        endFetch(id, call);
+      }
+
+      if (slot !== undefined) {
+        toggle(slot);
+      }
+
+      return;
+    }
+
+    release(id, call);
+
+    if (slot !== undefined) {
+      if (predicted && slot.inputs.includes(id)) {
+        reach.add("a component mounts as the refetch of a prediction for it ends");
+      }
+
+      mountBeforeDelivery(slot, id, shownBefore);
+    }
+
+    endFetch(id, call);
+  };
+
   const clear = () => {
     if (windowOpen()) {
       reach.add("clear() during an Action");
@@ -1408,6 +1552,11 @@ function model(history: History): Expected {
 
       case "answer": {
         answer(step);
+        break;
+      }
+
+      case "mount as data arrives": {
+        mountAsDataArrives(step);
         break;
       }
 
@@ -1510,6 +1659,7 @@ interface MutationInput {
   readonly target: Input;
   readonly invalidates: "none" | "named";
   readonly updates: "set" | "remove" | "none";
+  readonly otherRefetchWritesTarget: "set" | "remove" | "none";
 }
 
 type Mutate = ReturnType<typeof useMutation<MutationInput, number, Error>>["mutate"];
@@ -1689,6 +1839,26 @@ async function flushMicrotasks(times = 40): Promise<void> {
   }
 }
 
+async function whenChangedOrSettled(
+  read: () => unknown,
+  then: () => void,
+  times = 40
+): Promise<void> {
+  const before = read();
+
+  const poll = async (left: number): Promise<void> => {
+    await Promise.resolve();
+
+    if (left === 0 || read() !== before) {
+      then();
+    } else {
+      await poll(left - 1);
+    }
+  };
+
+  await poll(times);
+}
+
 async function settleReact(): Promise<void> {
   await act(async () => {
     await flushMicrotasks();
@@ -1704,7 +1874,7 @@ function toError(error: unknown): Error {
 }
 
 interface ItemOptions {
-  readonly fn: (id: Input) => Promise<Item>;
+  readonly fn: (id: Input, context: QueryContext) => Promise<Item>;
   staleTime?: number;
 }
 
@@ -1735,10 +1905,22 @@ async function render(
     return { id, value: server.get(id) ?? 0 };
   };
 
+  let refetchingMutation: MutationInput | undefined;
+
   const item: ItemOptions = {
-    fn: async (id) => {
+    fn: async (id, { client: { set, remove } }) => {
       const { promise, resolve, reject } = Promise.withResolvers<Item>();
       calls.push({ input: id, resolve, reject, answered: false });
+
+      if (refetchingMutation !== undefined && refetchingMutation.target !== id) {
+        const { target, otherRefetchWritesTarget } = refetchingMutation;
+
+        if (otherRefetchWritesTarget === "set") {
+          set(items.item(target), itemOf(target));
+        } else if (otherRefetchWritesTarget === "remove") {
+          remove(items.item(target));
+        }
+      }
 
       return await promise;
     },
@@ -1773,6 +1955,12 @@ async function render(
     } else if (mutationInput.updates === "remove") {
       remove(items.item(mutationInput.target));
     }
+
+    refetchingMutation = mutationInput;
+
+    queueMicrotask(() => {
+      refetchingMutation = undefined;
+    });
   };
 
   const invalidates = ({ input: mutationInput }: { readonly input: MutationInput }) => {
@@ -1996,7 +2184,13 @@ async function render(
       };
 
       const call: MutateCall = {
-        input: { index, target: step.target, invalidates: step.invalidates, updates: step.updates },
+        input: {
+          index,
+          target: step.target,
+          invalidates: step.invalidates,
+          updates: step.updates,
+          otherRefetchWritesTarget: step.otherRefetchWritesTarget,
+        },
       };
 
       if (step.optimistic !== "none") {
@@ -2082,14 +2276,34 @@ async function render(
       }
     };
 
-    const toggle = (step: ActionOf<"toggle">) => {
-      mounted[step.slot] = mounted[step.slot] !== true;
+    const toggle = (slot: number) => {
+      mounted[slot] = mounted[slot] !== true;
 
-      if (mounted[step.slot] !== true) {
-        latest.delete(step.slot);
+      if (!mounted[slot]) {
+        latest.delete(slot);
       }
 
       created.render(tree());
+    };
+
+    const mountAsDataArrives = async ({ input: id }: ActionOf<"mount as data arrives">) => {
+      const arrived = whenChangedOrSettled(
+        () => {
+          return client.get(items.item(id));
+        },
+        () => {
+          const slot = mounted.indexOf(false);
+
+          if (slot !== -1) {
+            flushSync(() => {
+              toggle(slot);
+            });
+          }
+        }
+      );
+
+      answerCall({ kind: "answer", input: id, result: "data" });
+      await arrived;
     };
 
     await inOrder(history.actions.values(), async (step) => {
@@ -2107,6 +2321,11 @@ async function render(
 
           case "answer": {
             answerCall(step);
+            break;
+          }
+
+          case "mount as data arrives": {
+            await mountAsDataArrives(step);
             break;
           }
 
@@ -2137,7 +2356,7 @@ async function render(
           }
 
           case "toggle": {
-            toggle(step);
+            toggle(step.slot);
             break;
           }
 
@@ -2270,9 +2489,7 @@ function where(index: number): string {
   return index === 0 ? "after the first render" : `after action ${index - 1}`;
 }
 
-// While an Action runs through a whole step, every commit of a component shows what it owes. The
-// slot a "mounting" step mounts owes what it showed at its mount until a commit shows what it owes
-// after the step.
+// While an Action runs through a whole step, every commit of a component shows what it owes.
 function checkCommits(
   law: string,
   actual: readonly ObservedStep[],
@@ -2283,7 +2500,7 @@ function checkCommits(
       continue;
     }
 
-    let atMount = owed.mounting;
+    let { atMount } = owed;
 
     for (const commit of actual[index]?.commits ?? []) {
       const mountView = atMount?.slot === commit.slot ? atMount.view : undefined;
@@ -2626,6 +2843,9 @@ const STATES = [
   "a component in its fallback starts a fetch as it renders again",
   "a useQueries component shows again after it reordered its entries in its fallback",
   "clear() runs again during an Action while a component waits",
+  "a component mounts as the refetch of a prediction for it ends",
+  "a refetch ends another that the mutation would await",
+  "a component in its fallback shows again as another mounts, before its data is delivered",
 ] as const;
 
 const slot = (overrides: Partial<SlotConfig> = {}): SlotConfig => {
@@ -2647,6 +2867,7 @@ const mutateStep = (overrides: Partial<MutateStep> = {}): MutateStep => {
     definition: 0,
     invalidates: "none",
     updates: "none",
+    otherRefetchWritesTarget: "none",
     optimistic: "entry",
     via: "transition",
     ...overrides,
@@ -2660,6 +2881,109 @@ const answer = (id: Input, result: "data" | "failure" = "data"): Action => {
 };
 
 const constructed = [
+  {
+    name: "a component in its fallback shows again as another mounts, before its data is delivered",
+    enters: [
+      "a component in its fallback shows again as another mounts, before its data is delivered",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot(), slot({ mounted: false })],
+        actions: [
+          { kind: "clear" },
+          { kind: "mount as data arrives", input: 1 },
+          { kind: "server edits", input: 1 },
+          { kind: "invalidate", input: 1 },
+          answer(1),
+        ],
+      };
+    },
+  },
+  {
+    name: "a component mounts while the refetch a mutation awaits, started again, still runs",
+    enters: ["a mutation waits for refetches", "a component receives updaters as it mounts"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot(), slot({ mounted: false })],
+        actions: [
+          mutateStep(),
+          succeed,
+          { kind: "invalidate", input: 1 },
+          { kind: "toggle", slot: 1 },
+          answer(1),
+        ],
+      };
+    },
+  },
+  {
+    name: "a refetch writes a predicted entry whose own refetch runs, then a component mounts",
+    enters: ["a refetch ends another that the mutation would await"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot({ mounted: false }), slot({ kind: "queries" })],
+        actions: [
+          mutateStep({ otherRefetchWritesTarget: "set" }),
+          succeed,
+          { kind: "toggle", slot: 0 },
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "a refetch removes a predicted entry no component shows whose own refetch runs",
+    enters: ["a refetch ends another that the mutation would await"],
+    build: (): History => {
+      return {
+        ...base,
+        actions: [
+          { kind: "invalidate", input: 1 },
+          { kind: "toggle", slot: 0 },
+          mutateStep({ otherRefetchWritesTarget: "remove" }),
+          succeed,
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "a component mounts as the refetch of a prediction for it ends, while the mutation awaits another",
+    enters: ["a component mounts as the refetch of a prediction for it ends"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot({ mounted: false }), slot({ kind: "queries" })],
+        actions: [
+          mutateStep({ invalidates: "named" }),
+          succeed,
+          { kind: "mount as data arrives", input: 1 },
+          { kind: "rerender", slot: 0 },
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "a component mounts as the refetch of a prediction for it ends, while another Action runs",
+    enters: ["a component mounts as the refetch of a prediction for it ends"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot(), slot({ kind: "queries", mounted: false })],
+        actions: [
+          mutateStep(),
+          mutateStep({ target: 2, by: 5 }),
+          succeed,
+          { kind: "mount as data arrives", input: 1 },
+          succeed,
+          answer(2),
+        ],
+      };
+    },
+  },
   {
     name: "a useQueries component reorders its entries while a mutation awaits another entry's refetch",
     enters: ["a useQueries component reorders its entries while a mutation awaits refetches"],
@@ -3273,9 +3597,9 @@ oracleProperty({
   id: "optimistic/predicted",
   law: {
     statement:
-      "For every history, while an Action runs, a component shows as data the data it showed when the Action started, or when it first committed during it, with the updaters it received applied in the order their mutations started, skipping an updater that throws, and as confirmed that data without them.",
+      "For every history, while an Action runs, a component shows as data the data it showed when the Action started, or when it first committed during it, with the updaters it received applied in the order their mutations started, skipping an updater that throws, and as confirmed that data without them; a component that mounts while an Action runs applies a prediction only to data from before that mutation's refetch.",
     authority:
-      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: useOptimistic holds the predictions inside useQuery, each updater receives the value that earlier mutations predict, and confirmed is the value without them. A component that mounts during the mutation applies them too.",
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: useOptimistic holds the predictions inside useQuery, each updater receives the value that earlier mutations predict, and confirmed is the value without them. A component that mounts during the mutation applies them too. Decision by nkfr26 (GitHub nkfr26), 2026-12-29: it applies them only to data from before the mutation's refetch, because the refetched data already holds the change.",
     limits:
       "Time does not pass; components read data and confirmed; no render throws to an Error Boundary but the caller's (no failed fetch without data while mounted, no mutation after escalation, no queued action behind an escalating mutation); a component cleared during an Action does not restart a fetch removed by updates while in its fallback; an entry that clear() empties again during an Action, while a component in its fallback waits for it, is not fetched again, written, or answered, and the component is not unmounted, before the Action ends; after clear() while an Action runs, affected components are not checked until the Action ends; after a mutation escalates while an Action runs, no component is checked again.",
   },
@@ -3295,6 +3619,28 @@ oracleProperty({
       corrupt: (trace) => {
         return corruptStep(trace, 2, (value) => {
           return { ...value, commits: [...value.commits, ...value.commits.slice(0, 1)] };
+        });
+      },
+    },
+    {
+      name: "a component that mounts as the refetch ends applies the prediction to the refetched data",
+      law: PREDICTED,
+      history: {
+        constructed:
+          "a component mounts as the refetch of a prediction for it ends, while the mutation awaits another",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 3, (value) => {
+          return {
+            ...value,
+            views: [
+              {
+                status: "shown",
+                results: [{ data: { id: 1, value: 12 }, confirmed: { id: 1, value: 11 } }],
+              },
+              ...value.views.slice(1, 2),
+            ],
+          };
         });
       },
     },

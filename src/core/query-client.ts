@@ -173,6 +173,11 @@ export function createQueryClient(
 
   function setFetch(query: Query<unknown, unknown>, next: Fetch | null, cleared = false) {
     query.fetch_ = next;
+
+    if (next === null) {
+      hooks.optimistic_?.release_(query.entry_);
+    }
+
     hooks.fetching_?.notify_(query.entry_, cleared);
   }
 
@@ -387,10 +392,11 @@ export function createQueryClient(
       resolve(undefined);
     };
 
-    query.fetch_?.resolve_(promise);
-    cancel(query);
+    const { fetch_: replaced } = query;
+    replaced?.resolve_(promise);
     controller.signal.addEventListener("abort", done);
     setFetch(query, fetch);
+    replaced?.abortController_.abort();
     clearTimeout(query.gcTimeout_);
 
     void run(query, fetch).finally(done);

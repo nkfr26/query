@@ -401,15 +401,25 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     return (entries[index] ?? subscribed).staleTime ?? client[INTERNAL].staleTime_;
   });
 
+  const isShown = useEffectEvent((key: string, { settled_ }: Snapshot<unknown>) => {
+    return rendered.some(({ queryHash_, snapshot_ }) => {
+      return queryHash_ === key && snapshot_.settled_ === settled_;
+    });
+  });
+
   const subscribe = useEffectEvent(({ observe_ }: QueryClientInternals, keys: string) => {
     const unobserves = rendered.map(({ entry_, queryHash_ }, index) => {
       let delivered = read_(entry_);
 
       return observe_(entry_, {
         onQueryUpdate_: (snapshot, urgent) => {
+          const current = hasData(delivered)
+            ? sameData(delivered, snapshot)
+            : isShown(queryHash_, snapshot);
+
           // React keeps an update that does not change the state in the queue, and renders once more
           // when an urgent render skips it.
-          if (!hasData(snapshot) || !sameData(delivered, snapshot)) {
+          if (!hasData(snapshot) || !current) {
             delivered = snapshot;
             deliverSnapshot(setState, queryHash_, snapshot, urgent);
           }

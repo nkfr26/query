@@ -143,18 +143,15 @@ async function invalidateAfter<I, R>(
     return waits === undefined || matchesAny(waits, entry) ? INVALIDATE_AWAIT : INVALIDATE_ONLY;
   });
 
-  const awaiting = new Set(refetches.keys());
-
   if (prediction !== undefined) {
-    prediction.keys_ = awaiting;
+    const refetching = [...refetches.keys()].filter((key) => {
+      return internals.queries_.get(key)?.fetch_;
+    });
+
+    prediction.keys_ = new Set(refetching);
   }
 
-  await Promise.all(
-    [...refetches].map(async ([key, refetch]) => {
-      await refetch;
-      awaiting.delete(key);
-    })
-  );
+  await Promise.all(refetches.values());
 }
 
 async function execute<I, R, E>(
