@@ -4914,6 +4914,25 @@ const constructed = [
     },
   },
   {
+    name: "a component switches entries during an Action, then clear() and a later set reach it",
+    enters: [
+      "a component switches entries during an Action",
+      "a component shows again after clear() during an Action",
+    ],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        actions: [
+          { kind: "action starts" },
+          { kind: "switch", slot: 0 },
+          { kind: "clear" },
+          { kind: "set", input: 2 },
+          { kind: "action ends" },
+        ],
+      };
+    },
+  },
+  {
     name: "an Action holds a set value and ends on a refetch equal to the value before it",
     enters: [
       "an Action holds a change",

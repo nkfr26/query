@@ -217,7 +217,13 @@ function deliverSnapshot(
   urgent: boolean
 ): void {
   const update = (items: readonly Delivered[]): readonly Delivered[] => {
-    let changed = false;
+    // React drops a render whose state did not change, also when the render read another value from
+    // the cache, so clear() changes the state of a component that has no item for the entry yet.
+    let changed =
+      urgent &&
+      items.every((item) => {
+        return item.queryHash_ !== key;
+      });
 
     const updated = items.map((item) => {
       if (item.queryHash_ !== key || sameData(item.snapshot_, snapshot)) {
