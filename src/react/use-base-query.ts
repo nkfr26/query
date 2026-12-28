@@ -120,10 +120,6 @@ function predicted(
   return predict([...received, ...arriving], snapshot_.settled_.data_, entry_[ENTRY].input_);
 }
 
-const fulfilled: Promise<undefined> =
-  /* @__PURE__ */
-  Object.assign(Promise.resolve(undefined), { status: "fulfilled" });
-
 function keyOf(entry: QueryEntry): string {
   return entry[ENTRY].queryHash_;
 }
@@ -175,12 +171,12 @@ function hasData(snapshot: Snapshot<unknown>): snapshot is DataSnapshot {
   return snapshot.settled_.kind_ === SETTLED_DATA;
 }
 
-function identityOf(snapshot: Snapshot<unknown>): unknown {
-  return hasData(snapshot) ? snapshot.settled_.data_ : snapshot.settled_;
+function dataOf(snapshot: Snapshot<unknown>): unknown {
+  return hasData(snapshot) ? snapshot.settled_.data_ : undefined;
 }
 
 function sameData(a: Snapshot<unknown>, b: Snapshot<unknown>): boolean {
-  return Object.is(identityOf(a), identityOf(b));
+  return Object.is(dataOf(a), dataOf(b));
 }
 
 function fetchOptimistic(
@@ -188,13 +184,9 @@ function fetchOptimistic(
   snapshot: Snapshot<unknown>,
   fetch: QueryClientInternals["fetch_"]
 ): Pick<Fetch, "promise_"> {
-  const { settled_ } = snapshot;
+  const { settled_, fetch_ } = snapshot;
 
-  if (snapshot.fetch_ !== null) {
-    return { promise_: snapshot.fetch_ };
-  }
-
-  if (settled_.kind_ === SETTLED_FAILED && !isStaleByTime(snapshot, 0)) {
+  if (settled_.kind_ === SETTLED_FAILED && fetch_ === null && !isStaleByTime(snapshot, 0)) {
     throw settled_.error_;
   }
 
@@ -222,18 +214,13 @@ function deliverSnapshot(
   setState: Dispatch<SetStateAction<readonly Delivered[]>>,
   key: string,
   snapshot: Snapshot<unknown>,
-  urgent: boolean,
-  visible: boolean
+  urgent: boolean
 ): void {
   const update = (items: readonly Delivered[]): readonly Delivered[] => {
     let changed = false;
 
     const updated = items.map((item) => {
-      // React renders an update made while a Suspense boundary hides the component in a render of
-      // its own after the component shows again.
-      const readsCacheEitherWay = !visible && !hasData(item.snapshot_) && !hasData(snapshot);
-
-      if (item.queryHash_ !== key || sameData(item.snapshot_, snapshot) || readsCacheEitherWay) {
+      if (item.queryHash_ !== key || sameData(item.snapshot_, snapshot)) {
         return item;
       }
 
@@ -279,27 +266,15 @@ function reportFailures(failures: readonly Failure[]): void {
   }
 }
 
-function isFulfilled(promise: Promise<void> | undefined): promise is Promise<void> {
+function isFulfilled(promise: PromiseLike<void> | undefined): promise is PromiseLike<void> {
   return promise !== undefined && "status" in promise && promise.status === "fulfilled";
-}
-
-function thenableOf(
-  entry: QueryEntry,
-  snapshot: Snapshot<unknown>,
-  fetch: QueryClientInternals["fetch_"]
-): Pick<Fetch, "promise_"> {
-  if (hasData(snapshot)) {
-    return { promise_: snapshot.settled_.promise_ ?? fulfilled };
-  }
-
-  return fetchOptimistic(entry, snapshot, fetch);
 }
 
 function useRendered(
   entries: readonly QueryEntry[],
   state: readonly Delivered[],
   { read_, fetch_ }: QueryClientInternals,
-  thenables: RefObject<readonly Promise<void>[]>
+  thenables: RefObject<readonly PromiseLike<void>[]>
 ): Rendered[] {
   const delivered = entries.map((entry) => {
     const key = keyOf(entry);
@@ -322,8 +297,16 @@ function useRendered(
 
   const rendered: Rendered[] = [];
   const previousState = thenables.current;
-  const thenableState: Promise<void>[] = [];
+  const thenableState: PromiseLike<void>[] = [];
   thenables.current = thenableState;
+
+  const trackUsedThenable = (next: PromiseLike<void>): PromiseLike<void> => {
+    const previous = previousState[thenableState.length];
+    const promise = isFulfilled(previous) ? previous : next;
+    thenableState.push(promise);
+
+    return promise;
+  };
 
   for (const [index, entry] of entries.entries()) {
     const latest = read_(entry);
@@ -333,20 +316,17 @@ function useRendered(
     // the suspended render did not reach, so each entry calls it, also with data. React renders a
     // suspended component again with the promises it saw before, position by position: when a
     // position gets another promise, React warns and uses the old one.
-    for (;;) {
-      const next = thenableOf(entry, snapshot, fetch_).promise_;
-
-      const previous = previousState[thenableState.length];
-      const promise = isFulfilled(previous) ? previous : next;
-      thenableState.push(promise);
-      use(promise);
-
-      if (hasData(snapshot)) {
-        break;
-      }
-
+    while (!hasData(snapshot)) {
+      use(trackUsedThenable(fetchOptimistic(entry, snapshot, fetch_).promise_));
       snapshot = read_(entry);
     }
+
+    use(
+      trackUsedThenable(
+        snapshot.settled_.promise_ ??
+          Object.assign(Promise.resolve(undefined), { status: "fulfilled" })
+      )
+    );
 
     rendered.push({ entry_: entry, queryHash_: keyOf(entry), snapshot_: snapshot });
   }
@@ -370,22 +350,16 @@ function useNextPages(
   entries: readonly QueryEntry[],
   keyList: string
 ): NextPages {
+  const create = (previous: NextPages) => {
+    return { client_: client, keyList_: keyList, fetches_: nextPagesOf(client, entries, previous) };
+  };
+
   const [nextPages, setNextPages] = useState(() => {
-    return {
-      client_: client,
-      keyList_: keyList,
-      fetches_: nextPagesOf(client, entries, noNextPages),
-    };
+    return create(noNextPages);
   });
 
   if (nextPages.client_ !== client || nextPages.keyList_ !== keyList) {
-    const previous = nextPages.client_ === client ? nextPages.fetches_ : noNextPages;
-
-    setNextPages({
-      client_: client,
-      keyList_: keyList,
-      fetches_: nextPagesOf(client, entries, previous),
-    });
+    setNextPages(create(nextPages.client_ === client ? nextPages.fetches_ : noNextPages));
   }
 
   return nextPages.fetches_;
@@ -404,7 +378,7 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     });
   });
 
-  const thenables = useRef<readonly Promise<void>[]>([]);
+  const thenables = useRef<readonly PromiseLike<void>[]>([]);
 
   const rendered = useRendered(entries, state, client[INTERNAL], thenables);
 
@@ -427,7 +401,6 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
   }
 
   usePresent(entries, read_);
-  const visible = useRef(false);
 
   const keyList = rendered
     .map(({ queryHash_ }) => {
@@ -445,7 +418,7 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     const unobserves = rendered.map(({ entry_, queryHash_ }, index) => {
       return observe_(entry_, {
         onQueryUpdate_: (snapshot, urgent) => {
-          deliverSnapshot(setState, queryHash_, snapshot, urgent, visible.current);
+          deliverSnapshot(setState, queryHash_, snapshot, urgent);
         },
         receive_: (prediction) => {
           // React keeps an optimistic update made while the component suspends, and commits it
@@ -538,15 +511,9 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     }
   });
 
-  // React cleans up layout effects, but not passive ones, when a Suspense boundary hides its content,
-  // and runs them again when it shows the content again.
+  // React runs layout effects again when a Suspense boundary shows its content again.
   useLayoutEffect(() => {
-    visible.current = true;
     receiveHeld();
-
-    return () => {
-      visible.current = false;
-    };
   }, []);
 
   const generation = clears_();

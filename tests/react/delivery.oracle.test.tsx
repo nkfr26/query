@@ -36,9 +36,9 @@ The laws:
 - Shown. For every history, once no Action runs, each `useQuery` and `useQueries` component shows `{
   data, confirmed }` as a plain object with no getters and no extra properties, shows the fallback
   while an entry has no data, shows its Error Boundary with the original error when an entry has no
-  data and failed less than a second ago without being invalidated since, and never shows a fallback
-  when mounting with data; each `useIsFetching` component shows whether any entry in its scope is
-  fetching; and `queries.onError` receives every fetch failure with `hasData`.
+  data while no fetch runs and failed less than a second ago without being invalidated since, and
+  never shows a fallback when mounting with data; each `useIsFetching` component shows whether any
+  entry in its scope is fetching; and `queries.onError` receives every fetch failure with `hasData`.
 - Held. For every history, while an Action runs, a `useQuery` or `useQueries` component keeps
   showing the `{ data, confirmed }` it showed when the Action started (or first committed during it)
   and suspends at once on `clear()`; a `useIsFetching` component reflects `false -> true` (including
@@ -930,6 +930,10 @@ function evaluate(history: History): Expected {
       const entry = cache.get(id);
 
       if (entry?.settled.kind === "data" || entry?.fetch !== undefined) {
+        if (entry.settled.kind === "failed" && !isStale(entry, 0)) {
+          reach.add("a component waits for the fetch that runs after a recent failure");
+        }
+
         continue;
       }
 
@@ -3924,6 +3928,7 @@ const STATES = [
   "a retry within a second throws again",
   "a failure a second old is fetched again",
   "a failure no component shows is invalidated",
+  "a component waits for the fetch that runs after a recent failure",
   "a refetch fails with data",
   "invalidated data is fetched on mount",
   "an aborted fetch's answer is dropped",
@@ -3980,8 +3985,6 @@ const STATES = [
 ] as const;
 
 const constructed = [
-  // Had the library's resolved promise for data no status, React would write one at its first `use`
-  // in a module, so only the first history of this file would see it missing. This history is first.
   {
     name: "a component mounts with data at the first render",
     enters: ["a component mounts with data at the first render"],
@@ -4022,6 +4025,24 @@ const constructed = [
           answerAction(1, "failure"),
           { kind: "invalidate", scope: 1 },
           { kind: "retry", slot: 0 },
+          answerAction(1),
+        ],
+      };
+    },
+  },
+  {
+    name: "client.query fetches an entry that failed within a second, and a component waits for that fetch",
+    enters: ["a component waits for the fetch that runs after a recent failure"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [],
+        slots: [querySlot({ mounted: false }), querySlot({ input: 2, mounted: false })],
+        actions: [
+          { kind: "client query", input: 1, mode: "plain" },
+          answerAction(1, "failure"),
+          { kind: "client query", input: 1, mode: "plain" },
+          { kind: "toggle", slot: 0, writeBeforeSubscribe: "none" },
           answerAction(1),
         ],
       };
@@ -4949,7 +4970,7 @@ oracleProperty({
   id: "delivery/shown",
   law: {
     statement:
-      "For every history, once no Action runs, each useQuery/useQueries component shows { data, confirmed } as a plain object with no getters and no extra properties, shows its fallback while an entry has no data, shows its Error Boundary with the original error when an entry has no data and failed less than a second ago without being invalidated since, and never shows a fallback when mounting with data; each useIsFetching component shows whether any entry in its scope is fetching; and queries.onError receives every fetch failure with hasData.",
+      "For every history, once no Action runs, each useQuery/useQueries component shows { data, confirmed } as a plain object with no getters and no extra properties, shows its fallback while an entry has no data, shows its Error Boundary with the original error when an entry has no data while no fetch runs and failed less than a second ago without being invalidated since, and never shows a fallback when mounting with data; each useIsFetching component shows whether any entry in its scope is fetching; and queries.onError receives every fetch failure with hasData.",
     authority:
       "Decision by nkfr26 (GitHub nkfr26), 2026-12-17: useQuery suspends without data and throws a failure only without data, so data is never undefined and a failed refetch keeps the screen. For one second after a failure, a render throws the same error and does not fetch, because a fetch on each render would repeat without end. The result has no error property, because a failed refetch would then render components that do not read it.",
     limits: "No optimistic updates or mutations; one namespace with two entries.",
