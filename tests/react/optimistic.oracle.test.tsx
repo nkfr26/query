@@ -3208,6 +3208,25 @@ const constructed = [
     },
   },
   {
+    name: "a component in its fallback shows again as another mounts, and a refetch then brings the same data",
+    enters: [
+      "a component in its fallback shows again as another mounts, before its data is delivered",
+    ],
+    build: (): History => {
+      return {
+        ...base,
+        definitionStaleTime: Infinity,
+        slots: [slot({ mounted: false }), slot()],
+        actions: [
+          { kind: "clear" },
+          { kind: "mount as data arrives", input: 1 },
+          { kind: "invalidate", input: 1 },
+          answer(1),
+        ],
+      };
+    },
+  },
+  {
     name: "the second of three queued actions has an updater that throws, and fails, then the third starts",
     enters: ["a queued action starts while no other Action runs"],
     build: (): History => {

@@ -425,10 +425,11 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
             ? sameData(delivered, snapshot)
             : isShown(queryHash_, snapshot);
 
+          delivered = snapshot;
+
           // React keeps an update that does not change the state in the queue, and renders once more
           // when an urgent render skips it.
           if (!hasData(snapshot) || !current) {
-            delivered = snapshot;
             deliverSnapshot(setState, queryHash_, snapshot, urgent);
           }
         },

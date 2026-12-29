@@ -87,12 +87,12 @@ component switches its entry (outside a transition); one Action at a time, start
 `useTransition`'s `startTransition`; no render throws to an Error Boundary while an Action runs;
 while an Action runs, a component shown again after a `clear()` that left its entries empty at the
 end of its turn is checked, until the next `clear()`, only to show data they held since that
-`clear()`, and one that switches entries only to show data until the Action ends (it reads the
-latest cache at each render, and React decides when it renders); when an Action ends after the cache
-held a different value for a component's entry, the component may show a value equal to the one it
-showed as a new object (structural sharing compares a refetch with the cache's previous value, not
-with what the component shows); renders are observed through commits, so a render React discards
-without committing is not observed.
+`clear()`, and the latest data when its parent renders, and one that switches entries only to show
+data until the Action ends (it reads the latest cache at each render, and React decides when it
+renders); when an Action ends after the cache held a different value for a component's entry, the
+component may show a value equal to the one it showed as a new object (structural sharing compares a
+refetch with the cache's previous value, not with what the component shows); renders are observed
+through commits, so a render React discards without committing is not observed.
 */
 
 import { differs, oracleProperty, pass, violation } from "@tanstack/oracles";
@@ -589,9 +589,9 @@ function sameContent(a: Content, b: Content): boolean {
 // - `viewOf`: with no Action running a component shows the latest cache. During an Action it shows
 //   `base`, what it showed when the Action started or first committed during it. A component shown
 //   during an Action after clear() emptied its entries renders outside the transition, from the
-//   cache of that moment, so it shows data each entry held since the clear() (`sinceClear`). React
-//   decides what a component that switches entries during an Action renders, so `unheld: "any"`
-//   leaves only "shown" to compare.
+//   cache of that moment, so it shows data each entry held since the clear() (`sinceClear`), and the
+//   latest when the parent renders it. React decides what a component that switches entries during
+//   an Action renders, so `unheld: "any"` leaves only "shown" to compare.
 // - `shownFetchingOf`: during an Action a `useIsFetching` component shows `base`, replaced by
 //   `urgent` when a change arrives outside the transition: a fetch that starts, or clear().
 // - `waitingFor`: the fetches a component suspended on since it last committed. React renders it
@@ -1106,6 +1106,9 @@ function evaluate(history: History): Expected {
     fSlot.heldChange = false;
   };
 
+  // Whether the parent renders the components in this step.
+  let parentRendered = false;
+
   const viewOf = (slot: QuerySlotModel): View | undefined => {
     if (!slot.mounted) {
       return { status: "unmounted" };
@@ -1127,7 +1130,9 @@ function evaluate(history: History): Expected {
       return {
         status: "shown",
         sinceClear: slot.inputs.map((id) => {
-          return cache.get(id)?.sinceClear ?? [];
+          const held = cache.get(id)?.sinceClear ?? [];
+
+          return parentRendered ? held.slice(-1) : held;
         }),
       };
     }
@@ -2356,6 +2361,7 @@ function evaluate(history: History): Expected {
 
   for (const step of history.actions) {
     const rerenders = rendersRoot(step);
+    parentRendered = step.kind === "parent renders";
 
     if (isCacheAction(step)) {
       stepCache(step);
@@ -4611,6 +4617,26 @@ const constructed = [
     },
   },
   {
+    name: "the parent renders after clear() and a refetch with other data during an Action",
+    enters: ["clear() during an Action", "a component shows again after clear() during an Action"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [1],
+        actions: [
+          { kind: "action starts" },
+          { kind: "clear" },
+          answerAction(1),
+          { kind: "invalidate", scope: 1 },
+          { kind: "server edits", input: 1, retitle: true },
+          answerAction(1),
+          { kind: "parent renders" },
+          { kind: "action ends" },
+        ],
+      };
+    },
+  },
+  {
     name: "clear() and set in one turn reach a component that waits in its fallback during an Action",
     enters: [
       "clear() during an Action",
@@ -5258,7 +5284,7 @@ oracleProperty({
     authority:
       "Decision by nkfr26 (GitHub nkfr26), 2026-12-14: cache changes are delivered in a transition, so React holds them while an Action runs and replaces a prediction with the new data in one render. clear() is delivered outside a transition, because an Action would otherwise keep the data of the logged-out user on the screen. The start of a fetch is also delivered outside, so useIsFetching shows it at once.",
     limits:
-      "One Action at a time; during an Action, a component shown again after a clear() that left its entries empty at the end of its turn is checked, until the next clear(), only to show data they held since that clear(), and one that switches entries only to show data; both are checked in full once the Action ends.",
+      "One Action at a time; during an Action, a component shown again after a clear() that left its entries empty at the end of its turn is checked, until the next clear(), only to show data they held since that clear(), and the latest data when its parent renders, and one that switches entries only to show data; both are checked in full once the Action ends.",
   },
   histories: historiesFor(),
   model,
@@ -5382,6 +5408,21 @@ oracleProperty({
               ...value.views.slice(1),
             ],
           };
+        });
+      },
+    },
+    {
+      name: "after clear() during an Action, a render of the parent shows the data from before the latest",
+      law: HELD,
+      history: {
+        constructed:
+          "the parent renders after clear() and a refetch with other data during an Action",
+      },
+      corrupt: (trace) => {
+        const [before] = stepsOf(trace).slice(6);
+
+        return corruptStep(trace, 7, (value) => {
+          return { ...value, views: before?.views ?? value.views };
         });
       },
     },
