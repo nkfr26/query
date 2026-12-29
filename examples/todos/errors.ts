@@ -54,11 +54,9 @@ export function toAppError(error: unknown): AppError {
       case 401: {
         throw error;
       }
-
       case 409: {
         return { kind: "conflict", message: getErrorMessage(error, "already in use") };
       }
-
       case 422: {
         return {
           kind: "validation",
@@ -66,7 +64,6 @@ export function toAppError(error: unknown): AppError {
           fields: toFieldErrorsFromProblem(getProblem(error)?.errors),
         };
       }
-
       default: {
         break;
       }

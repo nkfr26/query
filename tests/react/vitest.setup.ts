@@ -4,14 +4,11 @@ import { afterAll, afterEach, beforeAll, vi } from "vite-plus/test";
 
 vi.mock(import("../../examples/todos/api.ts"), async (importOriginal) => {
   const mod = await importOriginal();
-
   return { ...mod, api: mod.api.extend({ retry: 0 }) };
 });
 
 export const server = setupServer(
-  http.get("*/todos", () => {
-    return HttpResponse.json([{ id: 1, title: "Do Laundry", done: false }]);
-  })
+  http.get("*/todos", () => HttpResponse.json([{ id: 1, title: "Do Laundry", done: false }]))
 );
 
 beforeAll(() => {

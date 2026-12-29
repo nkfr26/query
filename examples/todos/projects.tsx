@@ -10,9 +10,7 @@ export function Projects() {
   return (
     <>
       {data.pages.flatMap((group) => {
-        return group.data.map((project) => {
-          return <p key={project.id}>{project.name}</p>;
-        });
+        return group.data.map((project) => <p key={project.id}>{project.name}</p>);
       })}
       <button
         type="button"

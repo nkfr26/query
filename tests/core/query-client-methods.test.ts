@@ -115,11 +115,7 @@ describe("the client and mutation examples", () => {
 
     client.set(todoQueries.detail(1), todo);
 
-    client.set(todoQueries.list, (old) => {
-      return old.filter((item) => {
-        return item.id !== deletedId;
-      });
-    });
+    client.set(todoQueries.list, (old) => old.filter((item) => item.id !== deletedId));
 
     // the promise resolves once the refetch settles, and never rejects
     await client.invalidate();

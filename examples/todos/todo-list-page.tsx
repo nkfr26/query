@@ -14,14 +14,12 @@ function TodoList({ filters }: { filters: string }) {
 
   return (
     <ul>
-      {todos.map((todo) => {
-        return (
-          <li key={todo.id} style={{ opacity: confirmedTodos.has(todo) ? 1 : 0.5 }}>
-            {todo.title}
-            <ToggleTodoButton todo={todo} />
-          </li>
-        );
-      })}
+      {todos.map((todo) => (
+        <li key={todo.id} style={{ opacity: confirmedTodos.has(todo) ? 1 : 0.5 }}>
+          {todo.title}
+          <ToggleTodoButton todo={todo} />
+        </li>
+      ))}
     </ul>
   );
 }

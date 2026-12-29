@@ -3,9 +3,8 @@ import { labelQueries, todoQueries } from "./queries.ts";
 
 // #region todo-page
 export function TodoPage({ todoId }: { todoId: number }) {
-  const detail = todoQueries.detail(todoId);
-  const { data: todo } = useQuery(detail);
-  const isFetching = useIsFetching(detail);
+  const { data: todo } = useQuery(todoQueries.detail(todoId));
+  const isFetching = useIsFetching(todoQueries.detail(todoId));
 
   return (
     <article>
@@ -39,9 +38,9 @@ export function TodoLabelsPage({ todoId }: { todoId: number }) {
     <article>
       <h1>{todo.title}</h1>
       <ul>
-        {labels.map((label) => {
-          return <li key={label.id}>{label.name}</li>;
-        })}
+        {labels.map((label) => (
+          <li key={label.id}>{label.name}</li>
+        ))}
       </ul>
     </article>
   );

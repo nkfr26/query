@@ -15,11 +15,7 @@ export function ClearCompletedButton() {
         startTransition(async () => {
           await clearCompleted({
             optimistic: ({ set }) => {
-              set(todoQueries.list, (old) => {
-                return old.filter((todo) => {
-                  return !todo.done;
-                });
-              });
+              set(todoQueries.list, (old) => old.filter((todo) => !todo.done));
             },
           });
         });

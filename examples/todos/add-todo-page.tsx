@@ -17,7 +17,6 @@ export function AddTodoPage() {
       of={form}
       onSubmit={async (values) => {
         const result = await add({ input: values });
-
         if (result.success) {
           navigate({ to: "/todos/$todoId", params: { todoId: String(result.data.id) } });
         } else if (result.error.kind === "validation") {
@@ -26,14 +25,12 @@ export function AddTodoPage() {
       }}
     >
       <Field of={form} path={["title"]}>
-        {(field) => {
-          return (
-            <div>
-              <input {...field.props} value={field.input} />
-              {field.errors && <p role="alert">{field.errors[0]}</p>}
-            </div>
-          );
-        }}
+        {(field) => (
+          <div>
+            <input {...field.props} value={field.input} />
+            {field.errors && <p role="alert">{field.errors[0]}</p>}
+          </div>
+        )}
       </Field>
       <button type="submit">Add Todo</button>
     </Form>

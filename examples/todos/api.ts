@@ -18,7 +18,6 @@ export const api = ky.create({
     init: [
       (options) => {
         const request = getRequest?.();
-
         if (request !== undefined) {
           options.baseUrl = request.url;
         }
@@ -27,7 +26,6 @@ export const api = ky.create({
     beforeRequest: [
       ({ request }) => {
         const cookie = getRequest?.()?.headers.get("cookie") ?? "";
-
         if (cookie !== "") {
           request.headers.set("cookie", cookie);
         }

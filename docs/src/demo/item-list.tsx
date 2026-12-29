@@ -15,10 +15,8 @@ function ItemList() {
       await mutate({
         input: id,
         optimistic: ({ set }) => {
-          set(itemQueries.list, (items) => {
-            return items.filter((item) => {
-              return item.id !== id;
-            });
+          set(itemQueries.list, (old) => {
+            return old.filter((item) => item.id !== id);
           });
         },
       });

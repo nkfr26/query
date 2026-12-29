@@ -18,9 +18,7 @@ export function AddTodoForm() {
         add({
           input: { title },
           optimistic: ({ set }) => {
-            set(todoQueries.list("all"), (old) => {
-              return [...old, { id: -1, title, done: false }];
-            });
+            set(todoQueries.list("all"), (old) => [...old, { id: -1, title, done: false }]);
           },
         });
       }}

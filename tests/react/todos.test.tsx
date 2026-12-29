@@ -10,10 +10,7 @@ import { server } from "./vitest.setup.ts";
 
 async function renderWithClient(ui: ReactElement) {
   const client = makeQueryClient();
-
-  return await act(() => {
-    return render(<QueryProvider client={client}>{ui}</QueryProvider>);
-  });
+  return await act(() => render(<QueryProvider client={client}>{ui}</QueryProvider>));
 }
 
 describe("query component", () => {
@@ -23,11 +20,7 @@ describe("query component", () => {
   });
 
   it("failure query component", async () => {
-    server.use(
-      http.get("*", () => {
-        return HttpResponse.error();
-      })
-    );
+    server.use(http.get("*", () => HttpResponse.error()));
     await renderWithClient(<TodoListPage filters="all" />);
     await expect(screen.findByText(/there was an error/iu)).resolves.toBeInTheDocument();
   });

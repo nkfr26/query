@@ -75,6 +75,17 @@ export default defineConfig({
       "anti-slop/no-unknown-parameters": "off",
       "anti-slop/no-unknown-returns": "off",
     },
+    overrides: [
+      {
+        files: [
+          "examples/**",
+          "docs/src/demo/item-list.tsx",
+          "tests/core/{mutation-options,query-client-methods}.test.ts",
+          "tests/react/{todos.test.tsx,vitest.setup.ts}",
+        ],
+        rules: { "arrow-body-style": "off", "anti-slop/require-readable-spacing": "off" },
+      },
+    ],
     settings: jsPluginSettings,
   },
   fmt: { ...oxfmt, printWidth: 100, objectWrap: "collapse" },

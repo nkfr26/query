@@ -39,8 +39,6 @@ export const projectQueries = defineQueries("projects", {
         .json<ProjectPage>();
     },
     initialPageParam: 0,
-    getNextPageParam: ({ lastPage }) => {
-      return lastPage.nextCursor;
-    },
+    getNextPageParam: ({ lastPage }) => lastPage.nextCursor,
   }),
 });

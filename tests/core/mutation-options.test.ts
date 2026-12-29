@@ -50,9 +50,7 @@ describe("the options of defineMutation", () => {
       fn: async (newTodo: Todo) => {
         return await api.put(`todos/${newTodo.id}`, { json: newTodo }).json<Todo>();
       },
-      invalidates: ({ input }) => {
-        return [todoQueries.detail(input.id), todoQueries.list];
-      },
+      invalidates: ({ input }) => [todoQueries.detail(input.id), todoQueries.list],
     });
     // #endregion invalidates
 

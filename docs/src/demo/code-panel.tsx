@@ -12,7 +12,7 @@ const texts = {
 
 const excerptLength = 7;
 
-const optimistic = { excerpt: "optimistic:", mark: "optimistic:", markLength: 7 };
+const optimistic = { excerpt: "await mutate(", mark: "optimistic:", markLength: 5 };
 
 const targets = {
   loading: { excerpt: "function Items(", mark: "<Suspense", markLength: 3 },
@@ -56,7 +56,7 @@ export function CodePanel({
     <div className="bg-fd-card flex min-w-0 flex-col">
       <pre
         id={id}
-        className={`shiki overflow-x-auto py-4 text-xs/[1.75] ${isExpanded ? "" : "max-md:text-[min(0.75rem,2.7vw)]"}`}
+        className={`shiki overflow-x-auto py-4 text-xs/[1.75] ${isExpanded ? "" : "max-md:text-[min(0.75rem,2.6vw)]"}`}
       >
         <code>
           {lines.map((line) => {

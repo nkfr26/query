@@ -16,14 +16,12 @@ export function ToggleTodoButton({ todo }: { todo: Todo }) {
       onClick={() => {
         startTransition(async () => {
           const newTodo = { ...todo, done: !todo.done };
-
           const result = await update({
             input: newTodo,
             optimistic: ({ set }) => {
               set(todoQueries.list, (old, { input: filters }) => {
                 return old.flatMap((item) => {
                   const next = item.id === newTodo.id ? newTodo : item;
-
                   return filters !== "done" || next.done ? [next] : [];
                 });
               });

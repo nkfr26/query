@@ -8,9 +8,7 @@ import { App } from "./app.tsx";
 
 const asyncLocalStorage = new AsyncLocalStorage<Request>();
 
-readRequestWith(() => {
-  return asyncLocalStorage.getStore();
-});
+readRequestWith(() => asyncLocalStorage.getStore());
 
 export async function handler(request: Request) {
   return await asyncLocalStorage.run(request, async () => {
