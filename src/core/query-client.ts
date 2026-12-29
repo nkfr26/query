@@ -6,10 +6,10 @@ import type { OptimisticHook } from "./optimistic.ts";
 import {
   DATA_INVALIDATED,
   DATA_REMOVED,
+  FETCH_NEXT_PAGE,
   FETCH_REFETCH,
   MIN_SUSPENSE_TIME_MS,
   SETTLED_DATA,
-  SETTLED_EMPTY,
   SETTLED_FAILED,
   empty,
   getSnapshot,
@@ -17,6 +17,7 @@ import {
 } from "./query.ts";
 import type {
   Fetch,
+  FetchFailure,
   FetchTarget,
   Observer,
   Query,
@@ -94,14 +95,14 @@ export interface QueryClientInternals {
   readonly invalidate_: (
     scopes: readonly (QueryScope | undefined)[],
     classify: (entry: QueryEntry) => InvalidateAction
-  ) => ReadonlyMap<string, Promise<undefined>>;
+  ) => ReadonlyMap<string, Promise<unknown>>;
   readonly clears_: () => number;
   readonly queries_: ReadonlyMap<string, Query<unknown, unknown>>;
-  readonly setData_: (
+  readonly receiveData_: (
     query: Query<unknown, unknown>,
     data: unknown,
     options: SetDataOptions
-  ) => string;
+  ) => void;
   readonly toError_: ToError<MutationError> | undefined;
   readonly staleTime_: number;
   readonly gcTime_: number;
@@ -140,6 +141,18 @@ export function gcDelay(time: number): number | undefined {
 
 export function isUpdater<T, I>(value: T | Updater<T, I>): value is Updater<T, I> {
   return typeof value === "function";
+}
+
+function pendingThenable(queryHash: string): Pick<Fetch, "promise_" | "resolve_"> {
+  const { promise, resolve } = Promise.withResolvers<FetchFailure | undefined>();
+
+  return {
+    promise_:
+      process.env.NODE_ENV === "production"
+        ? promise
+        : Object.assign(promise, { displayName: queryHash }),
+    resolve_: resolve,
+  };
 }
 
 export function createQueryClient(
@@ -186,6 +199,7 @@ export function createQueryClient(
 
     if (fetch_ !== null) {
       setFetch(query, null, cleared);
+      fetch_.resolve_();
       fetch_.abortController_.abort();
     }
   }
@@ -263,7 +277,6 @@ export function createQueryClient(
   }
 
   function setData<T, I>(query: Query<T, I>, data: T, options?: SetDataOptions): string {
-    cancel(query);
     const { settled_ } = query;
     const previous = settled_.kind_ === SETTLED_DATA ? settled_.data_ : undefined;
     const next = freezeInDevelopment(replaceEqualDeep(previous, data));
@@ -276,12 +289,18 @@ export function createQueryClient(
     return query.entry_[ENTRY].queryHash_;
   }
 
+  function write<T, I>(query: Query<T, I>, data: T): string {
+    cancel(query);
+
+    return setData(query, data);
+  }
+
   function set<T, I>(
     scope: QueryEntry<T, I> | QueryDefinition<T, I>,
     value: T | Updater<T, I>
   ): readonly string[] {
     if (!isUpdater(value) && ENTRY in scope) {
-      return value === undefined ? [] : [setData(build(scope), value)];
+      return value === undefined ? [] : [write(build(scope), value)];
     }
 
     if (!(ENTRY in scope)) {
@@ -299,7 +318,7 @@ export function createQueryClient(
           : value;
 
         if (data !== undefined) {
-          written.push(setData(query, data));
+          written.push(write(query, data));
         }
       }
     }
@@ -311,7 +330,7 @@ export function createQueryClient(
     const { definition_, input_, queryHash_ } = query.entry_[ENTRY];
     const { signal } = lifetime;
     const { settled_ } = query;
-    let outcome: { readonly data_: T } | { readonly error_: unknown };
+    let outcome: { readonly data_: T } | FetchFailure;
 
     const context: QueryContext = {
       signal: fetch.abortController_.signal,
@@ -350,6 +369,8 @@ export function createQueryClient(
     setFetch(query, null);
 
     if ("data_" in outcome) {
+      fetch.resolve_();
+
       setData(query, outcome.data_, {
         promise_: Object.assign(fetch.promise_, { status: "fulfilled" }),
       });
@@ -357,6 +378,7 @@ export function createQueryClient(
       return;
     }
 
+    fetch.resolve_(outcome);
     const current = query.settled_;
     const { error_ } = outcome;
     query.settled_ =
@@ -373,33 +395,22 @@ export function createQueryClient(
   }
 
   function startFetch(query: Query<unknown, unknown>, target: FetchTarget = FETCH_REFETCH): Fetch {
-    const controller = new AbortController();
-    const { promise: rawPromise, resolve } = Promise.withResolvers<undefined>();
+    const { fetch_: replaced } = query;
 
-    const promise =
-      process.env.NODE_ENV === "production"
-        ? rawPromise
-        : Object.assign(rawPromise, { displayName: query.entry_[ENTRY].queryHash_ });
+    const { promise_, resolve_ } = replaced ?? pendingThenable(query.entry_[ENTRY].queryHash_);
 
     const fetch: Fetch = {
-      promise_: promise,
-      abortController_: controller,
+      promise_,
+      resolve_,
+      abortController_: new AbortController(),
       target_: target,
-      resolve_: resolve,
     };
 
-    const done = () => {
-      resolve(undefined);
-    };
-
-    const { fetch_: replaced } = query;
-    replaced?.resolve_(promise);
-    controller.signal.addEventListener("abort", done);
     setFetch(query, fetch);
     replaced?.abortController_.abort();
     clearTimeout(query.gcTimeout_);
 
-    void run(query, fetch).finally(done);
+    void run(query, fetch);
 
     return fetch;
   }
@@ -419,23 +430,22 @@ export function createQueryClient(
     }
 
     const fetch = query.fetch_ ?? startFetch(query);
-    await fetch.promise_;
+    const failure = await fetch.promise_;
     signal.throwIfAborted();
 
-    const { settled_ } = query;
-    const deleted = queries.get(entry[ENTRY].queryHash_) !== query;
+    if (queries.get(entry[ENTRY].queryHash_) === query) {
+      if (failure !== undefined) {
+        throw failure.error_;
+      }
 
-    if (deleted || settled_ === cached || settled_.kind_ === SETTLED_EMPTY) {
-      throw fetch.abortController_.signal.aborted
-        ? fetch.abortController_.signal.reason
-        : AbortSignal.abort().reason;
+      if (query.settled_.kind_ === SETTLED_DATA) {
+        return query.settled_.data_;
+      }
     }
 
-    if (!("error_" in settled_)) {
-      return settled_.data_;
-    }
-
-    throw settled_.error_;
+    throw fetch.abortController_.signal.aborted
+      ? fetch.abortController_.signal.reason
+      : AbortSignal.abort().reason;
   }
 
   function get<T, I>(entry: QueryEntry<T, I>): T | undefined;
@@ -450,7 +460,7 @@ export function createQueryClient(
     return ENTRY in scope ? found[0]?.[1] : found;
   }
 
-  function invalidateQuery(query: Query<unknown, unknown>): Promise<undefined> | undefined {
+  function invalidateQuery(query: Query<unknown, unknown>): Promise<unknown> | undefined {
     const { settled_ } = query;
 
     query.settled_ =
@@ -466,8 +476,8 @@ export function createQueryClient(
   function invalidateQueries<T, I>(
     scopes: readonly (QueryScope | QueryDefinition<T, I> | undefined)[],
     classify: (entry: QueryEntry<T, I>) => InvalidateAction
-  ): Map<string, Promise<undefined>> {
-    const refetches = new Map<string, Promise<undefined>>();
+  ): Map<string, Promise<unknown>> {
+    const refetches = new Map<string, Promise<unknown>>();
 
     const targets = scopes.flatMap((scope) => {
       return findAll<T, I>(scope);
@@ -584,7 +594,13 @@ export function createQueryClient(
         return generation;
       },
       queries_: queries,
-      setData_: setData,
+      receiveData_: (query, data, options) => {
+        if (query.fetch_?.target_ === FETCH_NEXT_PAGE) {
+          cancel(query);
+        }
+
+        setData(query, data, options);
+      },
       toError_: mutations?.toError,
       staleTime_: staleTime,
       gcTime_: gcTime,

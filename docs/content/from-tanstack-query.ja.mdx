@@ -18,7 +18,7 @@ title: TanStack Query からの移行
 | `prefetchQuery` | `client.query(entry).catch(noop)` |
 | `usePrefetchQuery` | loader で呼ぶ `client.query(entry)` |
 | `ensureQueryData` | `client.query({ ...entry, staleTime: Infinity })` |
-| `refetchInterval` | タイマーで呼ぶ `client.invalidate(entry)` |
+| `refetchInterval` | `client.invalidate(entry)` の再取得が終わってから、次のタイマーを始める |
 | `exact` | 不要。[名前空間、定義、エントリ](/ja/queries#scopes)のどれかを渡す |
 | `getQueryData`、`getQueriesData` | `client.get` |
 | `setQueryData`、`setQueriesData` | `client.set` |

@@ -78,8 +78,9 @@ the real hooks under fake timers, settles each `fn` call when the history answer
 each action records every component's last commit, the objects it committed, its fallback and
 Error Boundary, and the fetch counts; each law compares that record with the model's prediction for
 the same step. The fetching scopes law has its own model of the fetching entries across two
-namespaces, and its own driver, which fetches with `client.query` and renders `useIsFetching` once
-on the server.
+namespaces, and its own driver, which fetches with `client.query`, renders `useIsFetching` once on
+the server, and mounts the components with `createRoot` or `hydrateRoot`, with fetches that run
+before the first render and one write or fetch start between that render and the passive effects.
 
 Limits: no optimistic updates or mutations (they belong to the optimistic oracle); only a `useQuery`
 component switches its entry (outside a transition); one Action at a time, started with
@@ -109,7 +110,7 @@ import {
   useTransition,
 } from "react";
 import type { ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { ErrorBoundary } from "react-error-boundary";
@@ -155,6 +156,7 @@ type ClientQueryMode =
   | "plain"
   | "clear then set"
   | "clear, fail, then remove"
+  | "clear and remove while it waits"
   | "clear and set while it waits";
 
 type Action =
@@ -362,6 +364,7 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
         "plain",
         "clear then set",
         "clear, fail, then remove",
+        "clear and remove while it waits",
         "clear and set while it waits"
       ),
     }),
@@ -2151,6 +2154,24 @@ function evaluate(history: History): Expected {
       return;
     }
 
+    if (step.mode === "clear and remove while it waits") {
+      withTurnCoalescing(() => {
+        clearEntries();
+        fetchEntry(id);
+        remove(id);
+
+        if (cache.has(id)) {
+          reach.add("remove ends a client.query that waits on an entry a component shows");
+        }
+
+        renderClearedSlots();
+      });
+
+      queryOutcome = { kind: "aborted" };
+
+      return;
+    }
+
     withTurnCoalescing(() => {
       if (step.mode === "clear then set") {
         clearEntries();
@@ -3100,6 +3121,14 @@ async function render(
         return;
       }
 
+      if (step.mode === "clear and remove while it waits") {
+        client.clear();
+        trackQuery(client.query(items.item(step.input)));
+        client.remove(items.item(step.input));
+
+        return;
+      }
+
       if (step.mode === "clear and set while it waits") {
         trackQuery(client.query(items.item(step.input)));
         client.clear();
@@ -4009,6 +4038,7 @@ const STATES = [
   "a component switches entries",
   "a component switches entries during an Action",
   "clear() and set end a client.query that waits on an entry a component shows",
+  "remove ends a client.query that waits on an entry a component shows",
   "clear() empties the entry a component showed before it switched and suspended",
   "clear() reaches a component that waits in its fallback",
   "a fetching observer switches scopes",
@@ -4866,6 +4896,17 @@ const constructed = [
     },
   },
   {
+    name: "clear() and remove in one turn end a client.query that waits on an entry a component shows",
+    enters: ["remove ends a client.query that waits on an entry a component shows"],
+    build: (): History => {
+      return {
+        ...baseHistory,
+        seeds: [1],
+        actions: [{ kind: "client query", input: 1, mode: "clear and remove while it waits" }],
+      };
+    },
+  },
+  {
     name: "clear() and set in one turn end a client.query that waits on an entry a component shows",
     enters: ["clear() and set end a client.query that waits on an entry a component shows"],
     build: (): History => {
@@ -5576,7 +5617,19 @@ type ScopeAction =
   | { readonly kind: "action starts" }
   | { readonly kind: "action ends" };
 
+type BeforeSubscribe =
+  | { readonly kind: "nothing" }
+  | { readonly kind: "start" | "set" | "remove"; readonly target: ScopeTarget }
+  | { readonly kind: "clear" };
+
+interface ScopeMount {
+  readonly hydrates: boolean;
+  readonly startedBeforeRender: readonly ScopeTarget[];
+  readonly beforeSubscribe: BeforeSubscribe;
+}
+
 interface ScopeHistory {
+  readonly mount: ScopeMount;
   readonly initialDynamic: DynamicScopeName;
   readonly actions: readonly ScopeAction[];
 }
@@ -5626,6 +5679,21 @@ const scopeActionArb: fc.Arbitrary<ScopeAction> = fc.oneof(
 );
 
 const scopeHistoriesArb: fc.Arbitrary<ScopeHistory> = fc.record({
+  mount: fc.record({
+    hydrates: fc.boolean(),
+    startedBeforeRender: fc.uniqueArray(scopeTargetArb, { maxLength: 2 }),
+    beforeSubscribe: fc.oneof(
+      fc.record({ kind: fc.constant("nothing" as const) }),
+      {
+        weight: 3,
+        arbitrary: fc.record({
+          kind: fc.constantFrom("start" as const, "set" as const, "remove" as const),
+          target: scopeTargetArb,
+        }),
+      },
+      fc.record({ kind: fc.constant("clear" as const) })
+    ),
+  }),
   initialDynamic: dynamicScopeArb,
   actions: fc.array(scopeActionArb, { minLength: 1, maxLength: 12 }),
 });
@@ -5721,9 +5789,53 @@ function markUrgentClear(
   }
 }
 
+function fetchingAfterMount(mount: ScopeMount, reach: Set<string>): Set<ScopeTarget> {
+  const { hydrates, startedBeforeRender, beforeSubscribe } = mount;
+  const fetching = new Set(startedBeforeRender);
+  const before = fetching.size;
+
+  switch (beforeSubscribe.kind) {
+    case "start": {
+      fetching.add(beforeSubscribe.target);
+      break;
+    }
+
+    case "set":
+    case "remove": {
+      fetching.delete(beforeSubscribe.target);
+      break;
+    }
+
+    case "clear": {
+      fetching.clear();
+      break;
+    }
+
+    case "nothing": {
+      break;
+    }
+
+    default: {
+      break;
+    }
+  }
+
+  const first = hydrates ? "hydration" : "the first render";
+
+  if (before > 0 && fetching.size === 0) {
+    reach.add(`the last fetch ends between ${first} and the subscription`);
+  }
+
+  if (before === 0 && fetching.size > 0) {
+    reach.add(`a fetch starts between ${first} and the subscription`);
+  }
+
+  return fetching;
+}
+
 function evaluateScopes(history: ScopeHistory): ScopeExpected {
   const reach = new Set<string>();
-  const fetching = new Set<ScopeTarget>();
+  const fetching = fetchingAfterMount(history.mount, reach);
   let dynamicScope: DynamicScopeName = history.initialDynamic;
   let inAction = false;
   let base: (boolean | undefined)[] = [undefined, undefined, undefined, undefined, undefined];
@@ -5843,6 +5955,14 @@ let scopeRuns = 0;
 
 function SsrFetchingProbe({ scope }: { readonly scope: QueryScope | undefined }): ReactNode {
   return String(useIsFetching(scope));
+}
+
+function BeforeSubscribeProbe({ run }: { readonly run: () => void }): ReactNode {
+  useLayoutEffect(() => {
+    run();
+  }, [run]);
+
+  return null;
 }
 
 function withReadCallback(
@@ -6011,9 +6131,48 @@ async function driveScopes(
 
   const ScopeProbe = memo(ScopeProbeView);
 
-  const tree = () => {
+  const start = (target: ScopeTarget) => {
+    void client.query(entryOfTarget(target)).catch(() => {});
+  };
+
+  const beforeSubscribe = () => {
+    const step = history.mount.beforeSubscribe;
+
+    switch (step.kind) {
+      case "start": {
+        start(step.target);
+        break;
+      }
+
+      case "set": {
+        client.set(entryOfTarget(step.target), "manual");
+        break;
+      }
+
+      case "remove": {
+        client.remove(entryOfTarget(step.target));
+        break;
+      }
+
+      case "clear": {
+        client.clear();
+        break;
+      }
+
+      case "nothing": {
+        break;
+      }
+
+      default: {
+        break;
+      }
+    }
+  };
+
+  const tree = (treeClient = client) => {
     return (
-      <QueryProvider client={client}>
+      <QueryProvider client={treeClient}>
+        <BeforeSubscribeProbe run={beforeSubscribe} />
         <ScopeProbe index={0} scope={alpha.a(1)} />
         <ScopeProbe index={1} scope={alpha.a} />
         <ScopeProbe index={2} scope={alpha} />
@@ -6028,22 +6187,39 @@ async function driveScopes(
   document.body.append(container);
   let root: Root | undefined;
   let actionDeferred: PromiseWithResolvers<undefined> | undefined;
+  const recoverable: string[] = [];
 
   try {
-    root = createRoot(container);
-    const created = root;
+    if (history.mount.hydrates) {
+      container.innerHTML = renderToString(tree(createTestClient()));
+    }
+
+    for (const target of history.mount.startedBeforeRender) {
+      start(target);
+    }
 
     await act(async () => {
-      created.render(tree());
+      if (history.mount.hydrates) {
+        root = hydrateRoot(container, tree(), {
+          onRecoverableError: (error) => {
+            recoverable.push(String(error));
+          },
+        });
+      } else {
+        root = createRoot(container);
+        root.render(tree());
+      }
+
       await flushMicrotasks();
     });
+    observe("hydration errors", recoverable);
     observe("step", [...values]);
 
     await inOrder(history.actions.values(), async (step) => {
       await act(async () => {
         switch (step.kind) {
           case "start": {
-            void client.query(entryOfTarget(step.target)).catch(() => {});
+            start(step.target);
             break;
           }
 
@@ -6087,7 +6263,7 @@ async function driveScopes(
               shownScope = showScope(step.scope);
             }
 
-            created.render(tree());
+            root?.render(tree());
             break;
           }
 
@@ -6172,6 +6348,22 @@ function checkScopes(
     return ssrVerdict;
   }
 
+  const hydration = observations.find((observation) => {
+    return observation.checkpoint === "hydration errors";
+  });
+
+  const hydrationVerdict = differs(
+    "hydration errors",
+    FETCHING_SCOPES,
+    hydration?.value,
+    [],
+    "useIsFetching rendered other HTML than on the server"
+  );
+
+  if (hydrationVerdict !== undefined) {
+    return hydrationVerdict;
+  }
+
   const actualSteps = observations.flatMap((observation) => {
     return observation.checkpoint === "step" ? [observation.value] : [];
   });
@@ -6215,9 +6407,79 @@ const SCOPE_STATES = [
   "scope switch updates immediately",
   "normal fetch end is held during an Action",
   "clear() turns scope observer false during an Action",
+  "the last fetch ends between hydration and the subscription",
+  "a fetch starts between hydration and the subscription",
+  "the last fetch ends between the first render and the subscription",
+  "a fetch starts between the first render and the subscription",
 ] as const;
 
+const plainMount: ScopeMount = {
+  hydrates: false,
+  startedBeforeRender: [],
+  beforeSubscribe: { kind: "nothing" },
+};
+
 const constructedScopes = [
+  {
+    name: "a fetch ends while a page hydrates",
+    enters: ["the last fetch ends between hydration and the subscription"],
+    build: (): ScopeHistory => {
+      return {
+        mount: {
+          hydrates: true,
+          startedBeforeRender: ["alpha.a.1"],
+          beforeSubscribe: { kind: "set", target: "alpha.a.1" },
+        },
+        initialDynamic: "all",
+        actions: [{ kind: "start", target: "alpha.a.1" }],
+      };
+    },
+  },
+  {
+    name: "a fetch starts while a page hydrates",
+    enters: ["a fetch starts between hydration and the subscription"],
+    build: (): ScopeHistory => {
+      return {
+        mount: {
+          hydrates: true,
+          startedBeforeRender: [],
+          beforeSubscribe: { kind: "start", target: "alpha.a.1" },
+        },
+        initialDynamic: "all",
+        actions: [{ kind: "finish", target: "alpha.a.1", outcome: "data" }],
+      };
+    },
+  },
+  {
+    name: "a fetch ends while the components mount",
+    enters: ["the last fetch ends between the first render and the subscription"],
+    build: (): ScopeHistory => {
+      return {
+        mount: {
+          hydrates: false,
+          startedBeforeRender: ["alpha.a.1"],
+          beforeSubscribe: { kind: "clear" },
+        },
+        initialDynamic: "all",
+        actions: [{ kind: "start", target: "alpha.a.1" }],
+      };
+    },
+  },
+  {
+    name: "a fetch starts while the components mount",
+    enters: ["a fetch starts between the first render and the subscription"],
+    build: (): ScopeHistory => {
+      return {
+        mount: {
+          hydrates: false,
+          startedBeforeRender: [],
+          beforeSubscribe: { kind: "start", target: "beta.a.1" },
+        },
+        initialDynamic: "beta",
+        actions: [{ kind: "finish", target: "beta.a.1", outcome: "failure" }],
+      };
+    },
+  },
   {
     name: "entry, definition, namespace, and omitted scopes isolate across namespaces",
     enters: [
@@ -6229,6 +6491,7 @@ const constructedScopes = [
     ],
     build: (): ScopeHistory => {
       return {
+        mount: plainMount,
         initialDynamic: "alpha.a.1",
         actions: [
           { kind: "start", target: "alpha.a.2" },
@@ -6251,6 +6514,7 @@ const constructedScopes = [
     ],
     build: (): ScopeHistory => {
       return {
+        mount: plainMount,
         initialDynamic: "all",
         actions: [
           { kind: "action starts" },
@@ -6268,6 +6532,7 @@ const constructedScopes = [
     enters: ["scope switch updates immediately"],
     build: (): ScopeHistory => {
       return {
+        mount: plainMount,
         initialDynamic: "alpha.a",
         actions: [
           { kind: "start", target: "alpha.b.1" },
@@ -6341,6 +6606,26 @@ oracleProperty({
 
           return current === 6
             ? { ...observation, value: [false, false, true, true, false] }
+            : observation;
+        });
+      },
+    },
+    {
+      name: "useIsFetching stays true after a fetch that ended while the page hydrated",
+      law: FETCHING_SCOPES,
+      history: { constructed: "a fetch ends while a page hydrates" },
+      corrupt: (trace) => {
+        let seen = 0;
+
+        return trace.map((observation) => {
+          if (observation.checkpoint !== "step") {
+            return observation;
+          }
+
+          seen += 1;
+
+          return seen === 1
+            ? { ...observation, value: [true, true, true, true, true] }
             : observation;
         });
       },

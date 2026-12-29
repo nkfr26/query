@@ -1,163 +1,150 @@
-type StreamPhase = "shell" | "in_flush" | "between" | "closed" | "cancelled";
+type Phase = "shell" | "streaming" | "ended";
 
-type Clock = 0 | 1;
+type Data = "none" | "a at 0" | "b at 0" | "a at 1" | "b at 1";
 
-type Val = 0 | 1 | 2;
+interface Chunk {
+  readonly shows: Data;
+  readonly hasSafePoint: boolean;
+}
 
-let serverClock: Clock = 0;
+let clock: 0 | 1 = 0;
+let server: Data = "none";
+let sent: Data = "none";
+let browser: Data = "none";
 
-let serverHasData = false;
-let serverVal: Val = 0;
-let serverAt: Clock = 0;
+let written: readonly Chunk[] = [];
+let shell: readonly Data[] = [];
+let phase: Phase = "shell";
+let timer = false;
 
-let phase: StreamPhase = "shell";
-let timerArmed = false;
-let shellHasChunk = false;
-let sentHasKey = false;
-let sentVal: Val = 0;
-let sentAt: Clock = 0;
+let sentTwice = false;
+let shownWithoutData = false;
 
-let scriptCount: 0 | 1 | 2 = 0;
-let lastSentVal: Val = 0;
-let lastSentAt: Clock = 0;
+function timeOf(data: Data): 0 | 1 {
+  return data === "a at 1" || data === "b at 1" ? 1 : 0;
+}
 
-let duplicateSend = false;
-let missedSend = false;
-
-function takeScript() {
-  if (!serverHasData) {
+function send() {
+  if (server === "none" || sent === server) {
     return;
   }
 
-  if (sentHasKey && sentVal === serverVal && sentAt === serverAt) {
-    return;
+  if (browser === server) {
+    sentTwice = true;
   }
 
-  if (scriptCount > 0 && lastSentVal === serverVal && lastSentAt === serverAt) {
-    duplicateSend = true;
-  }
+  sent = server;
 
-  sentHasKey = true;
-  sentVal = serverVal;
-  sentAt = serverAt;
-  lastSentVal = serverVal;
-  lastSentAt = serverAt;
-
-  if (scriptCount < 2) {
-    scriptCount = scriptCount === 0 ? 1 : 2;
+  if (browser === "none" || timeOf(browser) <= timeOf(server)) {
+    browser = server;
   }
 }
 
-function flushBeforeHtml() {
-  takeScript();
-
-  if (
-    serverHasData &&
-    (scriptCount === 0 || lastSentVal !== serverVal || lastSentAt !== serverAt)
-  ) {
-    missedSend = true;
+function pass(shows: Data) {
+  if (shows !== "none" && shows === server && shows !== browser) {
+    shownWithoutData = true;
   }
 }
 
-export const tickServerClock = () => {
-  if (serverClock >= 1) {
-    return;
+function emitShell() {
+  send();
+
+  for (const shows of shell) {
+    pass(shows);
   }
 
-  serverClock = 1;
+  shell = [];
+}
+
+export const tick = () => {
+  if (phase !== "ended") {
+    clock = 1;
+  }
 };
 
-export const serverWrite = (val: 1 | 2) => {
-  if (phase === "closed" || phase === "cancelled") {
-    return;
+export const write = (value: "a" | "b") => {
+  if (phase !== "ended") {
+    server = clock === 0 ? `${value} at 0` : `${value} at 1`;
   }
-
-  if (serverHasData && serverVal === val) {
-    return;
-  }
-
-  serverHasData = true;
-  serverVal = val;
-  serverAt = serverClock;
 };
 
-export const transformChunk = (hasSafePoint: boolean) => {
-  if (phase === "closed" || phase === "cancelled") {
+export const drop = () => {
+  if (phase !== "ended") {
+    server = "none";
+  }
+};
+
+// React starts a flush where a script may go. Only a later chunk of it can start inside a tag.
+export const flushReact = (chunks: 1 | 2, secondHasSafePoint: boolean) => {
+  if (phase === "ended" || written.length > 1) {
     return;
   }
 
-  timerArmed = false;
+  const first: Chunk = { shows: server, hasSafePoint: true };
+  const second: Chunk = { shows: "none", hasSafePoint: secondHasSafePoint };
+  written = chunks === 1 ? [...written, first] : [...written, first, second];
+};
+
+export const transform = () => {
+  const [chunk, ...rest] = written;
+
+  if (phase === "ended" || chunk === undefined || shell.length === 2) {
+    return;
+  }
+
+  written = rest;
 
   if (phase === "shell") {
-    shellHasChunk = true;
-    timerArmed = true;
+    shell = [...shell, chunk.shows];
+    timer = true;
 
     return;
   }
 
-  if (phase === "in_flush") {
-    timerArmed = true;
-
-    return;
+  if (chunk.hasSafePoint) {
+    send();
   }
 
-  if (hasSafePoint) {
-    flushBeforeHtml();
-    phase = "in_flush";
-  }
-
-  timerArmed = true;
+  pass(chunk.shows);
 };
 
-export const timerFire = () => {
-  if (!timerArmed) {
+export const fireTimer = () => {
+  if (timer) {
+    timer = false;
+    emitShell();
+    phase = "streaming";
+  }
+};
+
+export const close = () => {
+  if (phase === "ended" || written.length > 0) {
     return;
   }
 
-  timerArmed = false;
+  timer = false;
 
   if (phase === "shell") {
-    if (shellHasChunk) {
-      flushBeforeHtml();
-    }
-
-    phase = "between";
-  } else if (phase === "in_flush" || phase === "between") {
-    phase = "between";
-  }
-};
-
-export const flushStream = () => {
-  if (phase === "closed" || phase === "cancelled") {
-    return;
+    emitShell();
   }
 
-  timerArmed = false;
-
-  if (phase === "shell" && shellHasChunk) {
-    flushBeforeHtml();
-  }
-
-  phase = "closed";
+  phase = "ended";
 };
 
-export const cancelStream = () => {
-  if (phase === "closed" || phase === "cancelled") {
-    return;
-  }
-
-  timerArmed = false;
-  phase = "cancelled";
+export const cancel = () => {
+  written = [];
+  shell = [];
+  timer = false;
+  phase = "ended";
 };
 
-export const noDuplicateSend = () => {
-  return !duplicateSend;
+export const sendsNothingTwice = () => {
+  return !sentTwice;
 };
 
-export const laterDataIsSentBeforeItsHtml = () => {
-  return !missedSend;
+export const dataArrivesBeforeItsHtml = () => {
+  return !shownWithoutData;
 };
 
-export const noTimerAfterCloseOrCancel = () => {
-  return (phase !== "cancelled" && phase !== "closed") || !timerArmed;
+export const leavesNoTimer = () => {
+  return phase !== "ended" || !timer;
 };

@@ -18,7 +18,7 @@ title: Coming from TanStack Query
 | `prefetchQuery` | `client.query(entry).catch(noop)` |
 | `usePrefetchQuery` | `client.query(entry)` in a loader |
 | `ensureQueryData` | `client.query({ ...entry, staleTime: Infinity })` |
-| `refetchInterval` | `client.invalidate(entry)` in a timer |
+| `refetchInterval` | Call `client.invalidate(entry)`, and start the next timer after the refetch ends |
 | `exact` | Not needed. Pass a [namespace, a definition, or an entry](/queries#scopes) |
 | `getQueryData`, `getQueriesData` | `client.get` |
 | `setQueryData`, `setQueriesData` | `client.set` |

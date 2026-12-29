@@ -261,7 +261,7 @@ function reportFailures(failures: readonly Failure[]): void {
   }
 }
 
-function isFulfilled(promise: PromiseLike<void> | undefined): promise is PromiseLike<void> {
+function isFulfilled(promise: PromiseLike<unknown> | undefined): promise is PromiseLike<unknown> {
   return promise !== undefined && "status" in promise && promise.status === "fulfilled";
 }
 
@@ -269,7 +269,7 @@ function useRendered(
   entries: readonly QueryEntry[],
   state: Delivered,
   { read_, fetch_ }: QueryClientInternals,
-  thenables: RefObject<readonly PromiseLike<void>[]>
+  thenables: RefObject<readonly PromiseLike<unknown>[]>
 ): Rendered[] {
   const delivered = entries.map((entry) => {
     const item = state.get(keyOf(entry));
@@ -286,10 +286,10 @@ function useRendered(
 
   const rendered: Rendered[] = [];
   const previousState = thenables.current;
-  const thenableState: PromiseLike<void>[] = [];
+  const thenableState: PromiseLike<unknown>[] = [];
   thenables.current = thenableState;
 
-  const trackUsedThenable = (next: PromiseLike<void>): PromiseLike<void> => {
+  const trackUsedThenable = (next: PromiseLike<unknown>): PromiseLike<unknown> => {
     const previous = previousState[thenableState.length];
     const promise = isFulfilled(previous) ? previous : next;
     thenableState.push(promise);
@@ -365,7 +365,7 @@ export function useBaseQuery(entries: readonly QueryEntry[]): QueryResult<unknow
     return readAll(entries, read_);
   });
 
-  const thenables = useRef<readonly PromiseLike<void>[]>([]);
+  const thenables = useRef<readonly PromiseLike<unknown>[]>([]);
 
   const rendered = useRendered(entries, state, client[INTERNAL], thenables);
 

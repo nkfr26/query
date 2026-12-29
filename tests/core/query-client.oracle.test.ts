@@ -19,10 +19,10 @@ older data, so its result is dropped, its signal aborts, and the caller gets wha
 Three parts decide every result. The age: data is fresh while it is younger than the staleTime of
 the call, the definition, or the client, the first one given, with NaN as 0; data whose time is
 later than now, which a server clock ahead of the browser's gives, is as young as data just written.
-The mark: invalidated
-data is stale until new data is written, whatever its age. The fetch: an entry runs at most one
-fetch, every caller that needs data waits on it, and `set`, `invalidate`, `remove`, and `clear()`
-end it. Time also drops an entry that no fetch runs for, `gcTime` after its last write or fetch.
+The mark: invalidated data is stale until new data is written, whatever its age. The fetch: an entry
+runs at most one fetch, every caller that needs data waits on it, and `set`, `invalidate`, `remove`,
+and `clear()` end it, while received data ends only a fetch of a next page. Time also drops an entry
+that no fetch runs for, `gcTime` after its last write or fetch.
 
 The laws:
 
@@ -30,11 +30,13 @@ The laws:
   without calling fn while it is younger than the staleTime, and fetches otherwise.
 - One fetch. For every set of calls that need data while a fetch runs, fn runs once and every caller
   waits on it; `set`, `invalidate`, `remove`, and `clear()` end the running fetch and abort its
-  signal, and nothing else does.
+  signal, received data ends a running fetch of a next page, and nothing else does.
 - Waiting callers. For every caller that waits on a fetch, a `set` gives it the written value, an
   `invalidate` the next fetch's result, `remove` and `clear()` reject it, and a failed fetch, an
   `undefined` result included, rejects it with the fetch's error, which `queries.onError` also hears
-  once, with whether the entry had data.
+  once, with whether the entry had data. A caller still gets that error when `queries.onError`
+  invalidates, writes, or queries the entry; when it removes the entry or calls `clear()`, the
+  caller gets an `AbortError`.
 - Invalidate. For every invalidated entry, `client.query` fetches even within staleTime until new
   data is written, also after a failed refetch; a running fetch starts again; and the promise of
   `client.invalidate` resolves once those fetches end, and never rejects.
@@ -82,6 +84,16 @@ type Answer = "ok" | "fail" | "undefined" | "ok, and set the other entry";
 
 type SetForm = "value" | "undefined" | "updater" | "updater undefined";
 
+type OnError =
+  | "nothing"
+  | "throw"
+  | "query"
+  | "query, answered at once"
+  | "set"
+  | "invalidate"
+  | "remove"
+  | "clear";
+
 type Action =
   | { readonly kind: "query"; readonly id: EntryKey; readonly staleTime: Override }
   | { readonly kind: "respond"; readonly id: EntryKey; readonly answer: Answer }
@@ -101,7 +113,7 @@ interface History {
   readonly definitionStaleTime: "absent" | number;
   readonly clientGcTime: "absent" | number;
   readonly definitionGcTime: "absent" | number;
-  readonly onErrorThrows: boolean;
+  readonly onError: OnError;
   readonly actions: readonly Action[];
 }
 
@@ -198,7 +210,16 @@ const histories: fc.Arbitrary<History> = fc.record({
     Infinity
   ),
   definitionGcTime: fc.constantFrom<"absent" | number>("absent", "absent", 2000),
-  onErrorThrows: fc.boolean(),
+  onError: fc.constantFrom<OnError>(
+    "nothing",
+    "throw",
+    "query",
+    "query, answered at once",
+    "set",
+    "invalidate",
+    "remove",
+    "clear"
+  ),
   actions: fc.array(action, { maxLength: 14 }),
 });
 
@@ -348,6 +369,10 @@ function inScope(scope: Scope, key: EntryKey): boolean {
       return false;
     }
   }
+}
+
+function callerInOnError(history: History, index: number): number {
+  return history.actions.length + index;
 }
 
 function model(history: History): Expected {
@@ -528,8 +553,7 @@ function model(history: History): Expected {
     index: number,
     entry: Entry,
     settled: [number, string][],
-    errors: [string, boolean, string][],
-    reported: string[]
+    errors: [string, boolean, string][]
   ) => {
     const message = step.answer === "fail" ? `fail@${index}` : "an undefined result";
 
@@ -543,12 +567,8 @@ function model(history: History): Expected {
 
     errors.push([message, entry.data !== undefined, describeEntryKey(step.id)]);
 
-    if (history.onErrorThrows) {
-      reach.add("onError threw");
-      reported.push("onError@boom");
-    }
-
-    endFetch(step.id, entry, `error ${message}`, settled, false);
+    const dropped = history.onError === "remove" || history.onError === "clear";
+    endFetch(step.id, entry, dropped ? "aborted" : `error ${message}`, settled, false);
     collect(entry);
   };
 
@@ -556,8 +576,7 @@ function model(history: History): Expected {
     step: ActionOf<"respond">,
     index: number,
     settled: [number, string][],
-    errors: [string, boolean, string][],
-    reported: string[]
+    errors: [string, boolean, string][]
   ) => {
     const callIndex = calls.findIndex((candidate) => {
       return candidate.id === step.id && !candidate.answered;
@@ -591,7 +610,7 @@ function model(history: History): Expected {
     if (step.answer === "ok" || step.answer === "ok, and set the other entry") {
       write(step.id, entry, `fn@${index}`, settled, true);
     } else {
-      fail(step, index, entry, settled, errors, reported);
+      fail(step, index, entry, settled, errors);
     }
   };
 
@@ -686,6 +705,72 @@ function model(history: History): Expected {
 
     for (const key of entries.keys()) {
       drop(key, settled, "clear()");
+    }
+  };
+
+  const handleError = (
+    key: EntryKey,
+    index: number,
+    settled: [number, string][],
+    reported: string[]
+  ) => {
+    const entry = ensure(key);
+
+    if (entry.data === undefined && history.onError !== "nothing") {
+      reach.add(`onError did "${history.onError}" with an entry without data`);
+    }
+
+    switch (history.onError) {
+      case "throw": {
+        reported.push("onError@boom");
+        break;
+      }
+
+      case "query":
+      case "query, answered at once": {
+        const started = calls.length;
+        query(
+          { kind: "query", id: key, staleTime: "none" },
+          callerInOnError(history, index),
+          settled
+        );
+        const call = calls[started];
+
+        if (call !== undefined && history.onError === "query, answered at once") {
+          call.answered = true;
+          write(key, entry, `again@${index}`, settled, true);
+        }
+
+        break;
+      }
+
+      case "set": {
+        write(key, entry, `onError@${index}`, settled);
+        break;
+      }
+
+      case "invalidate": {
+        entry.invalidated = true;
+        break;
+      }
+
+      case "remove": {
+        drop(key, settled, "remove()");
+        break;
+      }
+
+      case "clear": {
+        clear(settled);
+        break;
+      }
+
+      case "nothing": {
+        break;
+      }
+
+      default: {
+        break;
+      }
     }
   };
 
@@ -792,7 +877,12 @@ function model(history: History): Expected {
       }
 
       case "respond": {
-        respond(step, index, settled, errors, reported);
+        respond(step, index, settled, errors);
+
+        if (errors.length > 0) {
+          handleError(step.id, index, settled, reported);
+        }
+
         break;
       }
 
@@ -953,21 +1043,17 @@ async function drive(
     const settledCallers = new Set<number>();
     const heard: [string, boolean, string][] = [];
     const reportedErrors: string[] = [];
+    let current = 0;
+    let answerAtOnce = false;
 
     const makeDefinition = (keyFor: (input: 0 | 1) => EntryKey): DefinitionOptions => {
       const options: DefinitionOptions = {
         fn: async (input, { signal, client: context }) => {
+          const answered = answerAtOnce;
           const { promise, resolve, reject } = Promise.withResolvers<string | undefined>();
-          calls.push({
-            id: keyFor(input),
-            signal,
-            client: context,
-            resolve,
-            reject,
-            answered: false,
-          });
+          calls.push({ id: keyFor(input), signal, client: context, resolve, reject, answered });
 
-          return await promise;
+          return answered ? `again@${current}` : await promise;
         },
       };
 
@@ -1026,6 +1112,62 @@ async function drive(
       reportedErrors.push(thrown instanceof Error ? thrown.message : String(thrown));
     });
 
+    const track = async (index: number, promise: Promise<string | undefined>) => {
+      try {
+        const value = await promise;
+        outcomes.set(index, value === undefined ? "resolved" : `value ${value}`);
+      } catch (error) {
+        outcomes.set(index, outcomeOf(error));
+      }
+    };
+
+    const handleError = (
+      activeClient: QueryClient,
+      entry: QueryEntry<string | undefined, 0 | 1>
+    ) => {
+      switch (history.onError) {
+        case "throw": {
+          throw new Error("onError@boom");
+        }
+
+        case "query":
+        case "query, answered at once": {
+          answerAtOnce = history.onError === "query, answered at once";
+          void track(callerInOnError(history, current), activeClient.query(entry));
+          answerAtOnce = false;
+          break;
+        }
+
+        case "set": {
+          activeClient.set(entry, `onError@${current}`);
+          break;
+        }
+
+        case "invalidate": {
+          void activeClient.invalidate(entry);
+          break;
+        }
+
+        case "remove": {
+          activeClient.remove(entry);
+          break;
+        }
+
+        case "clear": {
+          activeClient.clear();
+          break;
+        }
+
+        case "nothing": {
+          break;
+        }
+
+        default: {
+          break;
+        }
+      }
+    };
+
     const clientQueries: ClientQueries = {
       onError: (error, { entry, hasData }) => {
         const described = describeScope(entry);
@@ -1035,8 +1177,12 @@ async function drive(
           `${described.namespace}/${String(described.definition)}/${String(described.input)}`,
         ]);
 
-        if (history.onErrorThrows) {
-          throw new Error("onError@boom");
+        const failed = ENTRY_KEYS.find((key) => {
+          return describeEntryKey(key) === heard.at(-1)?.[2];
+        });
+
+        if (client !== undefined && failed !== undefined) {
+          handleError(client, entryOf(failed));
         }
       },
     };
@@ -1051,15 +1197,6 @@ async function drive(
 
     const activeClient = createTestClient({ queries: clientQueries });
     client = activeClient;
-
-    const track = async (index: number, promise: Promise<string | undefined>) => {
-      try {
-        const value = await promise;
-        outcomes.set(index, value === undefined ? "resolved" : `value ${value}`);
-      } catch (error) {
-        outcomes.set(index, outcomeOf(error));
-      }
-    };
 
     const invalidate = async (scope: Scope): Promise<undefined> => {
       switch (scope) {
@@ -1119,6 +1256,7 @@ async function drive(
     };
 
     await inOrder(history.actions.entries(), async ([index, step]) => {
+      current = index;
       const beforeHeard = heard.length;
       const beforeReported = reportedErrors.length;
 
@@ -1348,7 +1486,13 @@ const STATES = [
   "remove during a fetch",
   "clear during a fetch",
   "a refetch failed with data",
-  "onError threw",
+  'onError did "throw" with an entry without data',
+  'onError did "query" with an entry without data',
+  'onError did "query, answered at once" with an entry without data',
+  'onError did "set" with an entry without data',
+  'onError did "invalidate" with an entry without data',
+  'onError did "remove" with an entry without data',
+  'onError did "clear" with an entry without data',
   "invalidated within staleTime",
   "set undefined",
   "set undefined on absent entry",
@@ -1383,7 +1527,7 @@ function base(
     definitionStaleTime: "absent",
     clientGcTime: "absent",
     definitionGcTime: "absent",
-    onErrorThrows: false,
+    onError: "nothing",
     actions,
     ...changes,
   };
@@ -1526,7 +1670,7 @@ const constructed = [
   },
   {
     name: "a throwing queries.onError reports the error without changing the fetch outcome",
-    enters: ["onError threw"],
+    enters: ['onError did "throw" with an entry without data'],
     build: (history: History): History => {
       return base(
         history,
@@ -1534,10 +1678,28 @@ const constructed = [
           { kind: "query", id: "detail/0", staleTime: "none" },
           { kind: "respond", id: "detail/0", answer: "fail" },
         ],
-        { onErrorThrows: true }
+        { onError: "throw" }
       );
     },
   },
+  ...(["query", "query, answered at once", "set", "invalidate", "remove", "clear"] as const).map(
+    (onError) => {
+      return {
+        name: `queries.onError does "${onError}" while a caller waits for the error`,
+        enters: [`onError did "${onError}" with an entry without data`] as const,
+        build: (history: History): History => {
+          return base(
+            history,
+            [
+              { kind: "query", id: "detail/0", staleTime: "none" },
+              { kind: "respond", id: "detail/0", answer: "fail" },
+            ],
+            { onError }
+          );
+        },
+      };
+    }
+  ),
   {
     name: "set undefined while a query waits, and on an absent entry",
     enters: ["set undefined", "set undefined on absent entry", "updater returned undefined"],
@@ -1795,10 +1957,11 @@ oracleProperty({
   id: "query-client/one-fetch",
   law: {
     statement:
-      "For every call of client.query that needs data while a fetch of its entry runs, fn is not called again, and the caller waits on that fetch; set, invalidate, remove, and clear() end the running fetch and abort its signal, and nothing else aborts it.",
+      "For every call of client.query that needs data while a fetch of its entry runs, fn is not called again, and the caller waits on that fetch; set, invalidate, remove, and clear() end the running fetch and abort its signal, received data ends a running fetch of a next page, and nothing else aborts it.",
     authority:
-      "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: an entry has at most one running fetch, because a late response would overwrite a newer one. Only invalidate, set, remove, and clear() end it. Hiding a component does not end it, because React does not tell the library that a component suspended before its mount is gone.",
-    limits: "Four entries across three definitions and two namespaces.",
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-29: received data ends a running fetch of a next page, because its result would add a page to pages that the data replaced. Decision by nkfr26 (GitHub nkfr26), 2026-12-07: an entry has at most one running fetch, because a late response would overwrite a newer one. Apart from that, only invalidate, set, remove, and clear() end it. Hiding a component does not end it, because React does not tell the library that a component suspended before its mount is gone.",
+    limits:
+      "Four entries across three definitions and two namespaces. No data is received here: tests/react/infinite.oracle.test.tsx checks what it does to the fetch of a next page, and tests/react/ssr-transfer.oracle.test.tsx what it does to other fetches.",
   },
   histories: historiesFor(),
   model,
@@ -1856,6 +2019,18 @@ oracleProperty({
       corrupt: (trace) => {
         return corruptStep(trace, 1, (step) => {
           return withField(step, "settled", [[0, "value fn@2"]]);
+        });
+      },
+    },
+    {
+      name: "a caller is aborted because queries.onError invalidated the failed entry",
+      law: WAITING,
+      history: {
+        constructed: 'queries.onError does "invalidate" while a caller waits for the error',
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 1, (step) => {
+          return withField(step, "settled", [[0, "aborted"]]);
         });
       },
     },

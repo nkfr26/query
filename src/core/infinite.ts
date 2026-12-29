@@ -129,11 +129,11 @@ export function infinite<I, P, Param>({
       settled_.kind_ === SETTLED_DATA && settled_.dataStatus_ === DATA_INVALIDATED;
 
     const started = fetch_(entry, refetchFirst ? FETCH_REFETCH : FETCH_NEXT_PAGE);
-    await started.promise_;
+    const failure = await started.promise_;
 
     if (
-      (started.abortController_.signal.aborted || started.target_ === FETCH_REFETCH) &&
-      !("error_" in read_(entry).settled_)
+      failure === undefined &&
+      (started.abortController_.signal.aborted || started.target_ === FETCH_REFETCH)
     ) {
       await fetchNextPage(client, entry, clears);
     }

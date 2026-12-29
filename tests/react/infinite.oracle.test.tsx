@@ -14,6 +14,7 @@ const { data, fetchNextPage, hasNextPage } = useQuery(projectQueries.list());
 await fetchNextPage(); // → one more page, at the param getNextPageParam gave
 await client.invalidate(); // → every loaded page again, from initialPageParam, in order
 fetchNextPage(); fetchNextPage(); // → one more page, not two, while a next page loads
+// data from the server arrives while a next page loads → its pages, then the page after them
 // a fetch fails → the pages stay, queries.onError receives the failure, and fetchNextPage() resolves
 ```
 
@@ -24,23 +25,31 @@ entry is idle and still invalidated (after an earlier refetch failed), `fetchNex
 all loaded pages from `initialPageParam` first so pages before and after `invalidate` never mix
 (F1), and then fetches the next page if that refetch succeeds.
 
+What happens when data that `injectQueryData` sent arrives while a next page loads? It replaces all
+pages, so the page that loads would be added to pages that are gone. The data therefore ends that
+fetch, and the waiting `fetchNextPage()` fetches the page after the received ones. A refetch goes
+on, because its result replaces every page anyway.
+
 Three parts decide each result. The sequence: one fetch at a time runs for the entry, either a
 refetch of every loaded page from `initialPageParam` or a fetch of the next page, and an invalidate
-ends the running one and starts a refetch. The pages: a refetch replaces all pages at once, and a
-next page is appended; a failure keeps the pages and notifies `queries.onError`. The waiters: a
-`fetchNextPage()` that finds a fetch running waits on it, and after a refetch that succeeded, or a
-fetch that an invalidate replaced and that then succeeded, it goes on to the next page.
+ends the running one and starts a refetch, while received data ends only a fetch of the next page.
+The pages: a refetch or received data replaces all pages at once, and a next page is appended; a
+failure keeps the pages and notifies `queries.onError`. The waiters: a `fetchNextPage()` that finds
+a fetch running waits on it, and after a refetch that succeeded, a fetch that an invalidate replaced
+and that then succeeded, or a fetch that received data ended, it goes on to the next page.
 
 The laws:
 
 - Pages. For every sequence, the pages are those that the latest successful refetch fetched, from
-  `initialPageParam` with each next param from `getNextPageParam`, as many as were loaded or until
-  `getNextPageParam` gives `null` or `undefined`, followed by each next page fetched since (F1).
+  `initialPageParam` with each next param from `getNextPageParam`, as many as were loaded when it
+  started or until `getNextPageParam` gives `null` or `undefined`, or those of the data received
+  since, followed by each next page whose fetch started after that (F1).
 - Fetches. For every `fetchNextPage()`, `fn` is asked for exactly the pages the sequence and the
   waiters say: nothing when there is no next page, nothing more while a next page loads, a refetch
   first when the entry is idle and invalidated (F1), the next page after a running or replaced
-  refetch succeeds, and nothing after a failed refetch; the promise resolves when the last of those
-  fetches ends (F1).
+  refetch succeeds, the page after the received ones when received data ends the fetch of a next
+  page, and nothing after a failed refetch; the promise resolves when the last of those fetches ends
+  (F1).
 - Failures. For every failed fetch, a page `fn` returned as `undefined` included, the pages stay,
   `queries.onError` receives the thrown error (or an `Error` for `undefined`) with `hasData: true`,
   and no promise rejects.
@@ -55,15 +64,15 @@ The laws:
 How the oracle knows: the model steps the sequence, the pages, and the waiters through each action
 and predicts what a component shows, which failures `queries.onError` received, and which promises
 settled. The driver renders a component with the real `useQuery` and an `fn` whose answers the
-history decides, one at a time in the order they were asked for, from a server whose pages change
-between versions. Beside it, a second component reads only `hasNextPage`. For the results law, a
-separate history changes the list of entries a component passes to `useQueries` or switches the
-client, and `fn` answers each page at once.
+history decides, for the oldest or the newest page asked for, from a server whose pages change
+between versions; the pages asked for right after an answer can be answered at once, as from memory.
+Beside it, a second component reads only `hasNextPage`. For the results law, a separate history
+changes the list of entries a component passes to `useQueries` or switches the client, and `fn`
+answers each page at once.
 
 Limits: the first page always loads; `staleTime` is Infinity, so no refetch starts on mount or
-focus; `set` and mutations are not called; params are page numbers; in the single-entry laws the
-client never changes.
-*/
+focus; `set` and mutations are not called; received data is older than all data or is from the
+moment it arrives; params are page numbers; in the single-entry laws the client never changes. */
 
 import { differs, oracleProperty, pass, violation } from "@tanstack/oracles";
 import type { Observation, Verdict } from "@tanstack/oracles";
@@ -73,7 +82,16 @@ import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 
-import { defineQueries, infinite, QueryProvider, useQueries, useQuery } from "../../src/index.ts";
+import { INBOX } from "../../src/core/transfer.ts";
+import { ENTRY } from "../../src/core/types.ts";
+import {
+  defineQueries,
+  infinite,
+  QueryProvider,
+  receiveQueryData,
+  useQueries,
+  useQuery,
+} from "../../src/index.ts";
 import type {
   InfiniteData,
   InfiniteQueryEntry,
@@ -86,9 +104,15 @@ import { isolateReact } from "../support/isolate-react.ts";
 
 type Action =
   | { readonly kind: "fetch next page" }
-  | { readonly kind: "invalidate" }
-  | { readonly kind: "answer"; readonly result: "page" | "failure" | "undefined" }
+  | { readonly kind: "invalidate"; readonly times: number }
+  | {
+      readonly kind: "answer";
+      readonly call: "oldest" | "newest";
+      readonly result: "page" | "failure" | "undefined";
+      readonly followUpsAnswered: number;
+    }
   | { readonly kind: "server changes"; readonly total: number }
+  | { readonly kind: "data arrives"; readonly maxPages: 1 | 2; readonly age: "newest" | "oldest" }
   | { readonly kind: "remove" }
   // clear(), then the page that the suspended component fetches arrives.
   | { readonly kind: "clear" };
@@ -101,17 +125,25 @@ interface History {
   readonly actions: readonly Action[];
 }
 
-const histories: fc.Arbitrary<History> = fc.record({
+const historyFields = {
   total: fc.integer({ min: 1, max: 4 }),
   end: fc.constantFrom(null, undefined),
   actions: fc.array(
     fc.oneof(
       { weight: 3, arbitrary: fc.record({ kind: fc.constant("fetch next page" as const) }) },
-      { weight: 2, arbitrary: fc.record({ kind: fc.constant("invalidate" as const) }) },
+      {
+        weight: 2,
+        arbitrary: fc.record({
+          kind: fc.constant("invalidate" as const),
+          times: fc.constantFrom(1, 1, 2, 8),
+        }),
+      },
       {
         weight: 5,
         arbitrary: fc.record({
           kind: fc.constant("answer" as const),
+          call: fc.constantFrom("oldest" as const, "newest" as const),
+          followUpsAnswered: fc.constantFrom(0, 0, 1, 4),
           result: fc.constantFrom(
             "page" as const,
             "page" as const,
@@ -128,12 +160,88 @@ const histories: fc.Arbitrary<History> = fc.record({
           total: fc.integer({ min: 1, max: 4 }),
         }),
       },
+      {
+        weight: 2,
+        arbitrary: fc.record({
+          kind: fc.constant("data arrives" as const),
+          maxPages: fc.constantFrom(1 as const, 2 as const),
+          age: fc.constantFrom("newest" as const, "newest" as const, "oldest" as const),
+        }),
+      },
       { weight: 1, arbitrary: fc.record({ kind: fc.constant("remove" as const) }) },
       { weight: 1, arbitrary: fc.record({ kind: fc.constant("clear" as const) }) }
     ),
     { maxLength: 14 }
   ),
-});
+};
+
+const restartFields = {
+  ...historyFields,
+  total: fc.constantFrom(3, 4),
+  actions: fc.array(
+    fc.oneof(
+      { weight: 3, arbitrary: fc.record({ kind: fc.constant("fetch next page" as const) }) },
+      {
+        weight: 2,
+        arbitrary: fc.record({
+          kind: fc.constant("invalidate" as const),
+          times: fc.constantFrom(1, 8),
+        }),
+      },
+      {
+        weight: 1,
+        arbitrary: fc.record({
+          kind: fc.constant("answer" as const),
+          call: fc.constant("newest" as const),
+          result: fc.constant("page" as const),
+          followUpsAnswered: fc.constant(4),
+        }),
+      }
+    ),
+    { minLength: 5, maxLength: 14 }
+  ),
+};
+
+const arrivalFields = {
+  ...historyFields,
+  total: fc.constantFrom(3, 4),
+  actions: fc.array(
+    fc.oneof(
+      { weight: 4, arbitrary: fc.record({ kind: fc.constant("fetch next page" as const) }) },
+      {
+        weight: 2,
+        arbitrary: fc.record({
+          kind: fc.constant("data arrives" as const),
+          maxPages: fc.constantFrom(1 as const, 2 as const),
+          age: fc.constant("newest" as const),
+        }),
+      },
+      {
+        weight: 2,
+        arbitrary: fc.record({
+          kind: fc.constant("server changes" as const),
+          total: fc.integer({ min: 1, max: 4 }),
+        }),
+      },
+      {
+        weight: 3,
+        arbitrary: fc.record({
+          kind: fc.constant("answer" as const),
+          call: fc.constantFrom("oldest" as const, "newest" as const),
+          result: fc.constantFrom("page" as const, "page" as const, "failure" as const),
+          followUpsAnswered: fc.constantFrom(0, 1),
+        }),
+      }
+    ),
+    { minLength: 5, maxLength: 14 }
+  ),
+};
+
+const histories: fc.Arbitrary<History> = fc.oneof(
+  { weight: 4, arbitrary: fc.record(historyFields) },
+  { weight: 1, arbitrary: fc.record(restartFields) },
+  { weight: 1, arbitrary: fc.record(arrivalFields) }
+);
 
 interface Page {
   readonly version: number;
@@ -172,9 +280,10 @@ interface Sequence {
 interface Waiter {
   readonly caller: number;
   readonly kind: "fetch next page" | "invalidate";
-  // Whether an invalidate replaced the fetch it first waited on.
-  readonly replaced: boolean;
+  readonly restarts: number;
 }
+
+const MANY_RESTARTS = 8;
 
 function model(history: History): Expected {
   let version = 1;
@@ -185,6 +294,7 @@ function model(history: History): Expected {
   let removed = false;
   let live: Sequence | undefined;
   let waiters: Waiter[] = [];
+  let waitedApart = false;
 
   const asked: {
     readonly param: number;
@@ -215,7 +325,7 @@ function model(history: History): Expected {
 
     if (live !== undefined) {
       waiters = waiters.map((waiter) => {
-        return { ...waiter, replaced: true };
+        return { ...waiter, restarts: waiter.restarts + 1 };
       });
     }
 
@@ -230,7 +340,7 @@ function model(history: History): Expected {
       reach.add(
         live.kind === "refetch" ? "next page during a refetch" : "next page during a next page"
       );
-      waiters.push({ caller, kind: "fetch next page", replaced: false });
+      waiters.push({ caller, kind: "fetch next page", restarts: 0 });
 
       return;
     }
@@ -247,17 +357,23 @@ function model(history: History): Expected {
     }
 
     start(invalidated ? "refetch" : "next page");
-    waiters.push({ caller, kind: "fetch next page", replaced: false });
+    waiters.push({ caller, kind: "fetch next page", restarts: 0 });
   };
 
   const settleWaiters = (succeeded: boolean, finished: Sequence) => {
     const done = waiters;
     waiters = [];
 
+    const restarts = done.flatMap((waiter) => {
+      return waiter.kind === "fetch next page" ? [waiter.restarts] : [];
+    });
+
+    waitedApart = succeeded && Math.max(...restarts) - Math.min(...restarts) >= MANY_RESTARTS;
+
     for (const waiter of done) {
       if (waiter.kind === "invalidate") {
         promises.set(waiter.caller, "resolved");
-      } else if (succeeded && (waiter.replaced || finished.kind === "refetch")) {
+      } else if (succeeded && (waiter.restarts > 0 || finished.kind === "refetch")) {
         // The waiters: after a refetch that succeeded, go on to the next page.
         fetchNextPage(waiter.caller);
       } else {
@@ -324,7 +440,7 @@ function model(history: History): Expected {
 
   steps.push(show());
 
-  const invalidate = (index: number) => {
+  const invalidate = (index: number, times: number) => {
     // A removed entry is skipped: no refetch, and the promise resolves at once.
     if (removed) {
       promises.set(index, "resolved");
@@ -339,8 +455,41 @@ function model(history: History): Expected {
     }
 
     invalidated = true;
-    start("refetch");
-    waiters.push({ caller: index, kind: "invalidate", replaced: false });
+
+    for (let count = 0; count < times; count += 1) {
+      start("refetch");
+    }
+
+    waiters.push({ caller: index, kind: "invalidate", restarts: 0 });
+  };
+
+  const receive = ({ maxPages, age }: ActionOf<"data arrives">) => {
+    if (age === "oldest") {
+      reach.add("received data is older than the pages");
+
+      return;
+    }
+
+    pages = Array.from({ length: Math.min(maxPages, total) }, (_, param) => {
+      return pageAt(param);
+    });
+    invalidated = false;
+    removed = false;
+
+    if (live?.kind === "refetch") {
+      reach.add("received data arrives during a refetch");
+    }
+
+    if (live?.kind === "next page") {
+      reach.add("received data arrives during a next page");
+      const waiting = waiters;
+      live = undefined;
+      waiters = [];
+
+      for (const { caller } of waiting) {
+        fetchNextPage(caller);
+      }
+    }
   };
 
   const clear = () => {
@@ -356,15 +505,7 @@ function model(history: History): Expected {
     pages = [pageAt(0)];
   };
 
-  const answer = (result: ActionOf<"answer">["result"]) => {
-    const call = asked.find((candidate) => {
-      return !candidate.answered;
-    });
-
-    if (call === undefined) {
-      return;
-    }
-
+  const answerCall = (call: (typeof asked)[number], result: ActionOf<"answer">["result"]) => {
     call.answered = true;
     const { sequence } = call;
 
@@ -408,11 +549,39 @@ function model(history: History): Expected {
       return;
     }
 
-    if (sequence.collected.length < pages.length) {
+    if (sequence.collected.length < sequence.count) {
       reach.add("a refetch ends early");
     }
 
     finish(sequence, [...sequence.collected]);
+  };
+
+  const answer = ({ call: which, result, followUpsAnswered: count }: ActionOf<"answer">) => {
+    const unanswered = asked.filter((candidate) => {
+      return !candidate.answered;
+    });
+
+    const call = which === "oldest" ? unanswered[0] : unanswered.at(-1);
+
+    if (call === undefined) {
+      return;
+    }
+
+    const before = asked.length;
+    waitedApart = false;
+    answerCall(call, result);
+
+    for (let next = before; next < Math.min(asked.length, before + count); next += 1) {
+      const following = asked[next];
+
+      if (following !== undefined) {
+        if (waitedApart && live?.kind === "next page") {
+          reach.add("a page answered at once ends the wait of calls that restarts kept apart");
+        }
+
+        answerCall(following, "page");
+      }
+    }
   };
 
   for (const [index, action] of history.actions.entries()) {
@@ -426,7 +595,7 @@ function model(history: History): Expected {
       }
 
       case "invalidate": {
-        invalidate(index);
+        invalidate(index, action.times);
         break;
       }
 
@@ -444,13 +613,18 @@ function model(history: History): Expected {
       }
 
       case "answer": {
-        answer(action.result);
+        answer(action);
         break;
       }
 
       case "server changes": {
         version += 1;
         ({ total } = action);
+        break;
+      }
+
+      case "data arrives": {
+        receive(action);
         break;
       }
 
@@ -554,14 +728,19 @@ function NextPageStatus({
   return <p>{String(hasNextPage)}</p>;
 }
 
-function projectsOf(calls: Call[], namespace: string) {
+function projectsOf(
+  calls: Call[],
+  namespace: string,
+  answerFollowUp: (param: number) => Page | undefined
+) {
   return defineQueries(namespace, {
     list: infinite({
       fn: async (_: undefined, { pageParam }) => {
         const { promise, resolve, reject } = Promise.withResolvers<Page | undefined>();
-        calls.push({ param: pageParam, resolve, reject, answered: false });
+        const page = answerFollowUp(pageParam);
+        calls.push({ param: pageParam, resolve, reject, answered: page !== undefined });
 
-        return await promise;
+        return page ?? (await promise);
       },
       initialPageParam: 0,
       // Reads every field it gets: a wrong field sends the next fetch to page 99, which no
@@ -588,7 +767,22 @@ async function render(
 ): Promise<void> {
   runs += 1;
   const calls: Call[] = [];
-  const projects = projectsOf(calls, `oracle-infinite-${runs}`);
+  let version = 1;
+  let { total } = history;
+
+  const pageAt = (param: number): Page => {
+    return { version, param, next: param + 1 < total ? param + 1 : history.end };
+  };
+
+  let followUpsLeft = 0;
+
+  const answerFollowUp = (param: number) => {
+    followUpsLeft -= 1;
+
+    return followUpsLeft < 0 ? undefined : pageAt(param);
+  };
+
+  const projects = projectsOf(calls, `oracle-infinite-${runs}`, answerFollowUp);
   const entry = projects.list();
   const thrown = new Set<Error>();
   const reported: ReportedError[] = [];
@@ -618,14 +812,8 @@ async function render(
   const statusRef: StatusRef = { current: false };
   const promises = new Map<number, string>();
   const roots: Root[] = [];
-  let version = 1;
-  let { total } = history;
 
-  const pageAt = (param: number): Page => {
-    return { version, param, next: param + 1 < total ? param + 1 : history.end };
-  };
-
-  const track = async (index: number, promise: Promise<void>) => {
+  const track = async (index: number, promise: Promise<unknown>) => {
     promises.set(index, "pending");
 
     try {
@@ -654,6 +842,21 @@ async function render(
         return a[0] - b[0];
       }),
     });
+  };
+
+  const arrive = ({ maxPages, age }: ActionOf<"data arrives">) => {
+    const pages = Array.from({ length: Math.min(maxPages, total) }, (_, param) => {
+      return pageAt(param);
+    });
+
+    const pageParams = pages.map(({ param }) => {
+      return param;
+    });
+
+    const at = age === "newest" ? Date.now() : 0;
+    const batch = [{ key: entry[ENTRY].queryHash_, data: { pages, pageParams }, at }];
+    Reflect.set(globalThis, INBOX, [batch]);
+    receiveQueryData(client);
   };
 
   try {
@@ -702,17 +905,27 @@ async function render(
 
         case "invalidate": {
           await syncAct(() => {
-            void track(index, client.invalidate(entry));
+            void track(
+              index,
+              Promise.all(
+                Array.from({ length: action.times }, async () => {
+                  await client.invalidate(entry);
+                })
+              )
+            );
           });
           break;
         }
 
         case "answer": {
-          const call = calls.find((candidate) => {
+          const unanswered = calls.filter((candidate) => {
             return !candidate.answered;
           });
 
+          const call = action.call === "oldest" ? unanswered[0] : unanswered.at(-1);
+
           if (call !== undefined) {
+            followUpsLeft = action.followUpsAnswered;
             call.answered = true;
 
             if (action.result === "page") {
@@ -732,6 +945,13 @@ async function render(
         case "server changes": {
           version += 1;
           ({ total } = action);
+          break;
+        }
+
+        case "data arrives": {
+          await syncAct(() => {
+            arrive(action);
+          });
           break;
         }
 
@@ -763,6 +983,7 @@ async function render(
       }
 
       await settle();
+      followUpsLeft = 0;
       show();
     });
   } catch (error) {
@@ -776,6 +997,7 @@ async function render(
 
     document.body.replaceChildren();
     client.clear();
+    Reflect.deleteProperty(globalThis, INBOX);
   }
 }
 
@@ -901,10 +1123,21 @@ const STATES = [
   "fetchNextPage on a removed entry",
   "cleared while a promise waits",
   "hasNextPage changes in a component that reads only it",
+  "a page answered at once ends the wait of calls that restarts kept apart",
+  "received data arrives during a next page",
+  "received data arrives during a refetch",
+  "received data is older than the pages",
 ] as const;
 
-const answerPage = { kind: "answer", result: "page" } as const;
+const answerPage = {
+  kind: "answer",
+  call: "oldest",
+  result: "page",
+  followUpsAnswered: 0,
+} as const;
+
 const next = { kind: "fetch next page" } as const;
+const arrival = { kind: "data arrives", maxPages: 1, age: "newest" } as const;
 
 const constructed = [
   {
@@ -912,6 +1145,23 @@ const constructed = [
     enters: ["next page during a next page"],
     build: (history: History): History => {
       return { ...history, total: 4, actions: [next, next, answerPage] };
+    },
+  },
+  {
+    name: "two fetchNextPage calls during one refetch that started again between them",
+    enters: ["a page answered at once ends the wait of calls that restarts kept apart"],
+    build: (history: History): History => {
+      return {
+        ...history,
+        total: 4,
+        actions: [
+          { kind: "invalidate", times: 1 },
+          next,
+          { kind: "invalidate", times: MANY_RESTARTS },
+          next,
+          { ...answerPage, call: "newest", followUpsAnswered: 1 },
+        ],
+      };
     },
   },
   {
@@ -924,7 +1174,7 @@ const constructed = [
         actions: [
           next,
           answerPage,
-          { kind: "invalidate" },
+          { kind: "invalidate", times: 1 },
           next,
           answerPage,
           answerPage,
@@ -943,7 +1193,7 @@ const constructed = [
         actions: [
           next,
           { kind: "server changes", total: 4 },
-          { kind: "invalidate" },
+          { kind: "invalidate", times: 1 },
           answerPage,
           answerPage,
           answerPage,
@@ -960,9 +1210,9 @@ const constructed = [
         total: 4,
         actions: [
           next,
-          { kind: "invalidate" },
+          { kind: "invalidate", times: 1 },
           answerPage,
-          { kind: "answer", result: "failure" },
+          { ...answerPage, result: "failure" },
           answerPage,
         ],
       };
@@ -976,8 +1226,8 @@ const constructed = [
         ...history,
         total: 4,
         actions: [
-          { kind: "invalidate" },
-          { kind: "answer", result: "failure" },
+          { kind: "invalidate", times: 1 },
+          { ...answerPage, result: "failure" },
           next,
           answerPage,
           answerPage,
@@ -998,7 +1248,7 @@ const constructed = [
           next,
           answerPage,
           { kind: "server changes", total: 2 },
-          { kind: "invalidate" },
+          { kind: "invalidate", times: 1 },
           answerPage,
           answerPage,
         ],
@@ -1026,7 +1276,7 @@ const constructed = [
       return {
         ...history,
         total: 3,
-        actions: [next, { kind: "answer", result: "failure" }, next, answerPage],
+        actions: [next, { ...answerPage, result: "failure" }, next, answerPage],
       };
     },
   },
@@ -1034,7 +1284,7 @@ const constructed = [
     name: "a next page comes back undefined",
     enters: ["a page is undefined"],
     build: (history: History): History => {
-      return { ...history, total: 3, actions: [next, { kind: "answer", result: "undefined" }] };
+      return { ...history, total: 3, actions: [next, { ...answerPage, result: "undefined" }] };
     },
   },
   {
@@ -1051,9 +1301,9 @@ const constructed = [
           answerPage,
           next,
           answerPage,
-          { kind: "invalidate" },
+          { kind: "invalidate", times: 1 },
           answerPage,
-          { kind: "invalidate" },
+          { kind: "invalidate", times: 1 },
           answerPage,
           answerPage,
           answerPage,
@@ -1069,7 +1319,7 @@ const constructed = [
       return {
         ...history,
         total: 4,
-        actions: [next, { kind: "remove" }, answerPage, next, { kind: "invalidate" }],
+        actions: [next, { kind: "remove" }, answerPage, next, { kind: "invalidate", times: 1 }],
       };
     },
   },
@@ -1082,6 +1332,62 @@ const constructed = [
         total: 4,
         actions: [next, { kind: "clear" }, answerPage, next, answerPage],
       };
+    },
+  },
+  {
+    name: "newer data arrives while two fetchNextPage calls wait on one next page",
+    enters: ["received data arrives during a next page"],
+    build: (history: History): History => {
+      return {
+        ...history,
+        total: 4,
+        actions: [
+          next,
+          next,
+          { kind: "server changes", total: 4 },
+          arrival,
+          answerPage,
+          answerPage,
+        ],
+      };
+    },
+  },
+  {
+    name: "the data that arrives during a next page has no next page",
+    enters: ["received data arrives during a next page"],
+    build: (history: History): History => {
+      return {
+        ...history,
+        total: 4,
+        actions: [next, { kind: "server changes", total: 1 }, arrival, answerPage],
+      };
+    },
+  },
+  {
+    name: "newer data arrives during a refetch that a fetchNextPage call waits on",
+    enters: ["received data arrives during a refetch"],
+    build: (history: History): History => {
+      return {
+        ...history,
+        total: 4,
+        actions: [
+          next,
+          answerPage,
+          { kind: "invalidate", times: 1 },
+          next,
+          arrival,
+          answerPage,
+          answerPage,
+          answerPage,
+        ],
+      };
+    },
+  },
+  {
+    name: "older data arrives during a next page",
+    enters: ["received data is older than the pages"],
+    build: (history: History): History => {
+      return { ...history, total: 4, actions: [next, { ...arrival, age: "oldest" }, answerPage] };
     },
   },
   {
@@ -1122,9 +1428,9 @@ oracleProperty({
   id: "infinite/pages",
   law: {
     statement:
-      "For every sequence, the pages a component shows are those the latest successful refetch fetched, from initialPageParam with each next param from getNextPageParam, as many as were loaded or until getNextPageParam gives null or undefined, followed by each next page fetched since; pageParams holds each page's param.",
+      "For every sequence, the pages a component shows are those the latest successful refetch fetched, from initialPageParam with each next param from getNextPageParam, as many as were loaded when it started or until getNextPageParam gives null or undefined, or those of the data received since, followed by each next page whose fetch started after that; pageParams holds each page's param.",
     authority:
-      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: one entry holds { pages, pageParams }, and a refetch asks for the pages in order from the first, because pages in separate entries would repeat or skip items after a refetch.",
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-29: received data ends a running fetch of a next page, because its result would add a page to pages that the data replaced. Decision by nkfr26 (GitHub nkfr26), 2026-12-04: one entry holds { pages, pageParams }, and a refetch asks for the pages in order from the first, because pages in separate entries would repeat or skip items after a refetch.",
     limits: "Page params are page numbers; at most four pages.",
   },
   histories: historiesFor(),
@@ -1146,6 +1452,19 @@ oracleProperty({
         ]);
       },
     },
+    {
+      name: "a next page joins the pages that received data replaced",
+      law: PAGES,
+      history: {
+        constructed: "newer data arrives while two fetchNextPage calls wait on one next page",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 6, "pages", [
+          [1, 0],
+          [2, 1],
+        ]);
+      },
+    },
   ],
   owns: [
     "src/core/infinite.ts#infinite",
@@ -1163,9 +1482,9 @@ oracleProperty({
   id: "infinite/fetches",
   law: {
     statement:
-      "For every fetchNextPage(), fn is asked for nothing when there is no next page, nothing more while a next page loads, a refetch from initialPageParam first when the entry is idle and invalidated (F1), the next page after a running or replaced refetch succeeds, and nothing after a failed refetch; each promise resolves when the last of those fetches ends.",
+      "For every fetchNextPage(), fn is asked for nothing when there is no next page, nothing more while a next page loads, a refetch from initialPageParam first when the entry is idle and invalidated (F1), the next page after a running or replaced refetch succeeds, the page after the received ones when received data ends the fetch of a next page, and nothing after a failed refetch; each promise resolves when the last of those fetches ends.",
     authority:
-      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: fetchNextPage() during a next-page fetch only waits, so repeated clicks load one page. During a refetch it waits and then loads the next page. Ending the refetch would keep pages from before the invalidate, and loading no page would ignore the click.",
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-29: when received data ends the fetch of a next page, the waiting fetchNextPage() fetches the page after the received ones. Decision by nkfr26 (GitHub nkfr26), 2026-12-04: fetchNextPage() during a next-page fetch only waits, so repeated clicks load one page. During a refetch it waits and then loads the next page. Ending the refetch would keep pages from before the invalidate, and loading no page would ignore the click.",
     limits: "One component calls fetchNextPage().",
   },
   histories: historiesFor(),
@@ -1182,6 +1501,26 @@ oracleProperty({
       history: { constructed: "two fetchNextPage calls during one next page" },
       corrupt: (trace) => {
         return corruptStep(trace, 2, "asked", [0, 1, 2]);
+      },
+    },
+    {
+      name: "a call that waited through more restarts fetches a page of its own",
+      law: FETCHES,
+      history: {
+        constructed: "two fetchNextPage calls during one refetch that started again between them",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 5, "asked", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2]);
+      },
+    },
+    {
+      name: "a call gives up when received data ends the fetch it waits on",
+      law: FETCHES,
+      history: {
+        constructed: "newer data arrives while two fetchNextPage calls wait on one next page",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 4, "asked", [0, 1]);
       },
     },
   ],

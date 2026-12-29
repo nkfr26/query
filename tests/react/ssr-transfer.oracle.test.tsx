@@ -21,17 +21,19 @@ Why can a value that `JSON.parse` built on the server come out different in the 
 is a JavaScript expression, not a JSON text: in an object literal, `"__proto__": x` sets the
 prototype instead of making a property. And `JSON.stringify(-0)` is `"0"`.
 
-Three parts make up the handoff. The flushes: React writes HTML in flushes, chunks that come in one
-macrotask, and each flush carries, at its first point where a script may go, the data the server
-cache got since the last one; the shell's data goes before `</head>`, or at the start of a page
-that is not a document. The arrival: the browser's cache takes received data unless it holds data
-for the entry from a later time, and updates any mounted component showing that entry
-once no React Action is running. The holding: unread received data counts as written when it
-arrived and stays the client's `gcTime` from then, while an entry already in the cache uses its
-definition's `gcTime` (reset from arrival when replaced); received data is fresh for `staleTime`
-from the time it was fetched, like data that `set` wrote. Until someone reads it, the client knows
-it only by its key, without its definition's `staleTime` or its `input`, so an invalidate or a
-`set` over a definition invalidates it whatever the scope.
+Three parts make up the handoff. The flushes: the shell is the chunks up to the first macrotask
+without one, and its data goes before `</head>`, or at the start of a page that is not a document;
+React can write several flushes in one macrotask after it, so every later chunk carries, at its
+first point where a script may go, the data the server cache got since the last script. The arrival:
+the browser's cache takes received data unless it holds data for the entry from a later time, and
+updates any mounted component showing that entry once no React Action is running; a fetch that runs
+in the browser, except one of a next page, goes on, and its result replaces the received data. The
+holding: unread received data counts as written when it arrived and stays the client's `gcTime` from
+then, while an entry already in the cache uses its definition's `gcTime` (reset from arrival when
+replaced); received data is fresh for `staleTime` from the time it was fetched, like data that `set`
+wrote. Until someone reads it, the client knows it only by its key, without its definition's
+`staleTime` or its `input`, so an invalidate or a `set` over a definition invalidates it whatever
+the scope.
 
 The laws:
 
@@ -46,10 +48,11 @@ The laws:
   all data nobody has read yet, whatever its scope, until received data replaces it; and a component that
   mounts fetches exactly when the data it finds is `staleTime` old or more or invalidated, or there
   is none, whatever happened to the entry before.
-- Flushes. For every sequence of flushes, each flush's script sits at the flush's first point where
-  a script may go (before `</head>` for a document's shell, at the start of a page that is not a
-  document), and carries the data each entry holds when the script is written, unless that same data
-  was sent before; nothing is sent twice.
+- Flushes. For every response, the data goes before the HTML that shows it: the shell's script sits
+  before `</head>` for a document and at the start of a page that is not a document, every later
+  chunk's script sits at the chunk's first point where a script may go, and each script carries the
+  data each entry holds when it is written, unless that same data was sent before; nothing is sent
+  twice.
 - Failures. For every entry whose latest server fetch failed, or that the server invalidated or
   removed after its latest successful fetch, no script carries its data until a later fetch
   succeeds.
@@ -75,15 +78,13 @@ component's views, and the fetches a mount makes.
 
 Limits: one clock for the server and the browser (the data's time is the server's clock, as in
 TanStack Query); the HTML is a small document or fragment without raw text, `template`, `svg`, or
-`math` (`tests/core/html-position.oracle.test.ts` checks those places against parse5); only
-default and throwing `serialize` (custom non-throwing `serialize` is not exercised); only finite
-`gcTime` (`gcTime: Infinity` is not exercised); cancelled responses require a macrotask after the
-shell (shell-phase `cancel()` is covered in `tests/core/ssr-transfer.test.tsx`); among the
-scripts, `set` with a direct value is not exercised; reads use
-`get(entry)` rather than `get(definition)`; `watch` is only enabled on an entry with a browser
-prior and no conflicting write (except `remove entry` during a running Action, which starts a
-refetch while pinned); and `freezeInDevelopment` / `replaceEqualDeep` reference preservation are
-not asserted here.
+`math` (`tests/core/html-position.oracle.test.ts` checks those places against parse5); only default
+and throwing `serialize` (custom non-throwing `serialize` is not exercised); only finite `gcTime`
+(`gcTime: Infinity` is not exercised); among the scripts, `set` with a direct value is not
+exercised; reads use `get(entry)` rather than `get(definition)`; `watch` is only enabled on an entry
+with a browser prior and no conflicting write (except `remove entry` during a running Action, which
+starts a refetch while pinned); a refetch that runs as data arrives always succeeds, after the last
+script; and `freezeInDevelopment` / `replaceEqualDeep` reference preservation are not asserted here.
 */
 
 import { runInThisContext } from "node:vm";
@@ -115,7 +116,7 @@ import { inOrder } from "../support/in-order.ts";
 import { isolateReact } from "../support/isolate-react.ts";
 
 // Histories. A history is data, so that every constructed history goes back through the arbitrary:
-// a JSON tree for each server response. `resolve` turns it into the plan the driver runs.
+// a JSON tree for each server response. `planOf` turns it into the plan the driver runs.
 
 type JsonTree =
   | { readonly kind: "literal"; readonly text: string }
@@ -162,10 +163,10 @@ interface History {
   readonly document: boolean;
   readonly shellSplit: number;
   // Up to two places where each flush is cut into chunks.
-  readonly splits: readonly (readonly number[])[];
+  readonly flushSplits: readonly (readonly number[])[];
   readonly flushes: number;
   // Whether a macrotask passes after each chunk; the one after the last chunk comes before the end.
-  readonly pauses: readonly boolean[];
+  readonly macrotaskAfter: readonly boolean[];
   readonly ending: "close" | "cancel";
   readonly nonce: string;
   readonly serialize: "default" | "throws";
@@ -224,15 +225,17 @@ const jsonTree: fc.Arbitrary<JsonTree> = fc.letrec<{ tree: JsonTree }>((tie) => 
   };
 }).tree;
 
-const histories: fc.Arbitrary<History> = fc.record({
+const MAX_CHUNKS = 8;
+
+const historyFields = {
   document: fc.boolean(),
   shellSplit: fc.constantFrom(0, 9, 30),
-  splits: fc.array(fc.array(fc.constantFrom(0, 3, 6, 13, 20), { minLength: 2, maxLength: 2 }), {
-    minLength: 3,
-    maxLength: 3,
-  }),
+  flushSplits: fc.array(
+    fc.array(fc.constantFrom(0, 3, 6, 13, 20), { minLength: 2, maxLength: 2 }),
+    { minLength: 3, maxLength: 3 }
+  ),
   flushes: fc.integer({ min: 1, max: 3 }),
-  pauses: fc.array(fc.boolean(), { minLength: 8, maxLength: 8 }),
+  macrotaskAfter: fc.array(fc.boolean(), { minLength: MAX_CHUNKS, maxLength: MAX_CHUNKS }),
   ending: fc.constantFrom("close" as const, "cancel" as const),
   nonce: fc.constantFrom(...NONCES),
   serialize: fc.constantFrom("default" as const, "default" as const, "throws" as const),
@@ -283,7 +286,34 @@ const histories: fc.Arbitrary<History> = fc.record({
   watch: fc.constantFrom("none" as const, "none" as const, ...IDS),
   watchDuringAction: fc.boolean(),
   watchRefetch: fc.boolean(),
-});
+};
+
+const refetchFields = {
+  ...historyFields,
+  serialize: fc.constant("default" as const),
+  events: fc.array(
+    fc.record({
+      id: fc.constantFrom(...IDS),
+      before: fc.integer({ min: 0, max: 3 }),
+      kind: fc.constant("fetch" as const),
+      response: jsonTree,
+      gap: fc.integer({ min: 0, max: 2000 }),
+    }),
+    { minLength: 1, maxLength: 6 }
+  ),
+  priors: fc.array(
+    fc.record({ kind: fc.constant("data" as const), at: fc.integer({ min: 0, max: 2000 }) }),
+    { minLength: IDS.length, maxLength: IDS.length }
+  ),
+  write: fc.constant({ kind: "none" as const, id: 0, before: 0 }),
+  watch: fc.constantFrom(...IDS),
+  watchRefetch: fc.constant(true),
+};
+
+const histories: fc.Arbitrary<History> = fc.oneof(
+  { weight: 4, arbitrary: fc.record(historyFields) },
+  { weight: 1, arbitrary: fc.record(refetchFields) }
+);
 
 const T0 = 1_700_000_000_000;
 const BROWSER_START = T0 + 7000;
@@ -307,7 +337,7 @@ interface PlannedEvent {
 interface Plan {
   readonly document: boolean;
   readonly chunks: readonly string[];
-  readonly pauses: readonly boolean[];
+  readonly macrotaskAfter: readonly boolean[];
   readonly ending: "close" | "cancel";
   readonly nonce: string | undefined;
   readonly serialize: "default" | "throws";
@@ -371,7 +401,7 @@ function chunksOf(history: History): string[] {
   const flushes = Array.from({ length: history.flushes }, (_, index) => {
     const pieces = cut(
       `<p class="${index + 1}">flush ${index + 1}</p>`,
-      history.splits[index] ?? []
+      history.flushSplits[index] ?? []
     );
 
     return index + 1 === history.flushes
@@ -504,7 +534,7 @@ interface Script {
   readonly offset: number;
   // Where the chunk that holds the script starts: the output ends there if serialize throws.
   readonly cutoff: number;
-  readonly phase: "shell timer" | "shell flush" | "later flush";
+  readonly phase: "shell timer" | "shell flush" | "later chunk";
   readonly pushed: readonly PushedItem[];
   readonly items: readonly PlannedEvent[];
 }
@@ -532,6 +562,7 @@ interface Expected {
   readonly blocked: BlockedExpectation;
   readonly sources: readonly ("browser" | "server" | "none")[];
   readonly cache: readonly Recorded[];
+  readonly watchedDuringRefetch: WatchedView | undefined;
   readonly watched: WatchedView | undefined;
   readonly watchedDuringAction: WatchedView | undefined;
   readonly fetches: readonly number[];
@@ -574,54 +605,43 @@ function serverAfter(plan: Plan, lastBefore: number): Map<number, ServerEntry> {
   return entries;
 }
 
-function groupsOf(plan: Plan, reach: Set<string>): number[][] {
-  const groups: number[][] = [[]];
+function shellSizeOf(plan: Plan, reach: Set<string>): number {
+  const shellEnd = plan.macrotaskAfter.indexOf(true);
+  const size = shellEnd === -1 ? plan.chunks.length : shellEnd + 1;
 
-  for (const [index] of plan.chunks.entries()) {
-    groups.at(-1)?.push(index);
+  if (size > 1) {
+    reach.add("a shell of more than one chunk");
+  }
 
-    if (plan.pauses[index] === true && index + 1 < plan.chunks.length) {
-      groups.push([]);
+  for (let index = size; index < plan.chunks.length; index += 1) {
+    reach.add("a chunk after the shell");
+
+    const fetched = plan.events.some((event) => {
+      return event.before === index && event.kind === "fetch";
+    });
+
+    if (index > size && plan.macrotaskAfter[index - 1] !== true && fetched) {
+      reach.add("data comes between two chunks of one macrotask");
     }
   }
 
-  if (groups.length > 1) {
-    reach.add("a flush after a macrotask");
-  }
-
-  if (
-    groups.some((group) => {
-      return group.length > 1;
-    })
-  ) {
-    reach.add("chunks of one macrotask");
-  }
-
-  return groups;
+  return size;
 }
 
-// Where a flush's script goes, and the last chunk whose server data it carries.
 interface Place {
   readonly offset: number | undefined;
-  readonly dataUpTo: number;
+  readonly dataUpToChunk: number;
   readonly cutoff: number;
-}
-
-interface Flush {
-  readonly group: readonly number[];
-  readonly start: number;
-  readonly end: number;
 }
 
 function shellPlace(
   plan: Plan,
-  input: string,
   points: readonly number[],
-  flush: Flush,
+  size: number,
   reach: Set<string>
 ): Place {
-  const last = flush.group.at(-1) ?? 0;
-  const shell = input.slice(0, flush.end);
+  const last = size - 1;
+  const shell = plan.chunks.slice(0, size).join("");
   const headClose = plan.document ? shell.indexOf("</head>") : -1;
 
   // A page is known to be a document or not once its first tag closes; until then no place
@@ -631,14 +651,14 @@ function shellPlace(
   const offset =
     headClose === -1
       ? points.find((point) => {
-          return decided && point <= flush.end;
+          return decided && point <= shell.length;
         })
       : headClose;
 
   // The shell goes out in the macrotask after its last chunk, or at the end if none comes.
-  const paused = plan.pauses[last] === true;
+  const endsInMacrotask = plan.macrotaskAfter[last] === true;
 
-  if (!paused) {
+  if (!endsInMacrotask) {
     reach.add("a shell that ends with the response");
   }
 
@@ -650,41 +670,29 @@ function shellPlace(
     reach.add(plan.document ? "a shell cut before </head>" : "a page that is not a document");
   }
 
-  return { offset, dataUpTo: paused ? last : plan.chunks.length, cutoff: 0 };
+  return { offset, dataUpToChunk: endsInMacrotask ? last : plan.chunks.length, cutoff: 0 };
 }
 
-function flushPlace(
+function chunkPlace(
   plan: Plan,
-  starts: readonly number[],
   points: readonly number[],
-  flush: Flush,
+  chunk: number,
   reach: Set<string>
 ): Place {
-  const first = flush.group[0] ?? 0;
-  const last = flush.group.at(-1) ?? 0;
+  const start = plan.chunks.slice(0, chunk).join("").length;
+  const end = start + (plan.chunks[chunk]?.length ?? 0);
 
   const offset = points.find((point) => {
-    return point >= flush.start && point <= flush.end;
+    return point >= start && point <= end;
   });
 
-  const holder = flush.group.find((chunk) => {
-    const start = starts[chunk] ?? 0;
-
-    return (
-      offset !== undefined &&
-      (offset === flush.start
-        ? chunk === first
-        : offset > start && offset <= start + (plan.chunks[chunk]?.length ?? 0))
-    );
-  });
-
-  const dataUpTo = holder ?? last;
-
-  if (offset !== undefined && holder !== first) {
-    reach.add("a flush whose first chunk has no place for a script");
+  if (offset === undefined) {
+    reach.add("a chunk with no place for a script");
+  } else if (offset > start) {
+    reach.add("a chunk that starts inside a tag");
   }
 
-  return { offset, dataUpTo, cutoff: starts[dataUpTo] ?? 0 };
+  return { offset, dataUpToChunk: chunk, cutoff: start };
 }
 
 interface Carried {
@@ -710,11 +718,11 @@ function isSameData(a: PlannedEvent, b: PlannedEvent): boolean {
 
 function carriedBy(
   plan: Plan,
-  dataUpTo: number,
+  dataUpToChunk: number,
   sent: Map<number, PlannedEvent>,
   reach: Set<string>
 ): Carried {
-  const server = serverAfter(plan, dataUpTo);
+  const server = serverAfter(plan, dataUpToChunk);
 
   const items = [...server.values()].flatMap((entry) => {
     const { latest } = entry;
@@ -774,12 +782,12 @@ interface StoppedRecord {
   readonly beforeScript: number;
 }
 
-function phaseOf(index: number, paused: boolean | undefined): Script["phase"] {
-  if (index !== 0) {
-    return "later flush";
+function phaseOf(isShell: boolean, macrotaskFollows: boolean | undefined): Script["phase"] {
+  if (!isShell) {
+    return "later chunk";
   }
 
-  return paused === true ? "shell timer" : "shell flush";
+  return macrotaskFollows === true ? "shell timer" : "shell flush";
 }
 
 function splitBlocked(
@@ -802,41 +810,40 @@ function splitBlocked(
   return { never, after };
 }
 
-// The flushes: which chunks share a macrotask, where each flush's script goes, and what it carries.
+function isShellWritten(plan: Plan): boolean {
+  return plan.ending === "close" || plan.macrotaskAfter.includes(true);
+}
+
 function scriptsOf(plan: Plan, reach: Set<string>): Planned {
+  if (!isShellWritten(plan)) {
+    reach.add("a response cancelled before its shell is written");
+
+    return { scripts: [], blocked: { never: [], after: [] } };
+  }
+
   const input = plan.chunks.join("");
 
-  const starts = plan.chunks.map((_, index) => {
-    return plan.chunks.slice(0, index).join("").length;
-  });
-
-  const groups = groupsOf(plan, reach);
+  const shellSize = shellSizeOf(plan, reach);
   const sent = new Map<number, PlannedEvent>();
   const sentScriptIndex = new Map<string, number>();
   const scripts: Script[] = [];
   const allStopped: StoppedRecord[] = [];
   const points = safePoints(input, plan.document);
 
-  for (const [index, group] of groups.entries()) {
-    const first = group[0] ?? 0;
-    const last = group.at(-1) ?? 0;
+  for (let lastChunk = shellSize - 1; lastChunk < plan.chunks.length; lastChunk += 1) {
+    const isShell = lastChunk === shellSize - 1;
 
-    const flush: Flush = {
-      group,
-      start: starts[first] ?? 0,
-      end: (starts[last] ?? 0) + (plan.chunks[last]?.length ?? 0),
-    };
-
-    const { offset, dataUpTo, cutoff } =
-      index === 0
-        ? shellPlace(plan, input, points, flush, reach)
-        : flushPlace(plan, starts, points, flush, reach);
+    const { offset, dataUpToChunk, cutoff } = isShell
+      ? shellPlace(plan, points, shellSize, reach)
+      : chunkPlace(plan, points, lastChunk, reach);
 
     const { items, stopped } =
-      offset === undefined ? { items: [], stopped: [] } : carriedBy(plan, dataUpTo, sent, reach);
+      offset === undefined
+        ? { items: [], stopped: [] }
+        : carriedBy(plan, dataUpToChunk, sent, reach);
 
     if (offset !== undefined && items.length === 0 && stopped.length > 0) {
-      reach.add("a flush with only blocked entries");
+      reach.add("a script place with only blocked entries");
     }
 
     for (const entry of stopped) {
@@ -844,7 +851,7 @@ function scriptsOf(plan: Plan, reach: Set<string>): Planned {
     }
 
     if (offset !== undefined && items.length > 0) {
-      const phase = phaseOf(index, plan.pauses[last]);
+      const phase = phaseOf(isShell, plan.macrotaskAfter[lastChunk]);
 
       const pushed = items
         .map((item): PushedItem => {
@@ -874,30 +881,14 @@ function shouldWatchRefetch(history: History, draft: Plan): boolean {
     return true;
   }
 
-  if (!history.watchRefetch || history.write.kind !== "none") {
-    return false;
-  }
-
-  if (history.serialize !== "default" || draft.ending !== "close") {
-    return false;
-  }
-
-  const priorAt = draft.priors[watch]?.at ?? 0;
-
-  return scriptsOf(draft, new Set()).scripts.some((script) => {
-    return script.items.some((item) => {
-      return item.id === watch && item.at >= priorAt;
-    });
-  });
+  return history.watchRefetch && history.write.kind === "none";
 }
 
-// Legality lives here. Events run in chunk order. A cancelled response needs a macrotask after its
-// shell, or the shell was never written: such a history ends by closing instead.
-function resolve(history: History): Plan {
+function planOf(history: History): Plan {
   const chunks = chunksOf(history);
 
-  const pauses = chunks.map((_, index) => {
-    return history.pauses[index] ?? false;
+  const macrotaskAfter = chunks.map((_, index) => {
+    return history.macrotaskAfter[index] ?? false;
   });
 
   let at = T0;
@@ -935,13 +926,11 @@ function resolve(history: History): Plan {
       ? history.watch
       : undefined;
 
-  const ending = pauses.includes(true) ? history.ending : "close";
-
   const draft: Plan = {
     document: history.document,
     chunks,
-    pauses,
-    ending,
+    macrotaskAfter,
+    ending: history.ending,
     nonce: history.nonce === "none" ? undefined : history.nonce,
     serialize: history.serialize,
     events,
@@ -1099,7 +1088,7 @@ function expectedStream(
   failing: Script | undefined
 ): Expected["stream"] {
   const nonce = plan.nonce ?? null;
-  const text = plan.chunks.join("").slice(0, failing?.cutoff);
+  const text = isShellWritten(plan) ? plan.chunks.join("").slice(0, failing?.cutoff) : "";
   const parsed = parseHtml(wrapHtml(text, plan.document));
 
   return {
@@ -1394,35 +1383,47 @@ function watchedAfter(
   held: Map<number, Held>,
   last: number,
   reach: Set<string>
-): WatchedView | undefined {
-  if (plan.watch === undefined) {
-    return undefined;
+): Pick<Expected, "watched" | "watchedDuringRefetch"> {
+  const record = plan.watch === undefined ? undefined : held.get(plan.watch);
+
+  if (plan.watch === undefined || record === undefined) {
+    return { watched: undefined, watchedDuringRefetch: undefined };
   }
 
-  const record = held.get(plan.watch);
-  const data = record?.data?.recorded;
+  record.touched = last;
 
-  if (record !== undefined) {
-    record.touched = last;
+  if (record.source === "server") {
+    reach.add("mounted component sees received data");
 
+    if (plan.watchDuringAction) {
+      reach.add("received data held during an Action");
+    }
+  }
+
+  if (record.removed) {
+    held.delete(plan.watch);
+  }
+
+  const refetching = plan.watchRefetch && plan.write.kind === "none";
+  const before = record.data?.recorded;
+
+  if (refetching) {
     if (record.source === "server") {
-      reach.add("mounted component sees received data");
-
-      if (plan.watchDuringAction) {
-        reach.add("received data held during an Action");
-      }
-
-      if (plan.watchRefetch && plan.write.kind === "none") {
-        reach.add("received data cancels an in-flight refetch");
-      }
+      reach.add("received data arrives during a refetch");
     }
 
-    if (record.removed) {
-      held.delete(plan.watch);
-    }
+    record.data = { recorded: { date: last }, at: last };
+    record.source = "browser";
+    record.invalidated = false;
   }
 
-  return data === undefined ? undefined : { data, isFetching: false };
+  const after = record.data?.recorded;
+
+  return {
+    watchedDuringRefetch:
+      refetching && before !== undefined ? { data: before, isFetching: true } : undefined,
+    watched: after === undefined ? undefined : { data: after, isFetching: false },
+  };
 }
 
 function model(plan: Plan): Expected {
@@ -1449,7 +1450,7 @@ function model(plan: Plan): Expected {
     priorWatched === undefined ? undefined : { data: priorWatched, isFetching: plan.watchRefetch };
 
   const last = replayScripts(plan, scripts, held, reach);
-  const watched = watchedAfter(plan, held, last, reach);
+  const { watched, watchedDuringRefetch } = watchedAfter(plan, held, last, reach);
 
   const readAt = last + plan.readAfter;
   expire(held, readAt, reach, plan.queryGcTime);
@@ -1515,6 +1516,7 @@ function model(plan: Plan): Expected {
     sources,
     cache,
     watched,
+    watchedDuringRefetch,
     watchedDuringAction,
     fetches,
     reach: [...reach],
@@ -1552,7 +1554,7 @@ const responses = new Map<number, string | null>();
 const browserFetches = [0, 0, 0];
 let browserFails = false;
 let browserPendingId: number | undefined;
-let browserPendingCancel: (() => void) | undefined;
+let browserPendingAnswer: (() => void) | undefined;
 
 const serverQueries = defineQueries("oracle-ssr", {
   detail: (id: number): unknown => {
@@ -1576,10 +1578,10 @@ const browserDetailFn = async (
     const pending = Promise.withResolvers<Date>();
 
     const finish = () => {
-      pending.resolve(new Date(0));
+      pending.resolve(new Date(Date.now()));
     };
 
-    browserPendingCancel = finish;
+    browserPendingAnswer = finish;
     signal.addEventListener("abort", finish, { once: true });
 
     return await pending.promise;
@@ -1770,7 +1772,7 @@ async function serve(plan: Plan): Promise<Served> {
       void writer.write(encoder.encode(chunk)).catch(() => {});
       await flushMicrotasks();
 
-      if (plan.pauses[index] === true) {
+      if (plan.macrotaskAfter[index] === true) {
         vi.advanceTimersByTime(0);
         await flushMicrotasks();
       }
@@ -2208,9 +2210,10 @@ async function drive(
     }
 
     if (plan.watchRefetch && plan.write.kind === "none") {
+      observe("watchedDuringRefetch", watched);
       await act(async () => {
-        browserPendingCancel?.();
-        browserPendingCancel = undefined;
+        browserPendingAnswer?.();
+        browserPendingAnswer = undefined;
         await flushMicrotasks();
       });
     }
@@ -2244,8 +2247,8 @@ async function drive(
     observe("crash", String(error));
   } finally {
     browserPendingId = undefined;
-    browserPendingCancel?.();
-    browserPendingCancel = undefined;
+    browserPendingAnswer?.();
+    browserPendingAnswer = undefined;
 
     if (deferred !== undefined) {
       await act(async () => {
@@ -2399,6 +2402,20 @@ function checkArrival(_: Plan, observations: readonly Observation[], expected: E
     }
   }
 
+  if (expected.watchedDuringRefetch !== undefined) {
+    const verdict = differs(
+      "watchedDuringRefetch",
+      ARRIVAL,
+      observed(observations, "watchedDuringRefetch"),
+      expected.watchedDuringRefetch,
+      "received data ended a running refetch, or did not reach a mounted component during it"
+    );
+
+    if (verdict !== undefined) {
+      return verdict;
+    }
+  }
+
   if (expected.watched !== undefined) {
     const verdict = differs(
       "watched",
@@ -2438,14 +2455,14 @@ function checkFlushes(_: Plan, observations: readonly Observation[], expected: E
       FLUSHES,
       streamOf(observations)?.offsets,
       expected.stream.offsets,
-      "a script sits elsewhere than its flush's first place for a script"
+      "a script sits elsewhere than the first place before the HTML that shows its data"
     ) ??
     differs(
       "pushes",
       FLUSHES,
       observed(observations, "pushes"),
       expected.pushes,
-      "the scripts carry other data than each flush owes"
+      "the scripts carry other data than the HTML after each of them owes"
     ) ??
     pass
   );
@@ -2562,7 +2579,7 @@ const STATES = [
   "fetched after the last chunk",
   "failed on the server",
   "held back on the server",
-  "a flush with only blocked entries",
+  "a script place with only blocked entries",
   "received between scripts",
   "fresh 1ms before staleTime",
   "stale at exact staleTime",
@@ -2571,11 +2588,14 @@ const STATES = [
   "a shell cut before </head>",
   "a shell with no place for a script",
   "a shell that ends with the response",
-  "a flush whose first chunk has no place for a script",
-  "chunks of one macrotask",
-  "a flush after a macrotask",
+  "a chunk with no place for a script",
+  "a chunk that starts inside a tag",
+  "a shell of more than one chunk",
+  "a chunk after the shell",
+  "data comes between two chunks of one macrotask",
   "a nonce",
   "a cancelled response",
+  "a response cancelled before its shell is written",
   "serialize throws",
   "serialize throws in the shell",
   "serialize throws at stream end",
@@ -2597,7 +2617,7 @@ const STATES = [
   "failed prior expires before arrival",
   "clear() drops a browser prior before arrival",
   "received data held during an Action",
-  "received data cancels an in-flight refetch",
+  "received data arrives during a refetch",
   "removed while observed on the server",
   "a cached entry receives equal server data again",
 ] as const;
@@ -2609,7 +2629,18 @@ function literal(text: (typeof LITERALS)[number]): JsonTree {
 const none: BrowserPrior = { kind: "none", at: 0 };
 const noWrite: BrowserWrite = { kind: "none", id: 0, before: 0 };
 const one = literal("1");
-const paused = [true, true, true, true, true, true, true, true] as const;
+
+function macrotaskAfterOnly(...chunks: readonly number[]): boolean[] {
+  return Array.from({ length: MAX_CHUNKS }, (_, index) => {
+    return chunks.includes(index);
+  });
+}
+
+function macrotaskAfterAllBut(...chunks: readonly number[]): boolean[] {
+  return Array.from({ length: MAX_CHUNKS }, (_, index) => {
+    return !chunks.includes(index);
+  });
+}
 
 function fetchOf(id: number, before: number, response: JsonTree = one): ServerEvent {
   return { id, before, kind: "fetch", response, gap: 1 };
@@ -2621,13 +2652,13 @@ function plain(history: History, changes: Partial<History>): History {
     ...history,
     document: true,
     shellSplit: 0,
-    splits: [
+    flushSplits: [
       [0, 0],
       [0, 0],
       [0, 0],
     ],
     flushes: 2,
-    pauses: paused,
+    macrotaskAfter: macrotaskAfterAllBut(),
     ending: "close",
     nonce: "none",
     serialize: "default",
@@ -2694,8 +2725,8 @@ const constructed = [
     },
   },
   {
-    name: "newer received data cancels an in-flight browser refetch",
-    enters: ["received data cancels an in-flight refetch"],
+    name: "server data that is newer than the browser's arrives during the browser's refetch",
+    enters: ["received data arrives during a refetch"],
     build: (history: History): History => {
       return plain(history, {
         events: [{ ...fetchOf(1, 0, literal('"a"')), gap: 2000 }],
@@ -2815,35 +2846,60 @@ const constructed = [
   },
   {
     name: "no macrotask at all",
-    enters: ["a shell that ends with the response"],
+    enters: ["a shell that ends with the response", "a shell of more than one chunk"],
     build: (history: History): History => {
       return plain(history, {
-        pauses: [false, false, false, false, false, false, false, false],
+        macrotaskAfter: macrotaskAfterOnly(),
         events: [fetchOf(0, 0), fetchOf(1, 2), fetchOf(2, 3)],
       });
     },
   },
   {
     name: "a flush cut inside its first tag",
-    enters: ["a flush whose first chunk has no place for a script", "chunks of one macrotask"],
+    enters: [
+      "a chunk with no place for a script",
+      "a chunk that starts inside a tag",
+      "data comes between two chunks of one macrotask",
+    ],
     build: (history: History): History => {
-      // `<p ` and a macrotask, then `cla` and `ss="1">…` in one: that flush starts inside a tag.
       return plain(history, {
-        splits: [
-          [3, 6],
+        flushSplits: [
+          ["<p ".length, "<p cla".length],
           [0, 0],
           [0, 0],
         ],
-        pauses: [true, true, false, true, true, true, true, true],
+        macrotaskAfter: macrotaskAfterAllBut(2),
         events: [fetchOf(0, 0), fetchOf(1, 2), fetchOf(2, 3)],
       });
     },
   },
   {
     name: "a macrotask after each chunk",
-    enters: ["a flush after a macrotask"],
+    enters: ["a chunk after the shell"],
     build: (history: History): History => {
       return plain(history, { events: [fetchOf(0, 1), fetchOf(1, 2)] });
+    },
+  },
+  {
+    name: "two flushes in one macrotask, each with its own data",
+    enters: ["data comes between two chunks of one macrotask"],
+    build: (history: History): History => {
+      return plain(history, {
+        flushes: 3,
+        macrotaskAfter: macrotaskAfterAllBut(1, 2),
+        events: [fetchOf(0, 1), fetchOf(1, 2)],
+      });
+    },
+  },
+  {
+    name: "a response cancelled before a macrotask",
+    enters: ["a response cancelled before its shell is written"],
+    build: (history: History): History => {
+      return plain(history, {
+        macrotaskAfter: macrotaskAfterOnly(),
+        ending: "cancel",
+        events: [fetchOf(0, 0)],
+      });
     },
   },
   {
@@ -3040,7 +3096,7 @@ const constructed = [
     build: (history: History): History => {
       return plain(history, {
         ending: "cancel",
-        pauses: [true, true, false, false, false, false, false, false],
+        macrotaskAfter: macrotaskAfterOnly(0, 1),
         events: [fetchOf(0, 0), fetchOf(1, 2)],
       });
     },
@@ -3123,7 +3179,7 @@ const constructed = [
   },
   {
     name: "a flush whose only entry was invalidated before the flush",
-    enters: ["a flush with only blocked entries"],
+    enters: ["a script place with only blocked entries"],
     build: (history: History): History => {
       return plain(history, { events: [fetchOf(0, 0), { ...fetchOf(0, 0), kind: "invalidate" }] });
     },
@@ -3141,7 +3197,7 @@ const constructed = [
     build: (history: History): History => {
       return plain(history, {
         serialize: "throws",
-        pauses: [false, false, false, false, false, false, false, false],
+        macrotaskAfter: macrotaskAfterOnly(),
         events: [fetchOf(0, 0)],
       });
     },
@@ -3231,7 +3287,7 @@ oracleProperty({
       "JSON values only: Date, Map, Set, and class instances need custom non-throwing serialize, which is not exercised. Reads use get(entry), not get(definition), and freezeInDevelopment / replaceEqualDeep reference preservation are not asserted here. Up to three entries and six server events per history.",
   },
   histories: historiesFor(),
-  resolve,
+  resolve: planOf,
   model,
   reached: (_, __, expected) => {
     return expected.reach;
@@ -3273,12 +3329,12 @@ oracleProperty({
     statement:
       "For every entry, received data replaces what the browser's cache holds unless the cache holds data from a later time, and updates any mounted component showing that entry once no Action runs; data that nobody reads is gone the client's gcTime after it arrived, while an entry already in the cache uses its definition's gcTime; a remove of the entry, or clear(), drops it, read or not, until data for it arrives again; every invalidate, and every set over a definition, invalidates all received data that nobody has read yet, whatever its scope, until received data replaces it; and a component that mounts fetches exactly when the data it finds is staleTime old or more or invalidated, or there is none, whatever happened to the entry before the data arrived.",
     authority:
-      "Decision by nkfr26 (GitHub nkfr26), 2026-12-14: the data with the later time stays. The browser knows an entry that nobody has read only by its key, so every invalidate marks it as stale. This can cause an extra fetch but never shows old data. The cache drops it after the client's gcTime. Decision by nkfr26 (GitHub nkfr26), 2026-12-10: received data clears an earlier invalidate as set does, as TanStack Query's hydrate replaces the whole state. Decision by nkfr26 (GitHub nkfr26), 2026-12-27: when the times are equal, the data that arrives last stays, because two writes on the server can have the same millisecond.",
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-29: received data does not end a fetch that runs in the browser, except one of a next page, as query-client/one-fetch says, because that fetch can have started after a change that the received data misses. Decision by nkfr26 (GitHub nkfr26), 2026-12-14: the data with the later time stays. The browser knows an entry that nobody has read only by its key, so every invalidate marks it as stale. This can cause an extra fetch but never shows old data. The cache drops it after the client's gcTime. Decision by nkfr26 (GitHub nkfr26), 2026-12-10: received data clears an earlier invalidate as set does, as TanStack Query's hydrate replaces the whole state. Decision by nkfr26 (GitHub nkfr26), 2026-12-27: when the times are equal, the data that arrives last stays, because two writes on the server can have the same millisecond.",
     limits:
-      "One clock: the data's time is the server's clock, compared with the browser's as it is, so a server clock that goes back makes data fetched later look older, and the browser keeps the data it already has. Only finite gcTime is exercised (gcTime: Infinity is not). Mounts happen at least 1 second after the last arrival, so the 1-second rule for failures does not apply. Reads use get(entry), not get(definition). The browser's own data comes from set, from a failed fetch and invalidate, and from one write among the scripts; that write is an invalidate of every entry or of one, or a set with an updater over the definition or one entry, a remove of one entry, or clear(), never a set with a direct value. A mounted watch component is enabled only on an entry with a browser prior and no conflicting write except remove entry during a running Action (which starts a refetch while pinned).",
+      "One clock: the data's time is the server's clock, compared with the browser's as it is, so a server clock that goes back makes data fetched later look older, and the browser keeps the data it already has. Only finite gcTime is exercised (gcTime: Infinity is not). Mounts happen at least 1 second after the last arrival, so the 1-second rule for failures does not apply. Reads use get(entry), not get(definition). The browser's own data comes from set, from a failed fetch and invalidate, and from one write among the scripts; that write is an invalidate of every entry or of one, or a set with an updater over the definition or one entry, a remove of one entry, or clear(), never a set with a direct value. A mounted watch component is enabled only on an entry with a browser prior and no conflicting write except remove entry during a running Action (which starts a refetch while pinned). A refetch that runs as data arrives always succeeds, after the last script.",
   },
   histories: historiesFor(),
-  resolve,
+  resolve: planOf,
   model,
   reached: (_, __, expected) => {
     return expected.reach;
@@ -3343,6 +3399,19 @@ oracleProperty({
       },
     },
     {
+      name: "received data ends a running refetch",
+      law: ARRIVAL,
+      history: {
+        constructed:
+          "server data that is newer than the browser's arrives during the browser's refetch",
+      },
+      corrupt: (trace) => {
+        return replaceAt(trace, "watchedDuringRefetch", () => {
+          return { data: "a", isFetching: false };
+        });
+      },
+    },
+    {
       name: "a mounted component shows received data before a running Action ends",
       law: ARRIVAL,
       history: {
@@ -3369,14 +3438,14 @@ oracleProperty({
   id: "ssr-transfer/flushes",
   law: {
     statement:
-      "For every sequence of flushes, each flush's script sits at the flush's first place where a script may go (before </head> for a document's shell, at the start of a page that is not a document) and carries the data that each entry holds when the script is written, unless that same data was sent before; nothing is sent twice.",
+      "For every response, the data goes before the HTML that shows it: the shell's script sits before </head> for a document and at the start of a page that is not a document, every later chunk's script sits at the chunk's first place where a script may go, and each script carries the data that each entry holds when it is written, unless that same data was sent before; nothing is sent twice.",
     authority:
-      "Decision by nkfr26 (GitHub nkfr26), 2026-12-05: data arrives before the HTML that reads it, because React hydrates each part as it arrives, and a component whose data is missing fetches it again.",
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-05: data arrives before the HTML that reads it, because React hydrates each part as it arrives, and a component whose data is missing fetches it again. Decision by nkfr26 (GitHub nkfr26), 2026-12-29: the data goes before the HTML that shows it, also when React writes several flushes in one macrotask.",
     limits:
       "The HTML has no raw text, template, svg, or math; tests/core/html-position.oracle.test.ts checks those places.",
   },
   histories: historiesFor(),
-  resolve,
+  resolve: planOf,
   model,
   reached: (_, __, expected) => {
     return expected.reach;
@@ -3400,6 +3469,16 @@ oracleProperty({
       name: "a second fetch in the same millisecond is not sent",
       law: FLUSHES,
       history: { constructed: "one entry is fetched twice in one millisecond, in two flushes" },
+      corrupt: (trace) => {
+        return replaceAt(trace, "pushes", (value) => {
+          return isList(value) ? value.slice(0, 1) : value;
+        });
+      },
+    },
+    {
+      name: "the data of a macrotask's second flush waits for the next macrotask",
+      law: FLUSHES,
+      history: { constructed: "two flushes in one macrotask, each with its own data" },
       corrupt: (trace) => {
         return replaceAt(trace, "pushes", (value) => {
           return isList(value) ? value.slice(0, 1) : value;
@@ -3437,7 +3516,7 @@ oracleProperty({
       "The server mounts an observer only around a remove event so the removed state is exercised; invalidates run without a mounted observer so they only mark the data.",
   },
   histories: historiesFor(),
-  resolve,
+  resolve: planOf,
   model,
   reached: (_, __, expected) => {
     return expected.reach;
@@ -3502,10 +3581,10 @@ oracleProperty({
     authority:
       "Decision by nkfr26 (GitHub nkfr26), 2026-12-05: injectQueryData is a TransformStream over any framework's HTML and puts the nonce on each script. Decision by nkfr26 (GitHub nkfr26), 2026-12-10: serialize failures abort the response before the chunk that would have held the script, and the stream passes on only chunks with bytes, as React writes them.",
     limits:
-      "A small document or fragment; cancelled responses require a macrotask after the shell (shell-phase cancel() and arbitrary React HTML cut anywhere are in tests/core/ssr-transfer.test.tsx and tests/core/html-position.oracle.test.ts).",
+      "A small document or fragment; arbitrary React HTML cut anywhere is in tests/core/ssr-transfer.test.tsx and tests/core/html-position.oracle.test.ts.",
   },
   histories: historiesFor(),
-  resolve,
+  resolve: planOf,
   model,
   reached: (_, __, expected) => {
     return expected.reach;

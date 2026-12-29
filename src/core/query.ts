@@ -21,7 +21,7 @@ export type Settled<T> =
       readonly kind_: typeof SETTLED_DATA;
       readonly data_: T;
       readonly dataUpdatedAt_: number;
-      readonly promise_?: Promise<undefined>;
+      readonly promise_?: Promise<unknown>;
       readonly error_?: unknown;
       readonly dataStatus_?: typeof DATA_INVALIDATED | typeof DATA_REMOVED;
     };
@@ -35,16 +35,20 @@ export const FETCH_NEXT_PAGE = 1;
 
 export type FetchTarget = typeof FETCH_REFETCH | typeof FETCH_NEXT_PAGE;
 
+export interface FetchFailure {
+  readonly error_: unknown;
+}
+
 export interface Fetch {
-  readonly promise_: Promise<undefined>;
+  readonly promise_: Promise<FetchFailure | undefined>;
+  readonly resolve_: (failure?: FetchFailure) => void;
   readonly abortController_: AbortController;
   readonly target_: FetchTarget;
-  readonly resolve_: (next: Promise<undefined>) => void;
 }
 
 export interface Snapshot<T> {
   readonly settled_: Settled<T>;
-  readonly fetch_?: Promise<undefined> | undefined;
+  readonly fetch_?: Promise<unknown> | undefined;
 }
 
 type Deliver<T> = {

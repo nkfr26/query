@@ -1,220 +1,207 @@
-type Phase = "unmounted" | "rendered" | "mounted";
+type Entry = 0 | 1;
 
-type DeliveredState = 0 | 1 | 2;
+type Scope = "first" | "all";
 
-const DELIVERED_IDLE: DeliveredState = 0;
-const DELIVERED_PENDING_IDLE: DeliveredState = 1;
-const DELIVERED_ACTIVE: DeliveredState = 2;
+type View = "unmounted" | "rendered" | "subscribed";
 
-let q1Fetching = false;
-let q2Fetching = false;
-let clears: 0 | 1 | 2 = 0;
+type Delivered = "active" | "held idle" | "idle";
 
-let phase: Phase = "unmounted";
-let renderedValue = false;
-let renderedClears: 0 | 1 | 2 = 0;
+type Notice = "none" | "changed" | "cleared";
 
-let actionActive = false;
-let displayed = false;
-let hasTransitionUpdate = false;
-let transitionVal = false;
+let fetching: readonly [boolean, boolean] = [false, false];
+let inAction = false;
 
-let obsRegistered = false;
-let obsState: DeliveredState = DELIVERED_IDLE;
+let view: View = "unmounted";
+let scope: Scope = "first";
+let isClient = false;
+let value = false;
+let endPending = false;
+let heldByAction = false;
+let clearedSinceRender = false;
 
-let mqQueued = false;
-let mqCleared = false;
+let delivered: Delivered = "idle";
+let notice: Notice = "none";
 
-let prematureUrgentFalseDuringAction = false;
-let missedUrgentTrueDuringAction = false;
-let staleDisplayedAfterSettle = false;
+let stoppedByClear = false;
+let droppedEarly = false;
 
-function actualFetching(): boolean {
-  return q1Fetching || q2Fetching;
+function covers(entry: Entry): boolean {
+  return entry === 0 || scope === "all";
 }
 
-function deliveredState(fetching: boolean, urgent: boolean): DeliveredState {
-  if (fetching) {
-    return DELIVERED_ACTIVE;
-  }
-
-  return urgent ? DELIVERED_IDLE : DELIVERED_PENDING_IDLE;
+function isFetching(): boolean {
+  return fetching[0] || (scope === "all" && fetching[1]);
 }
 
-function enqueueNotify(cleared: boolean) {
-  if (!obsRegistered) {
-    return;
-  }
+function isShown(): boolean {
+  return isClient && value;
+}
 
-  if (mqQueued) {
-    mqCleared = cleared || mqCleared;
-  } else {
-    mqQueued = true;
-    mqCleared = cleared;
+function setFetching(entry: Entry, next: boolean) {
+  fetching = entry === 0 ? [next, fetching[1]] : [fetching[0], next];
+
+  if (view === "subscribed" && covers(entry) && notice === "none") {
+    notice = "changed";
   }
 }
 
-function deliverToReact(next: boolean, urgent: boolean) {
-  if (actionActive && clears === 0 && displayed && !next && urgent) {
-    prematureUrgentFalseDuringAction = true;
+function deliveredState(next: boolean, urgent: boolean): Delivered {
+  if (next) {
+    return "active";
   }
 
+  return urgent ? "idle" : "held idle";
+}
+
+function deliver(next: boolean, urgent: boolean) {
   if (urgent) {
-    displayed = next;
-    hasTransitionUpdate = false;
-  } else if (actionActive) {
-    hasTransitionUpdate = true;
-    transitionVal = next;
+    if (inAction && isShown() && !next && !stoppedByClear && !clearedSinceRender) {
+      droppedEarly = true;
+    }
+
+    value = next;
+    endPending = false;
+    heldByAction = false;
   } else {
-    displayed = next;
+    endPending = true;
+    heldByAction = inAction;
   }
+}
+
+function render(next: Scope, hydrates: boolean) {
+  view = "rendered";
+  scope = next;
+  isClient = !hydrates;
+  value = !hydrates && isFetching();
+  endPending = false;
+  heldByAction = false;
+  notice = "none";
+  clearedSinceRender = false;
+  stoppedByClear = false;
 }
 
 export const startAction = () => {
-  if (actionActive) {
-    return;
-  }
-
-  actionActive = true;
+  inAction = true;
 };
 
 export const endAction = () => {
-  if (!actionActive) {
+  inAction = false;
+};
+
+// React holds a transition that starts during an Action until every Action has ended.
+export const commitTransition = () => {
+  if (!endPending || (inAction && heldByAction)) {
     return;
   }
 
-  actionActive = false;
+  value = false;
+  endPending = false;
+  heldByAction = false;
+};
 
-  if (hasTransitionUpdate) {
-    displayed = transitionVal;
-    hasTransitionUpdate = false;
-  }
-
-  if (!mqQueued && phase === "mounted" && displayed !== actualFetching()) {
-    staleDisplayedAfterSettle = true;
+export const hydrate = (next: Scope) => {
+  if (view === "unmounted") {
+    render(next, true);
   }
 };
 
-export const renderHook = () => {
-  if (phase !== "unmounted") {
-    return;
-  }
-
-  phase = "rendered";
-  renderedValue = actualFetching();
-  renderedClears = clears;
-  displayed = renderedValue;
-};
-
-export const mountEffect = () => {
-  if (phase !== "rendered") {
-    return;
-  }
-
-  phase = "mounted";
-  const value = actualFetching();
-  const urgent = value === renderedValue || value || renderedClears !== clears;
-  obsRegistered = true;
-  obsState = deliveredState(value, urgent);
-
-  if (value !== renderedValue) {
-    deliverToReact(value, urgent);
+export const mount = (next: Scope) => {
+  if (view === "unmounted") {
+    render(next, false);
   }
 };
 
-export const startFetch1 = () => {
-  if (q1Fetching) {
-    return;
+export const switchScope = () => {
+  if (view === "subscribed") {
+    render(scope === "first" ? "all" : "first", false);
   }
-
-  q1Fetching = true;
-  enqueueNotify(false);
 };
 
-export const startFetch2 = () => {
-  if (q2Fetching) {
-    return;
+export const unmount = () => {
+  if (view === "subscribed") {
+    render("first", true);
+    view = "unmounted";
+    value = false;
   }
-
-  q2Fetching = true;
-  enqueueNotify(false);
 };
 
-export const endFetch1Normal = () => {
-  if (!q1Fetching) {
+export const subscribe = () => {
+  if (view !== "rendered") {
     return;
   }
 
-  q1Fetching = false;
-  enqueueNotify(false);
+  const next = isFetching();
+  const shown = isShown();
+  const urgent = next === shown || next || clearedSinceRender;
+  view = "subscribed";
+  isClient = true;
+  delivered = deliveredState(next, urgent);
+
+  if (next !== shown) {
+    deliver(next, urgent);
+  }
+
+  clearedSinceRender = false;
+  stoppedByClear &&= !next;
 };
 
-export const endFetch2Normal = () => {
-  if (!q2Fetching) {
-    return;
+export const startFetch = (entry: Entry) => {
+  if (!fetching[entry]) {
+    setFetching(entry, true);
   }
+};
 
-  q2Fetching = false;
-  enqueueNotify(false);
+export const endFetch = (entry: Entry) => {
+  if (fetching[entry]) {
+    setFetching(entry, false);
+  }
 };
 
 export const clear = () => {
-  if (clears >= 2) {
+  clearedSinceRender = view === "rendered";
+
+  if (view !== "unmounted" && isFetching()) {
+    stoppedByClear = true;
+    notice = view === "subscribed" ? "cleared" : "none";
+  }
+
+  fetching = [false, false];
+};
+
+export const deliverNotice = () => {
+  if (notice === "none") {
     return;
   }
 
-  clears = clears === 0 ? 1 : 2;
-  const hadFetch = q1Fetching || q2Fetching;
-  q1Fetching = false;
-  q2Fetching = false;
+  const next = isFetching();
+  const urgent = next || notice === "cleared";
+  const state = deliveredState(next, urgent);
 
-  if (hadFetch) {
-    enqueueNotify(true);
+  if (state !== delivered && (urgent || delivered === "active")) {
+    delivered = state;
+    deliver(next, urgent);
   }
+
+  notice = "none";
+  stoppedByClear &&= !next;
 };
 
-export const flushMicrotask = () => {
-  if (!mqQueued) {
-    return;
-  }
+function isDelivered(): boolean {
+  return view === "subscribed" && notice === "none";
+}
 
-  const cleared = mqCleared;
-  mqQueued = false;
-  mqCleared = false;
-
-  if (!obsRegistered) {
-    return;
-  }
-
-  const next = actualFetching();
-  const urgent = next || cleared;
-  const delivery = deliveredState(next, urgent);
-
-  if (delivery !== obsState && (urgent || obsState === DELIVERED_ACTIVE)) {
-    obsState = delivery;
-    deliverToReact(next, urgent);
-  }
-
-  if (!actionActive && phase === "mounted" && displayed !== actualFetching()) {
-    staleDisplayedAfterSettle = true;
-  }
-
-  if (actionActive && phase === "mounted" && actualFetching() && !displayed) {
-    missedUrgentTrueDuringAction = true;
-  }
+export const showsRunningFetches = () => {
+  return !isDelivered() || !isFetching() || isShown();
 };
 
-export const noPrematureUrgentFalseDuringAction = () => {
-  return !prematureUrgentFalseDuringAction;
+export const holdsNormalEndsDuringActions = () => {
+  return !droppedEarly;
 };
 
-export const urgentTrueVisibleDuringAction = () => {
-  return !missedUrgentTrueDuringAction;
+export const clearTurnsFalseAtOnce = () => {
+  return !isDelivered() || !stoppedByClear || !isShown();
 };
 
-export const convergesWhenIdle = () => {
-  return (
-    !staleDisplayedAfterSettle &&
-    (phase !== "mounted" || mqQueued || actionActive || displayed === actualFetching())
-  );
+export const convergesAfterActions = () => {
+  return !isDelivered() || inAction || endPending || isShown() === isFetching();
 };

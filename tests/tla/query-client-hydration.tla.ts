@@ -1,488 +1,344 @@
-type SettledKind = "empty" | "failed" | "data";
-
 type Clock = 0 | 1;
 
-type Gen = 0 | 1;
+type Settled = "absent" | "empty" | "failed" | "data";
+
+type Outcome = "data" | "error" | "abort";
+
+type Caller = "idle" | "waiting" | "ended";
 
 let now: Clock = 0;
-let generation: Gen = 0;
 
-let inQueries = false;
-let settledKind: SettledKind = "empty";
-let settledAt: Clock = 0;
-let settledHasError = false;
-let settledInvalidated = false;
-let settledRemoved = false;
-let observers: 0 | 1 = 0;
-let gcArmed = false;
+let settled: Settled = "absent";
+let updatedAt: Clock = 0;
+let invalidated = false;
+let removed = false;
+let fetching = false;
+let observed = false;
+let gcTimer = false;
 
-let fetchActive = false;
-let fetchGen: Gen = 0;
-let hydratedDuringCurrentFetch = false;
+let received = false;
+let receivedAt: Clock = 0;
+let receivedInvalidated = false;
 
-let staleRunPending = false;
-let staleRunGen: Gen = 0;
+let caller: Caller = "idle";
+let callerFailure = false;
+let callerDeleted = false;
+let callerCleared = false;
 
-let inReceived = false;
-let recvAt: Clock = 0;
-let recvInvalidated = false;
-let recvGcArmed = false;
-
-let cqWaiting = false;
-let cqGen: Gen = 0;
-let cqSameQuery = false;
-let cqSettledChanged = false;
-let cqFetchDone = false;
-
-let gcWhileActive = false;
-let dataLossWhileObserved = false;
-let clearLeak = false;
-let fetchWhileRemoved = false;
-let resolvedWithoutData = false;
-let dehydrateIncludedRemoved = false;
-let hydrateOverwrittenByEarlierFetch = false;
+let expectedFetch = false;
+let expectedAt: Clock | "none" = "none";
+let expectedStale = false;
+let expectedResult: Outcome | "any" = "data";
+let gaveWrongResult = false;
 
 function scheduleGc() {
-  gcArmed = false;
+  gcTimer = !observed && !fetching;
+}
 
-  if (inQueries && observers === 0 && !fetchActive) {
-    gcArmed = true;
+function settle(next: Settled) {
+  settled = next;
+  invalidated = false;
+  removed = false;
+}
+
+function add(next: Settled) {
+  callerDeleted = caller !== "idle";
+  settle(next);
+}
+
+function drop() {
+  add("absent");
+  gcTimer = false;
+}
+
+function endFetch(expected: Outcome, failure = false) {
+  if (fetching && caller === "waiting") {
+    caller = "ended";
+    callerFailure = failure;
+    expectedResult = expected;
+  }
+
+  fetching = false;
+  expectedFetch = false;
+}
+
+function expectFromEntry(next: "data" | "any") {
+  if (caller === "ended" && !callerDeleted && !callerCleared && expectedResult !== "error") {
+    expectedResult = next;
   }
 }
 
-function markSettledChanged() {
-  if (cqWaiting && cqSameQuery) {
-    cqSettledChanged = true;
-  }
+function startFetch() {
+  fetching = true;
+  gcTimer = false;
+  expectedFetch = true;
+  expectFromEntry("any");
 }
 
-function dropQueryRef() {
-  if (cqWaiting) {
-    cqSameQuery = false;
-  }
+function expectData(at: Clock) {
+  expectedAt = at;
+  expectedStale = false;
 }
 
-function emptySettled() {
-  settledKind = "empty";
-  settledAt = 0;
-  settledHasError = false;
-  settledInvalidated = false;
-  settledRemoved = false;
-}
-
-function dropQuery() {
-  if (observers > 0 && settledKind === "data") {
-    dataLossWhileObserved = true;
-  }
-
-  inQueries = false;
-  dropQueryRef();
-  emptySettled();
-}
-
-function takeHydrationValue(): boolean {
-  if (!inReceived) {
-    return false;
-  }
-
-  inReceived = false;
-  recvGcArmed = false;
-  inQueries = true;
-  dropQueryRef();
-  settledKind = "data";
-  settledAt = recvAt;
-  settledHasError = false;
-  settledInvalidated = recvInvalidated;
-  settledRemoved = false;
-  observers = 0;
-  fetchActive = false;
-  recvAt = 0;
-  recvInvalidated = false;
+function write(at: Clock) {
+  settle("data");
+  expectFromEntry(fetching ? "any" : "data");
+  updatedAt = at;
   scheduleGc();
+}
 
-  return true;
+function take() {
+  if (!received) {
+    return;
+  }
+
+  received = false;
+  add("data");
+  updatedAt = receivedAt;
+  invalidated = receivedInvalidated;
+  scheduleGc();
 }
 
 function build() {
-  if (inQueries) {
-    return;
+  take();
+
+  if (settled === "absent") {
+    add("empty");
   }
-
-  if (takeHydrationValue()) {
-    return;
-  }
-
-  inQueries = true;
-  dropQueryRef();
-  emptySettled();
-  observers = 0;
-  fetchActive = false;
-  gcArmed = false;
-}
-
-function cancelQuery(): boolean {
-  const was = fetchActive;
-
-  if (was) {
-    staleRunPending = true;
-    staleRunGen = fetchGen;
-  }
-
-  fetchActive = false;
-
-  return was;
-}
-
-function doStartFetch() {
-  if (settledKind === "data" && settledRemoved) {
-    fetchWhileRemoved = true;
-  }
-
-  cancelQuery();
-  fetchActive = true;
-  fetchGen = generation;
-  hydratedDuringCurrentFetch = false;
-  gcArmed = false;
-}
-
-function doSetData() {
-  cancelQuery();
-
-  if (cqWaiting && !fetchActive) {
-    cqFetchDone = true;
-  }
-
-  settledKind = "data";
-  settledAt = now;
-  settledHasError = false;
-  settledInvalidated = false;
-  settledRemoved = false;
-  markSettledChanged();
-
-  scheduleGc();
 }
 
 export const tick = () => {
-  if (now >= 1) {
-    return;
-  }
-
   now = 1;
 };
 
-export const observe = () => {
-  if (observers === 1) {
+export const mount = () => {
+  build();
+  observed = true;
+  gcTimer = false;
+};
+
+export const unmount = () => {
+  if (observed) {
+    observed = false;
+    scheduleGc();
+  }
+};
+
+export const fetchForComponent = () => {
+  if (observed && !fetching && !removed) {
+    startFetch();
+  }
+};
+
+export const query = (staleTime: Clock) => {
+  if (caller !== "idle") {
     return;
   }
 
   build();
-  observers = 1;
-  gcArmed = false;
-};
 
-export const unobserve = () => {
-  if (!inQueries || observers === 0) {
+  if (settled === "data" && (removed || (!invalidated && now - updatedAt < staleTime))) {
     return;
   }
 
-  observers = 0;
+  caller = "waiting";
+
+  if (!fetching) {
+    startFetch();
+  }
+};
+
+export const succeed = () => {
+  if (fetching) {
+    endFetch("data");
+    write(now);
+    expectData(now);
+  }
+};
+
+export const fail = () => {
+  if (!fetching) {
+    return;
+  }
+
+  endFetch("error", true);
+
+  if (settled !== "data") {
+    settle("failed");
+  }
+
   scheduleGc();
 };
 
-export const setDirect = () => {
+function resultOfCaller(): Outcome {
+  if (callerCleared || callerDeleted) {
+    return "abort";
+  }
+
+  if (callerFailure) {
+    return "error";
+  }
+
+  return settled === "data" ? "data" : "abort";
+}
+
+export const resume = () => {
+  if (caller !== "ended") {
+    return;
+  }
+
+  const result = resultOfCaller();
+
+  gaveWrongResult = expectedResult !== "any" && result !== expectedResult;
+
+  caller = "idle";
+  callerFailure = false;
+  callerDeleted = false;
+  callerCleared = false;
+  expectedResult = "data";
+};
+
+export const set = () => {
   build();
-  doSetData();
-};
-
-export const hydrate = (at: Clock) => {
-  const hasCurrentData = inQueries ? settledKind === "data" : inReceived;
-  const currentAt: Clock = inQueries ? settledAt : recvAt;
-
-  if (!hasCurrentData || currentAt <= at) {
-    if (inQueries) {
-      const wasFetching = cancelQuery();
-
-      if (wasFetching && cqWaiting) {
-        cqFetchDone = true;
-      }
-
-      hydratedDuringCurrentFetch = fetchActive;
-      settledKind = "data";
-      settledAt = at;
-      settledHasError = false;
-      settledInvalidated = false;
-      settledRemoved = false;
-      markSettledChanged();
-      scheduleGc();
-    } else {
-      inReceived = true;
-      recvAt = at;
-      recvInvalidated = false;
-      recvGcArmed = true;
-    }
-  }
-};
-
-export const dehydrate = () => {
-  if (!inQueries) {
-    return;
-  }
-
-  const included =
-    settledKind === "data" && !settledHasError && !settledInvalidated && !settledRemoved;
-
-  if (included && settledRemoved) {
-    dehydrateIncludedRemoved = true;
-  }
-};
-
-export const startFetchAction = () => {
-  build();
-
-  if (fetchActive) {
-    return;
-  }
-
-  if (settledKind === "data" && settledRemoved) {
-    return;
-  }
-
-  doStartFetch();
-};
-
-export const finishFetchSuccess = () => {
-  if (!fetchActive) {
-    return;
-  }
-
-  if (hydratedDuringCurrentFetch) {
-    hydrateOverwrittenByEarlierFetch = true;
-  }
-
-  fetchActive = false;
-  hydratedDuringCurrentFetch = false;
-
-  if (cqWaiting) {
-    cqFetchDone = true;
-  }
-
-  settledKind = "data";
-  settledAt = now;
-  settledHasError = false;
-  settledInvalidated = false;
-  settledRemoved = false;
-  markSettledChanged();
-  scheduleGc();
-};
-
-export const finishFetchFail = () => {
-  if (!fetchActive) {
-    return;
-  }
-
-  fetchActive = false;
-
-  if (cqWaiting) {
-    cqFetchDone = true;
-  }
-
-  if (settledKind !== "data") {
-    settledKind = "failed";
-    settledAt = now;
-  }
-
-  settledHasError = true;
-  markSettledChanged();
-  scheduleGc();
-};
-
-export const staleRunFinishes = () => {
-  if (!staleRunPending) {
-    return;
-  }
-
-  staleRunPending = false;
-
-  if (fetchActive && fetchGen !== generation && staleRunGen !== generation) {
-    clearLeak = true;
-  }
+  endFetch("data");
+  write(now);
+  expectData(now);
 };
 
 export const invalidate = () => {
-  if (inReceived) {
-    recvInvalidated = true;
+  if (received) {
+    receivedInvalidated = true;
+    expectedStale = true;
   }
 
-  if (!inQueries) {
+  if (settled === "absent" || removed) {
     return;
   }
 
-  if (settledKind === "data" && settledRemoved) {
-    return;
+  if (settled === "data") {
+    invalidated = true;
+    expectedStale = true;
+  } else {
+    settle("empty");
   }
 
-  if (settledKind === "data") {
-    settledInvalidated = true;
-    markSettledChanged();
-  }
-
-  if (observers > 0 || fetchActive) {
-    doStartFetch();
+  if (observed || fetching) {
+    startFetch();
   }
 };
 
 export const remove = () => {
-  if (!inQueries && !takeHydrationValue()) {
+  take();
+
+  if (settled === "absent") {
     return;
   }
 
-  const wasFetching = cancelQuery();
+  endFetch(observed && settled === "data" ? "data" : "abort");
 
-  if (wasFetching && cqWaiting) {
-    cqFetchDone = true;
-  }
-
-  if (observers === 0) {
-    gcArmed = false;
-    dropQuery();
-  } else if (settledKind === "data") {
-    settledHasError = false;
-    settledInvalidated = false;
-    settledRemoved = true;
-    markSettledChanged();
-  }
-};
-
-export const clear = () => {
-  if (generation >= 1) {
-    return;
-  }
-
-  generation = 1;
-  inReceived = false;
-  recvAt = 0;
-  recvInvalidated = false;
-  recvGcArmed = false;
-
-  if (!inQueries) {
-    return;
-  }
-
-  const wasFetching = cancelQuery();
-
-  if (wasFetching && cqWaiting) {
-    cqFetchDone = true;
-  }
-
-  gcArmed = false;
-
-  if (observers === 0) {
-    dropQuery();
-  } else {
-    emptySettled();
-    markSettledChanged();
-  }
-};
-
-export const gcFire = () => {
-  if (!gcArmed) {
-    return;
-  }
-
-  if (observers > 0 || fetchActive) {
-    gcWhileActive = true;
-  }
-
-  gcArmed = false;
-  dropQuery();
-};
-
-export const recvGcFire = () => {
-  if (!recvGcArmed) {
-    return;
-  }
-
-  recvGcArmed = false;
-  inReceived = false;
-  recvAt = 0;
-  recvInvalidated = false;
-};
-
-export const fetchQueryStart = () => {
-  if (cqWaiting) {
-    return;
-  }
-
-  build();
-
-  if (settledKind === "data" && (settledRemoved || (!settledInvalidated && now - settledAt < 1))) {
-    if (!inQueries || settledKind !== "data") {
-      resolvedWithoutData = true;
+  if (observed) {
+    if (settled === "data") {
+      settle("data");
+      removed = true;
+      expectedStale = false;
     }
 
     return;
   }
 
-  cqWaiting = true;
-  cqGen = generation;
-  cqSameQuery = true;
-  cqSettledChanged = false;
-  cqFetchDone = false;
+  drop();
+  expectedAt = "none";
+  expectedStale = false;
 
-  if (!fetchActive) {
-    doStartFetch();
+  if (caller === "ended") {
+    expectedResult = "abort";
   }
 };
 
-export const fetchQueryResume = () => {
-  if (!cqWaiting || !cqFetchDone) {
+export const clear = () => {
+  endFetch("abort");
+  received = false;
+  gcTimer = false;
+  callerCleared = caller !== "idle";
+  expectedAt = "none";
+  expectedStale = false;
+
+  if (caller === "ended") {
+    expectedResult = "abort";
+  }
+
+  if (observed) {
+    settle("empty");
+  } else {
+    drop();
+  }
+};
+
+export const hydrate = (at: Clock) => {
+  if (at > now) {
     return;
   }
 
-  cqWaiting = false;
-  cqFetchDone = false;
-
-  if (cqGen !== generation) {
-    return;
+  if (expectedAt === "none" || expectedAt <= at) {
+    expectData(at);
   }
 
-  if (!inQueries || !cqSameQuery || !cqSettledChanged || settledKind === "empty") {
-    return;
+  if (settled !== "absent") {
+    if (settled !== "data" || updatedAt <= at) {
+      write(at);
+    }
+  } else if (!received || receivedAt <= at) {
+    received = true;
+    receivedAt = at;
+    receivedInvalidated = false;
+  }
+};
+
+// A timer does not run between a promise that settles and its `await`.
+export const collect = () => {
+  if (gcTimer && caller !== "ended") {
+    drop();
+    expectedAt = "none";
+    expectedStale = false;
+  }
+};
+
+export const collectReceived = () => {
+  if (received) {
+    received = false;
+    expectedAt = "none";
+    expectedStale = false;
+  }
+};
+
+export const holdsAnEntryOnce = () => {
+  return !(received && settled !== "absent");
+};
+
+export const collectsOnlyIdleEntries = () => {
+  return gcTimer === (settled !== "absent" && !observed && !fetching);
+};
+
+export const keepsTheLatestData = () => {
+  if (received) {
+    return receivedAt === expectedAt;
   }
 
-  if (!settledHasError && settledKind !== "data") {
-    resolvedWithoutData = true;
-  }
+  return settled === "data" ? updatedAt === expectedAt : expectedAt === "none";
 };
 
-export const noKeyOverlap = () => {
-  return !(inQueries && inReceived);
+export const staysInvalidatedUntilNewData = () => {
+  return (received ? receivedInvalidated : invalidated) === expectedStale;
 };
 
-export const noGcWhileActive = () => {
-  return !gcWhileActive && !(gcArmed && (observers > 0 || fetchActive));
+export const endsAFetchOnlyWhenAsked = () => {
+  return fetching === expectedFetch;
 };
 
-export const noDataLossWhileObserved = () => {
-  return !dataLossWhileObserved;
+export const doesNotFetchRemovedData = () => {
+  return !(removed && fetching);
 };
 
-export const clearIsolation = () => {
-  return !clearLeak;
-};
-
-export const noFetchWhileRemoved = () => {
-  return !fetchWhileRemoved;
-};
-
-export const fetchQueryResolvesWithData = () => {
-  return !resolvedWithoutData;
-};
-
-export const dehydrateExcludesRemoved = () => {
-  return !dehydrateIncludedRemoved;
-};
-
-export const newerHydrateNotOverwrittenByEarlierFetch = () => {
-  return !hydrateOverwrittenByEarlierFetch;
+export const givesTheCallerItsResult = () => {
+  return !gaveWrongResult;
 };

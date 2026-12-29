@@ -173,8 +173,8 @@ export const descriptions = {
   },
   queryContext: {
     signal: {
-      en: "Aborts when `invalidate`, `set`, `remove`, or `clear` ends the fetch",
-      ja: "`invalidate`、`set`、`remove`、`clear` が取得を終わらせると abort する",
+      en: "Aborts when `invalidate`, `set`, `remove`, or `clear` ends the fetch. While the next page of an infinite query loads, it also aborts when newer data from `injectQueryData` arrives",
+      ja: "`invalidate`、`set`、`remove`、`clear` が取得を終わらせると abort する。無限クエリの次のページを取得している間は、キャッシュより新しいデータが `injectQueryData` から届いたときも abort する",
     },
     client: {
       en: "The client. After a `clear()`, its `set` writes nothing",

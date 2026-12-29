@@ -23,15 +23,6 @@ export interface InjectQueryDataOptions {
   readonly nonce?: string;
 }
 
-const PHASE_SHELL = 0;
-const PHASE_IN_FLUSH = 1;
-
-// React writes each flush as chunks in one macrotask, so a macrotask with no chunk ends a flush.
-type ApplicationPhase =
-  | { readonly kind_: typeof PHASE_SHELL; readonly chunks_: Uint8Array[] }
-  | { readonly kind_: typeof PHASE_IN_FLUSH }
-  | undefined;
-
 // `<` in the data could close the script element.
 function htmlEscapeJsonString(json: string): string {
   return json.replaceAll("<", "\\u003c");
@@ -87,7 +78,7 @@ export function injectQueryData(
       ? ""
       : ` nonce="${nonce.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`;
 
-  let applicationPhase: ApplicationPhase = { kind_: PHASE_SHELL, chunks_: [] };
+  let shell: Uint8Array[] | undefined = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function takeScript(): Uint8Array | undefined {
@@ -112,8 +103,9 @@ export function injectQueryData(
 
   function emitShell(
     controller: TransformStreamDefaultController<Uint8Array>,
-    chunks: Uint8Array[]
+    chunks: readonly Uint8Array[]
   ) {
+    shell = undefined;
     const bytes = concat(chunks);
     const at = html.headCloseOffset_() ?? html.firstSafeOffset_();
 
@@ -127,30 +119,7 @@ export function injectQueryData(
   // TypeScript's Transformer lacks `cancel`.
   const transformer: Transformer<Uint8Array, Uint8Array> & { readonly cancel: () => void } = {
     transform(chunk, controller) {
-      clearTimeout(timer);
-
-      if (applicationPhase?.kind_ === PHASE_SHELL) {
-        const { chunks_ } = applicationPhase;
-        chunks_.push(chunk);
-        html.read_(chunk, 0);
-
-        timer = setTimeout(() => {
-          try {
-            emitShell(controller, chunks_);
-          } catch (error) {
-            controller.error(error);
-          }
-
-          applicationPhase = undefined;
-        }, 0);
-
-        return;
-      }
-
-      if (applicationPhase?.kind_ === PHASE_IN_FLUSH) {
-        html.read_(chunk, 0);
-        controller.enqueue(chunk);
-      } else {
+      if (shell === undefined) {
         const at = html.toSafePoint_(chunk);
 
         if (at === undefined) {
@@ -158,19 +127,30 @@ export function injectQueryData(
         } else {
           html.read_(chunk, at);
           enqueueAround(controller, chunk, at, takeScript());
-          applicationPhase = { kind_: PHASE_IN_FLUSH };
         }
+
+        return;
       }
 
+      const chunks = shell;
+      chunks.push(chunk);
+      html.read_(chunk, 0);
+      clearTimeout(timer);
+
+      // React writes the shell as chunks in one macrotask.
       timer = setTimeout(() => {
-        applicationPhase = undefined;
+        try {
+          emitShell(controller, chunks);
+        } catch (error) {
+          controller.error(error);
+        }
       }, 0);
     },
     flush(controller) {
       clearTimeout(timer);
 
-      if (applicationPhase?.kind_ === PHASE_SHELL) {
-        emitShell(controller, applicationPhase.chunks_);
+      if (shell !== undefined) {
+        emitShell(controller, shell);
       }
     },
     cancel() {

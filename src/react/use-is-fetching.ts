@@ -53,13 +53,13 @@ export function useIsFetching(scope?: QueryScope): boolean {
   // React keeps a state set during a render only when no held update waits in the same hook, so the
   // scope change has a state of its own.
   const [prev, setPrev] = useState(() => {
-    return scopedOf(client, scopeKey, isFetching(client, scope));
+    return scopedOf(client, scopeKey, isClient && isFetching(client, scope));
   });
 
   const scoped =
     prev.client_ === client && prev.scopeKey_ === scopeKey
       ? prev
-      : scopedOf(client, scopeKey, isFetching(client, scope));
+      : scopedOf(client, scopeKey, isClient && isFetching(client, scope));
 
   if (scoped !== prev) {
     setPrev(scoped);
@@ -67,10 +67,9 @@ export function useIsFetching(scope?: QueryScope): boolean {
 
   const { idle_, active_ } = scoped;
 
-  const [delivered, setDelivered] = useState(scoped.fetching_ ? active_ : idle_);
+  const [delivered, setDelivered] = useState<symbol>();
 
-  const current = delivered === active_ || (delivered !== idle_ && scoped.fetching_);
-  const rendered = isClient && current;
+  const rendered = delivered === active_ || (delivered !== idle_ && scoped.fetching_);
 
   const renderedClears = clears_();
 
