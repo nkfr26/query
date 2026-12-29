@@ -77,6 +77,10 @@ html {
   }
 }
 
+figure.shiki > .fd-scroll-container {
+  max-height: 650px;
+}
+
 .prose td :not(pre) > code,
 .prose td > code {
   padding-block: 1px;

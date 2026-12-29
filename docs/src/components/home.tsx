@@ -42,7 +42,7 @@ function InstallCommand({ copyLabel }: { copyLabel: string }) {
   });
 
   return (
-    <div className="bg-fd-card flex items-center gap-2 rounded-md border ps-4 pe-1">
+    <div className="bg-fd-card flex h-9 items-center gap-2 rounded-md border ps-4 pe-1">
       <code className="whitespace-nowrap">{installCommand}</code>
       <button
         type="button"
@@ -71,7 +71,7 @@ export function Home({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
               @nkfr26/query
             </h1>
             <p className="text-lg/relaxed font-semibold md:text-2xl/relaxed">{tagline}</p>
-            <div className="flex flex-wrap gap-4 text-sm">
+            <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
               <Link
                 href={toPath(locale, "/getting-started")}
                 className="bg-fd-foreground text-fd-background rounded-md px-4 py-2 font-semibold transition-opacity hover:opacity-85"
@@ -80,14 +80,14 @@ export function Home({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
               </Link>
               <InstallCommand copyLabel={copy} />
             </div>
-            <p className="text-fd-muted-foreground text-sm">{status}</p>
+            <p className="text-fd-muted-foreground text-xs/relaxed">{status}</p>
           </div>
           <Logo className="size-48 justify-self-center max-lg:hidden" />
         </div>
         <Demo lines={lines} locale={locale} />
         <p
           lang="en"
-          className="text-fd-muted-foreground [&_a]:hover:text-fd-foreground mt-3 text-xs/relaxed [&_a]:underline [&_a]:underline-offset-3"
+          className="text-fd-muted-foreground [&_a]:hover:text-fd-foreground mt-2 text-xs/relaxed [&_a]:underline [&_a]:underline-offset-3"
         >
           Adapted from &quot;
           <Link href="https://react.dev/reference/react/useOptimistic#optimistic-delete-with-error-recovery">
