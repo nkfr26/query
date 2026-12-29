@@ -14,7 +14,8 @@ title: Coming from TanStack Query
 | `initialData` | `client.set` in the `fn` of the list |
 | `placeholderData` | `useDeferredValue`, or `client.get` in the fallback |
 | `refetch`, `refetchQueries`, `resetQueries`, `invalidateQueries` | `client.invalidate` |
-| `fetchQuery` | `client.query(entry)` |
+| `query`, `fetchQuery` | `client.query(entry)` |
+| `infiniteQuery`, `fetchInfiniteQuery` | Wrap the definition in `infinite`, and call `client.query(entry)` |
 | `prefetchQuery` | `client.query(entry).catch(noop)` |
 | `usePrefetchQuery` | `client.query(entry)` in a loader |
 | `ensureQueryData` | `client.query({ ...entry, staleTime: Infinity })` |
@@ -29,8 +30,7 @@ title: Coming from TanStack Query
 | `mutateAsync` | `mutate` |
 | `isPending`, `data`, `error`, `reset` of a mutation | `useTransition`, `useActionState` |
 | `onSuccess` with `invalidateQueries` | The default. Narrow it with `invalidates` |
-| `onMutate` with a rollback in `onError` | `optimistic` |
-| `cancelQueries` before an optimistic update | Not needed with `optimistic` |
+| `cancelQueries` in `onMutate`, and a rollback in `onError` | `optimistic` |
 | `useMutationState` for optimistic values | `data` of `useQuery`. It includes them |
 | `retry` | Retries of the HTTP client |
 | `scope`, which runs mutations in order | `pLimit(1)` around `fn` |
@@ -39,7 +39,7 @@ These are not supported yet:
 
 - Queries that show data as it streams (`streamedQuery`)
 - Pausing while offline (`networkMode`) and saving the cache (`persistQueryClient`)
-- Infinite lists that load in both directions (`fetchPreviousPage`) or drop pages (`maxPages`)
+- Loading an infinite query in both directions (`fetchPreviousPage`) and setting its number of pages (`pages`, `maxPages`)
 - Turning off structural sharing (`structuralSharing: false`) and changing how keys are compared (`queryKeyHashFn`)
 - Developer tools that show the cache (`ReactQueryDevtools`)
 

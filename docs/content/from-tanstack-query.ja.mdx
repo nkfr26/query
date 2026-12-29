@@ -14,7 +14,8 @@ title: TanStack Query からの移行
 | `initialData` | 一覧の `fn` で呼ぶ `client.set` |
 | `placeholderData` | `useDeferredValue`、または fallback で呼ぶ `client.get` |
 | `refetch`、`refetchQueries`、`resetQueries`、`invalidateQueries` | `client.invalidate` |
-| `fetchQuery` | `client.query(entry)` |
+| `query`、`fetchQuery` | `client.query(entry)` |
+| `infiniteQuery`、`fetchInfiniteQuery` | 定義を `infinite` で包み、`client.query(entry)` を呼ぶ |
 | `prefetchQuery` | `client.query(entry).catch(noop)` |
 | `usePrefetchQuery` | loader で呼ぶ `client.query(entry)` |
 | `ensureQueryData` | `client.query({ ...entry, staleTime: Infinity })` |
@@ -29,8 +30,7 @@ title: TanStack Query からの移行
 | `mutateAsync` | `mutate` |
 | ミューテーションの `isPending`、`data`、`error`、`reset` | `useTransition`、`useActionState` |
 | `onSuccess` での `invalidateQueries` | 既定の動作。対象は `invalidates` で絞る |
-| `onMutate` と、`onError` でのロールバック | `optimistic` |
-| 楽観的更新の前に呼ぶ `cancelQueries` | `optimistic` を使えば不要 |
+| `onMutate` での `cancelQueries` と、`onError` でのロールバック | `optimistic` |
 | 楽観的な値を読む `useMutationState` | `useQuery` の `data`。楽観的な値も入る |
 | `retry` | HTTP クライアントの再試行 |
 | ミューテーションを順番に実行する `scope` | `fn` を `pLimit(1)` で包む |
@@ -39,7 +39,7 @@ title: TanStack Query からの移行
 
 - 届いた分からデータを表示するクエリ（`streamedQuery`）
 - オフライン中の一時停止（`networkMode`）と、キャッシュの保存（`persistQueryClient`）
-- 両方向に読み込む無限リスト（`fetchPreviousPage`）と、ページを捨てる無限リスト（`maxPages`）
+- 無限クエリの両方向の読み込み（`fetchPreviousPage`）と、ページ数の指定（`pages`、`maxPages`）
 - 構造共有の停止（`structuralSharing: false`）と、キーの比べ方の変更（`queryKeyHashFn`）
 - キャッシュの中身を見る開発者ツール（`ReactQueryDevtools`）
 
