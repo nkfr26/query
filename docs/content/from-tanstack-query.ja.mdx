@@ -38,9 +38,9 @@ title: TanStack Query からの移行
 次の機能にはまだ対応していません。
 
 - 届いた分からデータを表示するクエリ（`streamedQuery`）
-- オフライン中の一時停止（`networkMode`）と、キャッシュの保存（`persistQueryClient`）
-- 無限クエリの両方向の読み込み（`fetchPreviousPage`）と、ページ数の指定（`pages`、`maxPages`）
-- 構造共有の停止（`structuralSharing: false`）と、キーの比べ方の変更（`queryKeyHashFn`）
+- オフライン中の一時停止（`networkMode`）、キャッシュの保存（`persistQueryClient`）
+- 無限クエリの両方向の読み込み（`fetchPreviousPage`）、ページ数の指定（`pages`、`maxPages`）
+- 構造共有の停止（`structuralSharing: false`）、キーの比べ方の変更（`queryKeyHashFn`）
 - キャッシュの中身を見る開発者ツール（`ReactQueryDevtools`）
 
 ## 動作の違い [#what-works-differently]
@@ -49,4 +49,4 @@ title: TanStack Query からの移行
 - ミューテーションが成功すると、既定ですべてのエントリを invalidate します
 - TanStack Query は失敗した取得を既定で3回再試行しますが、このライブラリは再試行しません
 - `fn` は1つ目の引数で `input` を、2つ目の引数で context を受け取ります
-- `getNextPageParam` は `({ lastPage }) => lastPage.nextCursor` のように、オブジェクトを1つ受け取ります
+- `getNextPageParam` は `{ lastPage }` のようなオブジェクトを1つ受け取ります

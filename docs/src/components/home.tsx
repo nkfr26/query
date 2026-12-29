@@ -27,10 +27,15 @@ const texts = {
     status: "This library is experimental. Its API may change in future releases.",
   },
   ja: {
-    tagline: <>{asyncReact} のためのデータ取得ライブラリ</>,
+    tagline: (
+      <>
+        {asyncReact} のための<span className="inline-block">データ取得ライブラリ</span>
+      </>
+    ),
     start: "はじめに",
     copy: "コピー",
-    status: "このライブラリはまだ実験的なものです。今後のリリースで API が変わることがあります。",
+    status:
+      "このライブラリはまだ実験的なものです。今後のリリースで API\u{A0}が変わることがあります。",
   },
 } satisfies Record<Locale, Record<"start" | "copy" | "status", string> & { tagline: ReactNode }>;
 
