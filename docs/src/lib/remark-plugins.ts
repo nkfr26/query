@@ -1,6 +1,8 @@
 import { embedSource, replaceSource } from "fumadocs-core/mdx-plugins/stringifier";
 import { createGenerator } from "fumadocs-typescript";
 import type { Nodes, Root, RootContent } from "mdast";
+import oxfmt from "ultracite/oxfmt";
+import { format } from "vite-plus/fmt";
 
 import { calls, descriptions } from "../api/descriptions.ts";
 import type { CallText, Text } from "../api/descriptions.ts";
@@ -24,15 +26,37 @@ const NAMES = [...CALLS.keys(), ...TABLES.keys()];
 
 const generator = createGenerator();
 
+async function toReaderImports(source: string): Promise<string> {
+  const code = source
+    .replaceAll("../../src/index.ts", "@nkfr26/query")
+    .replaceAll("../../examples/todos/", "./");
+
+  if (code === source) {
+    return source;
+  }
+
+  const result = await format("example.tsx", code, {
+    ...oxfmt,
+    printWidth: 100,
+    objectWrap: "collapse",
+  });
+
+  if (result.errors.length > 0) {
+    throw new Error(`cannot format the example: ${JSON.stringify(result.errors)}\n${code}`);
+  }
+
+  return result.code.trimEnd();
+}
+
 function remarkImportPaths() {
-  return (tree: Root) => {
-    for (const node of tree.children) {
-      if (node.type === "code") {
-        node.value = node.value
-          .replaceAll("../../src/index.ts", "@nkfr26/query")
-          .replaceAll("../../examples/todos/", "./");
-      }
-    }
+  return async (tree: Root) => {
+    await Promise.all(
+      tree.children.map(async (node) => {
+        if (node.type === "code") {
+          node.value = await toReaderImports(node.value);
+        }
+      })
+    );
   };
 }
 
