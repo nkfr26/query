@@ -97,6 +97,7 @@ export interface QueryClientInternals {
     classify: (entry: QueryEntry) => InvalidateAction
   ) => ReadonlyMap<string, Promise<unknown>>;
   readonly clears_: () => number;
+  readonly dataUpdateCount_: () => number;
   readonly queries_: ReadonlyMap<string, Query<unknown, unknown>>;
   readonly receiveData_: (
     query: Query<unknown, unknown>,
@@ -175,6 +176,7 @@ export function createQueryClient(
 
   let lifetime = new AbortController();
   let generation = 0;
+  let dataUpdateCount = 0;
 
   const notifyData = createNotifier((query: Query<unknown, unknown>, urgent) => {
     const snapshot = getSnapshot(query);
@@ -281,7 +283,15 @@ export function createQueryClient(
     const previous = settled_.kind_ === SETTLED_DATA ? settled_.data_ : undefined;
     const next = freezeInDevelopment(replaceEqualDeep(previous, data));
 
-    query.settled_ = { kind_: SETTLED_DATA, data_: next, dataUpdatedAt_: Date.now(), ...options };
+    dataUpdateCount += 1;
+
+    query.settled_ = {
+      kind_: SETTLED_DATA,
+      data_: next,
+      dataUpdatedAt_: Date.now(),
+      dataUpdateCount_: dataUpdateCount,
+      ...options,
+    };
 
     notifyData(query);
     scheduleGc(query);
@@ -524,6 +534,7 @@ export function createQueryClient(
         kind_: SETTLED_DATA,
         data_: settled_.data_,
         dataUpdatedAt_: settled_.dataUpdatedAt_,
+        dataUpdateCount_: settled_.dataUpdateCount_,
         dataStatus_: DATA_REMOVED,
       };
     }
@@ -592,6 +603,9 @@ export function createQueryClient(
       invalidate_: invalidateQueries,
       clears_: () => {
         return generation;
+      },
+      dataUpdateCount_: () => {
+        return dataUpdateCount;
       },
       queries_: queries,
       receiveData_: (query, data, options) => {

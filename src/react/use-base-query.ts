@@ -104,8 +104,16 @@ function predicted(
   held: readonly Prediction[],
   generation: number
 ): Predicted {
-  const received = layers.filter((layer) => {
-    return layer.queryHash_ === queryHash_ && layer.call_.clears_ === generation;
+  const { data_, dataUpdateCount_ = 0 } = snapshot_.settled_;
+
+  // React can show newer data while the revert of a prediction still waits for a queued
+  // useActionState call, so a prediction applies only to data from before its call ended.
+  const received = layers.filter(({ queryHash_: key, call_ }) => {
+    const { clears_, dataUpdateCountAtEnd_ = Infinity } = call_;
+
+    return (
+      key === queryHash_ && clears_ === generation && dataUpdateCount_ <= dataUpdateCountAtEnd_
+    );
   });
 
   const arriving = held.filter(({ call_ }) => {
@@ -114,7 +122,7 @@ function predicted(
     });
   });
 
-  return predict([...received, ...arriving], snapshot_.settled_.data_, entry_[ENTRY].input_);
+  return predict([...received, ...arriving], data_, entry_[ENTRY].input_);
 }
 
 function keyOf(entry: QueryEntry): string {

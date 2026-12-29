@@ -181,7 +181,8 @@ export const finishRefetches = (id: Id) => {
 };
 
 // React commits the revert of the predictions together with the updates queued in transitions, and
-// only once every Action has ended.
+// only once every Action has ended. A call that waited in the queue of useActionState can show newer
+// data before that revert.
 export const commitEndedActions = () => {
   if (mutations.some(isActive)) {
     return;

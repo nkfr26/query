@@ -20,7 +20,8 @@ startTransition(async () => {
 
 What does a component show while mutations with `optimistic` run? Its confirmed data with the
 updaters it received applied, in the order the mutations started, until every Action has ended;
-then the server's data, without any updater.
+then the server's data, without any updater. With `useActionState`, a call that waited in the queue
+starts only once the one before it has ended, so the server's data may show from then on.
 
 Three parts decide each result. The mutations: each holds its updaters from its start until its
 `fn` fails, or until the refetches of the entries its `set` points to end; until then a component
@@ -28,7 +29,8 @@ that starts to show one of those entries receives them. The components: a compon
 updaters it received, and the data it showed when the Action started, until every Action ends; a
 component that waits in its fallback for data when a mutation starts receives its updaters when it
 shows again. The cache: the server's values arrive through refetches and `updates`, never through
-an updater.
+an updater. A queued call splits the Actions when it starts while no other one runs: React may show
+the results of the Actions before it at once, or as late as when every Action has ended.
 
 The laws:
 
@@ -36,7 +38,10 @@ The laws:
   when the Action started, or when it first committed during it, with the updaters it received
   applied in the order their mutations started, skipping an updater that throws, and as `confirmed`
   that data without them; a component that mounts while an Action runs applies a prediction only to
-  data from before that mutation's refetch.
+  data from before that mutation's refetch. Once a call queued by `useActionState` starts while
+  no other Action runs, a component may instead show the data from that moment, and may leave out the
+  updaters of the mutations that had ended; it never applies an updater to data from after its
+  mutation ended.
 - Settled. For every history, once no Action runs, a component shows as `data` and `confirmed` the
   data in the cache, with no updater.
 - Refetches. For every successful mutation, each entry its `set` points to, except those `updates`
@@ -48,38 +53,44 @@ The laws:
   renders it, and an `optimistic` that throws is reported once, when the mutation is called.
 - Renders. For every history, a component commits a new render only when `data` or `confirmed`
   changes by `Object.is`, when it shows again after its fallback, when it receives an updater that
-  leaves its data as it was, when every Action ends after such an updater or a change of its data,
-  or when it renders for a reason of its own.
+  leaves its data as it was, when every Action ends, or a queued call splits them, or such a call
+  ends or another component unmounts after that, after such an updater or a change of its data, or
+  when it renders for a reason of its own.
 
 How the oracle knows: the model steps the cache, the mutations, the components, and the Action
 through each action, and predicts what each component shows, how many times `fn` was asked for each
 entry, how each mutation's promise settled, how many errors were reported, and which components may
-commit once with the objects they showed. The driver renders two components and a caller under one
-`QueryProvider`, calls the real `useMutation`'s `mutate` with `optimistic`, answers each `fn` of the
-queries and mutations as the history decides, records every commit, and gives a code to each
-object a component commits. A history can mount a component in the microtask that writes a fetch's
-data, and can make one refetch of a mutation write or remove the entry of another.
+commit once with the objects they showed. After a split it predicts every view the component may
+show, because React documents only that an Action's updates show once it ended. The driver renders
+two components and a caller under one `QueryProvider`, calls the real `useMutation`'s `mutate` with
+`optimistic`, answers each `fn` of the queries and mutations as the history decides, records every
+commit, and gives a code to each object a component commits. A history can mount a component in the
+microtask that writes a fetch's data, and can make one refetch of a mutation write or remove the
+entry of another.
 
 Limits: time does not pass; components read `data` and `confirmed`; one definition of queries with
 two entries; four definitions of mutations that differ in `invalidates` and `awaits`, called with
 `mutate` inside or outside a transition, or the first through `action` and `useActionState`; no
 mutation is called after one escalated, and none is queued behind one that escalates; no render
-throws to an Error Boundary but the caller's (a fetch without data never fails); a component
-cleared during an Action does not restart a fetch removed by `updates` while it stays in its
-fallback (whether React renders it again depends on how the Action started, also after the Action
-ends); for the same reason, an entry that `clear()` empties again during an Action, while a
-component in its fallback waits for it, is not fetched again, written, or answered, and the
-component is not unmounted, before the Action ends; after `clear()` while an Action runs, or once it
-shows again during one, a component that showed its entry is not checked until the Action ends (with
-a prediction it keeps its fallback until then, unless React renders it outside a transition; whether
-React renders it again before then depends on how the Action started, so the fetches of its entries
-are not checked either), and
-reports are not checked after any `clear()`; after a mutation escalates while an Action runs, only
-the mutations' promises right after it and the caller once every mutation has settled are checked
-(React recovers from the caller's throw by rendering every pending update at once: a component with
-updates in the Action may show its fallback, and the root may hold every render until the Action
-ends, also one that mounts or unmounts a component; which entries the client observes, and so which
-it refetches and which refetches a mutation waits for, follows the renders React commits).
+throws to an Error Boundary but the caller's (a fetch without data never fails); a component cleared
+during an Action does not restart a fetch removed by `updates` while it stays in its fallback
+(whether React renders it again depends on how the Action started, also after the Action ends); for
+the same reason, an entry that `clear()` empties again during an Action, while a component in its
+fallback waits for it, is not fetched again, written, or answered, and the component is not
+unmounted, before the Action ends; after a queued call splits the Actions, no component in its
+fallback needs a new fetch before or as they end (React decides when it renders again); in
+StrictMode, no component that waits in its fallback during an Action shows an entry whose refetch
+failed before the Action ends; after `clear()` while an Action runs, or once it shows again during
+one, a component that showed its entry is not checked until the Action ends (with a prediction it
+keeps its fallback until then, unless React renders it outside a transition; whether React renders
+it again before then depends on how the Action started, so the fetches of its entries are not
+checked either), and reports are not checked after any `clear()`; after a mutation escalates while
+an Action runs, only the mutations' promises right after it and the caller once every mutation has
+settled are checked (React recovers from the caller's throw by rendering every pending update at
+once: a component with updates in the Action may show its fallback, and the root may hold every
+render until the Action ends, also one that mounts or unmounts a component; which entries the client
+observes, and so which it refetches and which refetches a mutation waits for, follows the renders
+React commits).
 */
 
 import { differs, oracleProperty, pass, violation } from "@tanstack/oracles";
@@ -290,9 +301,61 @@ const refetchedMount: fc.Arbitrary<readonly Action[]> = fc
     ];
   });
 
+const settleOldest: fc.Arbitrary<Action> = fc.record({
+  kind: fc.constant("settle" as const),
+  which: fc.constant("oldest" as const),
+  result: fc.constantFrom("success" as const, "failure" as const),
+});
+
+const queuedActions: fc.Arbitrary<readonly Action[]> = fc
+  .record({
+    before: fc.array(action, { maxLength: 3 }),
+    calls: fc.array(mutate, { minLength: 2, maxLength: 3 }),
+    first: settleOldest,
+    later: mutate,
+    between: fc.array(action, { maxLength: 2 }),
+    second: settleOldest,
+    after: fc.array(action, { maxLength: 6 }),
+  })
+  .map(({ before, calls, first, later, between, second, after }) => {
+    return [
+      ...before,
+      ...calls.map((call): Action => {
+        return { ...call, via: "action" };
+      }),
+      first,
+      later,
+      ...between,
+      second,
+      ...after,
+    ];
+  });
+
+const failedRefetchInFallback: fc.Arbitrary<readonly Action[]> = fc
+  .record({
+    before: fc.array(action, { maxLength: 2 }),
+    id: input,
+    between: fc.array(action, { maxLength: 1 }),
+    after: fc.array(action, { maxLength: 6 }),
+  })
+  .map(({ before, id, between, after }) => {
+    return [
+      ...before,
+      { kind: "clear" },
+      { kind: "answer", input: id, result: "data" },
+      { kind: "invalidate", input: id },
+      { kind: "answer", input: id, result: "failure" },
+      ...between,
+      { kind: "answer", input: id === 1 ? 2 : 1, result: "data" },
+      ...after,
+    ];
+  });
+
 const actions: fc.Arbitrary<readonly Action[]> = fc.oneof(
   { weight: 4, arbitrary: fc.array(action, { maxLength: 20 }) },
-  { weight: 1, arbitrary: refetchedMount }
+  { weight: 1, arbitrary: refetchedMount },
+  { weight: 1, arbitrary: queuedActions },
+  { weight: 1, arbitrary: failedRefetchInFallback }
 );
 
 const slotConfig = (
@@ -333,6 +396,7 @@ type Outcome = "pending" | "success" | "failure" | "rejected";
 interface Step {
   // undefined when nothing is owed (see the limits).
   readonly views: readonly (View | undefined)[];
+  readonly viewsAfterSplits: readonly (readonly (readonly ResultView[])[])[];
   // The caller after an escalation, once no Action holds its Error Boundary back; undefined while
   // one does.
   readonly caller: string | undefined;
@@ -382,6 +446,7 @@ interface CacheEntry {
 interface MutationModel {
   readonly index: number;
   readonly step: MutateStep;
+  startOrder: number;
   clears: number;
   phase: "queued" | "fn" | "awaiting" | "done";
   outcome: Outcome;
@@ -392,6 +457,11 @@ interface MutationModel {
   // An Action runs for it: its caller's transition, or a component's that received it.
   opened: boolean;
   reported: boolean;
+}
+
+interface Split {
+  readonly base: readonly Item[];
+  readonly ended: ReadonlySet<number>;
 }
 
 interface SlotModel {
@@ -407,6 +477,7 @@ interface SlotModel {
   base: readonly Item[] | undefined;
   // The mutations whose updaters it received, per entry, in the order they arrived.
   received: Map<Input, number[]>;
+  splits: readonly Split[];
   unknown: boolean;
   clearedInAction: boolean;
   subscribedInOldOrder: boolean;
@@ -442,6 +513,9 @@ function model(history: History): Expected {
   // what the client observes follows it, so the model records no step after that one.
   let recovered = false;
   let escalated = false;
+  let split = false;
+  let starts = 0;
+  let queuedStart: MutationModel | undefined;
 
   const server = new Map<Input, number>([
     [1, 10],
@@ -466,6 +540,7 @@ function model(history: History): Expected {
       waitingFor: [],
       base: undefined,
       received: new Map(),
+      splits: [],
       unknown: false,
       clearedInAction: false,
       subscribedInOldOrder: false,
@@ -522,6 +597,17 @@ function model(history: History): Expected {
 
   let stillShown = new Map<SlotModel, Item[]>();
 
+  const isInvalidatedAtRest = (id: Input): boolean => {
+    const entry = cache.get(id);
+
+    return (
+      entry !== undefined &&
+      entry.fetch === undefined &&
+      !(entry.settled.kind === "data" && entry.settled.removed === true) &&
+      (entry.mark || (entry.settled.kind === "data" && entry.settled.invalidated === true))
+    );
+  };
+
   // The Action starts: each shown component keeps what it shows now.
   const openWindow = () => {
     for (const slot of slots) {
@@ -541,15 +627,69 @@ function model(history: History): Expected {
         catchUp.push(slot.index);
       }
 
+      // It may show again only now, and then StrictMode runs its effects once more.
+      leftOut ||=
+        history.strict && slot.mounted && slot.unknown && slot.inputs.some(isInvalidatedAtRest);
+
+      // Once a queued action split the Actions, React may render it again as they end.
+      leftOut ||= split && slot.mounted && slot.phase === "hidden" && needsFetch(slot);
+
       slot.base = undefined;
       slot.received = new Map();
+      slot.splits = [];
       slot.unknown = false;
       slot.catchUpAtActionEnd = false;
     }
 
+    split = false;
+
     for (const entry of cache.values()) {
       entry.undecided = false;
     }
+  };
+
+  const catchUpAfterSplit = () => {
+    for (const slot of slots) {
+      if (slot.splits.length > 0 && slot.catchUpAtActionEnd) {
+        catchUp.push(slot.index);
+      }
+    }
+  };
+
+  const splitActions = (next: MutationModel) => {
+    const alone = mutations.every((other) => {
+      return other === next || !other.opened || other.phase === "done" || other.phase === "queued";
+    });
+
+    if (!alone) {
+      return;
+    }
+
+    reach.add("a queued action starts while no other Action runs");
+    split = true;
+    queuedStart = undefined;
+
+    const ended = new Set(
+      mutations.flatMap(({ index, phase }) => {
+        return phase === "done" ? [index] : [];
+      })
+    );
+
+    for (const slot of slots) {
+      if (slot.mounted && slot.phase === "shown") {
+        slot.splits = [...slot.splits, { base: latestOf(slot), ended }];
+      }
+    }
+
+    catchUpAfterSplit();
+  };
+
+  const splitAtStepEnd = () => {
+    if (queuedStart?.phase === "fn") {
+      splitActions(queuedStart);
+    }
+
+    queuedStart = undefined;
   };
 
   const touch = (id: Input, data: Item) => {
@@ -623,6 +763,8 @@ function model(history: History): Expected {
   const start = (mutation: MutationModel) => {
     const { step } = mutation;
     mutation.phase = "fn";
+    starts += 1;
+    mutation.startOrder = starts;
     // The client counts clear() calls from when the call runs, not from when it was queued.
     mutation.clears = generation;
     mutation.holding = step.optimistic !== "none" && step.optimistic !== "throwing optimistic";
@@ -670,7 +812,13 @@ function model(history: History): Expected {
 
     if (mutation.step.via === "action" && next !== undefined) {
       reach.add("a queued action starts");
+
+      queuedStart = next;
+      splitActions(next);
       start(next);
+    } else if (mutation.step.via === "action" && split && windowOpen()) {
+      reach.add("a queued action ends while an Action that started after it runs");
+      catchUpAfterSplit();
     }
 
     if (wasOpen && !windowOpen()) {
@@ -775,8 +923,12 @@ function model(history: History): Expected {
   // It receives the updaters the client holds for its entries. The render it commits applied them,
   // so receiving them leaves its data as it was.
   const receiveHeld = (slot: SlotModel, state: string) => {
+    const inStartOrder = mutations.toSorted((a, b) => {
+      return a.startOrder - b.startOrder;
+    });
+
     for (const id of slot.inputs) {
-      for (const mutation of mutations) {
+      for (const mutation of inStartOrder) {
         if (holds(mutation, id) && mutation.clears === generation) {
           reach.add(state);
           receive(slot, mutation, id);
@@ -786,19 +938,11 @@ function model(history: History): Expected {
     }
   };
 
-  const fetchInvalidated = (slot: SlotModel, onMount: boolean) => {
-    // Data written in this history is never a second old, so only invalidated data is stale.
+  const fetchInvalidated = (slot: SlotModel, state?: string) => {
     for (const id of slot.inputs) {
-      const entry = cache.get(id);
-
-      if (
-        entry !== undefined &&
-        entry.fetch === undefined &&
-        !(entry.settled.kind === "data" && entry.settled.removed === true) &&
-        (entry.mark || (entry.settled.kind === "data" && entry.settled.invalidated === true))
-      ) {
-        if (onMount) {
-          reach.add("invalidated data is fetched on mount");
+      if (isInvalidatedAtRest(id)) {
+        if (state !== undefined) {
+          reach.add(state);
         }
 
         startFetch(id);
@@ -814,7 +958,7 @@ function model(history: History): Expected {
     }
 
     receiveHeld(slot, "a component receives updaters as it mounts");
-    fetchInvalidated(slot, true);
+    fetchInvalidated(slot, "invalidated data is fetched on mount");
   };
 
   const catchUpOnReorder = (slot: SlotModel) => {
@@ -837,6 +981,7 @@ function model(history: History): Expected {
         "a useQueries component shows again after it reordered its entries in its fallback"
       );
       catchUpOnReorder(slot);
+      fetchInvalidated(slot);
     }
 
     if (windowOpen() && revealed) {
@@ -850,6 +995,16 @@ function model(history: History): Expected {
       subscribe(slot);
     } else if (revealed) {
       receiveHeld(slot, "a component receives updaters as it shows again");
+
+      // StrictMode runs the effects of a component that shows again once more, as for a mount.
+      if (history.strict && slot.unknown) {
+        leftOut ||= slot.inputs.some(isInvalidatedAtRest);
+      } else if (history.strict) {
+        fetchInvalidated(
+          slot,
+          "in StrictMode, invalidated data is fetched as a component shows again"
+        );
+      }
     }
   };
 
@@ -901,7 +1056,7 @@ function model(history: History): Expected {
   // Whether React renders a component cleared during an Action again depends on how the Action
   // started, also after the Action ends (left out of the histories).
   const renderWaiting = (slot: SlotModel) => {
-    if (slot.clearedInAction && needsFetch(slot)) {
+    if ((slot.clearedInAction || (split && slot.phase === "hidden")) && needsFetch(slot)) {
       leftOut = true;
     } else {
       renderSlot(slot);
@@ -941,7 +1096,7 @@ function model(history: History): Expected {
         break;
       }
 
-      if (ready.unknown && needsFetch(ready)) {
+      if ((ready.unknown || (split && ready.phase === "hidden")) && needsFetch(ready)) {
         leftOut = true;
         break;
       }
@@ -1005,13 +1160,16 @@ function model(history: History): Expected {
       written.add(step.target);
     }
 
-    const targets = mutation.holding ? scopeOf(step) : [];
+    const targets = [...cache.keys()].filter((id) => {
+      return mutation.holding && scopeOf(step).includes(id);
+    });
+
     let scopes: readonly Input[] | undefined;
 
     const definition = step.via === "action" ? 0 : step.definition;
 
     if (definition >= 2) {
-      scopes = step.invalidates === "none" ? [] : [1, 2];
+      scopes = step.invalidates === "none" ? [] : [...cache.keys()];
     }
 
     const waits = definition === 1 || definition === 3 ? [] : undefined;
@@ -1079,6 +1237,28 @@ function model(history: History): Expected {
     }
   };
 
+  const resultsOf = (
+    slot: SlotModel,
+    confirmed: readonly Item[],
+    applies: (mutation: MutationModel) => boolean
+  ): ResultView[] => {
+    return slot.inputs.map((id, index) => {
+      const old = confirmed[index] ?? { id, value: 0 };
+      let data = old;
+
+      for (const mutationIndex of slot.received.get(id) ?? []) {
+        const mutation = mutations[mutationIndex];
+
+        if (mutation !== undefined && mutation.clears === generation && applies(mutation)) {
+          const next = apply(mutation.step, mutation.index, id, data);
+          data = next === "throws" ? data : next;
+        }
+      }
+
+      return { data, confirmed: old };
+    });
+  };
+
   const viewOf = (slot: SlotModel): View | undefined => {
     if (!slot.mounted) {
       return { status: "unmounted" };
@@ -1098,30 +1278,31 @@ function model(history: History): Expected {
 
     const confirmed = open && slot.base !== undefined ? slot.base : latestOf(slot);
 
-    return {
-      status: "shown",
-      results: slot.inputs.map((id, index) => {
-        const old = confirmed[index] ?? { id, value: 0 };
-        let data = old;
+    const results = resultsOf(slot, confirmed, () => {
+      return open;
+    });
 
-        if (open) {
-          for (const mutationIndex of slot.received.get(id) ?? []) {
-            const mutation = mutations[mutationIndex];
+    if (
+      results.some((result) => {
+        return result.data !== result.confirmed;
+      })
+    ) {
+      reach.add("a component shows a prediction");
+    }
 
-            if (mutation !== undefined && mutation.clears === generation) {
-              const next = apply(mutation.step, mutation.index, id, data);
-              data = next === "throws" ? data : next;
-            }
-          }
-        }
+    return { status: "shown", results };
+  };
 
-        if (data !== old) {
-          reach.add("a component shows a prediction");
-        }
+  const viewsAfterSplitsOf = (slot: SlotModel): readonly (readonly ResultView[])[] => {
+    const first = { base: slot.base ?? latestOf(slot), ended: new Set<number>() };
 
-        return { data, confirmed: old };
-      }),
-    };
+    return [first, ...slot.splits].flatMap(({ base: shown }, moment) => {
+      return slot.splits.slice(Math.max(moment - 1, 0)).map(({ ended }) => {
+        return resultsOf(slot, shown, ({ index }) => {
+          return !ended.has(index);
+        });
+      });
+    });
   };
 
   const callerOf = () => {
@@ -1157,6 +1338,7 @@ function model(history: History): Expected {
 
     steps.push({
       views: slots.map(viewOf),
+      viewsAfterSplits: slots.map(viewsAfterSplitsOf),
       asked: [askedOf(1), askedOf(2)],
       outcomes: mutations.map((mutation) => {
         return mutation.phase === "done" ? mutation.outcome : "pending";
@@ -1202,6 +1384,7 @@ function model(history: History): Expected {
     const mutation: MutationModel = {
       index: mutations.length,
       step,
+      startOrder: mutations.length,
       clears: generation,
       phase: "queued",
       outcome: "pending",
@@ -1381,6 +1564,10 @@ function model(history: History): Expected {
       slot.base = slot.base.toReversed();
     }
 
+    slot.splits = slot.splits.map((view) => {
+      return { ...view, base: view.base.toReversed() };
+    });
+
     if (slot.phase === "hidden") {
       slot.subscribedInOldOrder = !slot.subscribedInOldOrder;
       renderWaiting(slot);
@@ -1388,7 +1575,7 @@ function model(history: History): Expected {
       return;
     }
 
-    fetchInvalidated(slot, false);
+    fetchInvalidated(slot);
     catchUpOnReorder(slot);
 
     if (
@@ -1418,9 +1605,13 @@ function model(history: History): Expected {
       slot.waitingFor = [];
       slot.base = undefined;
       slot.received = new Map();
+      slot.splits = [];
       slot.unknown = false;
       slot.clearedInAction = false;
       slot.subscribedInOldOrder = false;
+
+      // A component that waits for an Action holds back the renders of the others until it is gone.
+      catchUpAfterSplit();
     } else {
       slot.mounted = true;
       slot.phase = "pending";
@@ -1522,7 +1713,7 @@ function model(history: History): Expected {
 
     for (const slot of slots) {
       if (slot.mounted && slot.observing) {
-        const again = slot.phase === "hidden" && windowOpen();
+        const again = windowOpen() && (slot.phase === "hidden" || slot.unknown);
         slot.unknown ||= windowOpen();
         slot.clearedInAction ||= windowOpen();
         renderSlot(slot);
@@ -1610,6 +1801,7 @@ function model(history: History): Expected {
       }
     }
 
+    splitAtStepEnd();
     settle();
     record();
   }
@@ -2489,6 +2681,16 @@ function where(index: number): string {
   return index === 0 ? "after the first render" : `after action ${index - 1}`;
 }
 
+function matches(
+  law: string,
+  actual: unknown,
+  allowed: readonly (readonly ResultView[])[] | undefined
+): boolean {
+  return (allowed ?? []).some((results) => {
+    return differs("step", law, actual, results, "") === undefined;
+  });
+}
+
 // While an Action runs through a whole step, every commit of a component shows what it owes.
 function checkCommits(
   law: string,
@@ -2527,7 +2729,10 @@ function checkCommits(
           `a commit of component ${commit.slot} ${where(index)}`
         );
 
-        if (verdict !== undefined) {
+        if (
+          verdict !== undefined &&
+          !matches(law, commit.results, owed.viewsAfterSplits[commit.slot])
+        ) {
           return verdict;
         }
       }
@@ -2610,7 +2815,7 @@ function compareViews(law: string, during: boolean) {
           `component ${slot} ${where(index)}`
         );
 
-        if (verdict !== undefined) {
+        if (verdict !== undefined && !matches(law, seen?.results, owed.viewsAfterSplits[slot])) {
           return verdict;
         }
       }
@@ -2846,6 +3051,9 @@ const STATES = [
   "a component mounts as the refetch of a prediction for it ends",
   "a refetch ends another that the mutation would await",
   "a component in its fallback shows again as another mounts, before its data is delivered",
+  "a queued action starts while no other Action runs",
+  "a queued action ends while an Action that started after it runs",
+  "in StrictMode, invalidated data is fetched as a component shows again",
 ] as const;
 
 const slot = (overrides: Partial<SlotConfig> = {}): SlotConfig => {
@@ -2881,6 +3089,184 @@ const answer = (id: Input, result: "data" | "failure" = "data"): Action => {
 };
 
 const constructed = [
+  {
+    name: "a queued action ends while an Action that started after it runs, with a prediction before both",
+    enters: ["a queued action ends while an Action that started after it runs"],
+    build: (): History => {
+      return {
+        ...base,
+        definitionStaleTime: Infinity,
+        actions: [
+          mutateStep({ via: "action", by: 5, updates: "set" }),
+          mutateStep({ via: "action", optimistic: "none" }),
+          succeed,
+          mutateStep({ target: 2, via: "direct" }),
+          succeed,
+          succeed,
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "a queued action ends while an Action that started after it runs, with an updater that throws before both",
+    enters: ["a queued action ends while an Action that started after it runs"],
+    build: (): History => {
+      return {
+        ...base,
+        definitionStaleTime: Infinity,
+        actions: [
+          mutateStep({ via: "action", optimistic: "throwing updater", updates: "remove" }),
+          mutateStep({ via: "action", optimistic: "none" }),
+          succeed,
+          mutateStep({ target: 2, via: "direct" }),
+          succeed,
+          succeed,
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "the second of three queued actions predicts a value and fails, then the third starts",
+    enters: ["a queued action starts while no other Action runs"],
+    build: (): History => {
+      return {
+        ...base,
+        definitionStaleTime: Infinity,
+        actions: [
+          mutateStep({ via: "action", optimistic: "none" }),
+          mutateStep({ via: "action" }),
+          mutateStep({ via: "action", optimistic: "none" }),
+          { kind: "settle", which: "oldest", result: "failure" },
+          { kind: "settle", which: "oldest", result: "failure" },
+          succeed,
+        ],
+      };
+    },
+  },
+  {
+    name: "the first of three queued actions predicts a value and fails, and the second writes the entry",
+    enters: ["a queued action starts while no other Action runs"],
+    build: (): History => {
+      return {
+        ...base,
+        definitionStaleTime: Infinity,
+        actions: [
+          mutateStep({ via: "action" }),
+          mutateStep({ via: "action", optimistic: "none", updates: "set" }),
+          mutateStep({ via: "action", optimistic: "none" }),
+          { kind: "settle", which: "oldest", result: "failure" },
+          succeed,
+          succeed,
+        ],
+      };
+    },
+  },
+  {
+    name: "the first of three queued actions predicts a value and fails, and a component reads its entry again after the entry was written and removed",
+    enters: ["a queued action starts while no other Action runs"],
+    build: (): History => {
+      const direct = { via: "direct", optimistic: "none", definition: 1 } as const;
+
+      return {
+        ...base,
+        definitionStaleTime: Infinity,
+        slots: [slot({ mounted: false }), slot({ kind: "queries" })],
+        actions: [
+          mutateStep({ via: "action" }),
+          mutateStep({ via: "action", optimistic: "none" }),
+          mutateStep({ via: "action", optimistic: "none" }),
+          { kind: "settle", which: "oldest", result: "failure" },
+          mutateStep({ ...direct, updates: "set" }),
+          { kind: "settle", which: "newest", result: "success" },
+          mutateStep({ ...direct, updates: "remove" }),
+          { kind: "settle", which: "newest", result: "success" },
+          { kind: "reorder", slot: 1 },
+          succeed,
+          succeed,
+        ],
+      };
+    },
+  },
+  {
+    name: "a component unmounts after a queued action ended, while a prediction it received still runs",
+    enters: ["a queued action starts while no other Action runs"],
+    build: (): History => {
+      return {
+        ...base,
+        definitionStaleTime: Infinity,
+        actions: [
+          mutateStep({ via: "action", optimistic: "definition" }),
+          mutateStep({ via: "action", optimistic: "none" }),
+          { kind: "settle", which: "oldest", result: "failure" },
+          mutateStep({ via: "direct" }),
+          succeed,
+          { kind: "toggle", slot: 0 },
+        ],
+      };
+    },
+  },
+  {
+    name: "the second of three queued actions has an updater that throws, and fails, then the third starts",
+    enters: ["a queued action starts while no other Action runs"],
+    build: (): History => {
+      return {
+        ...base,
+        definitionStaleTime: Infinity,
+        actions: [
+          mutateStep({ via: "action", optimistic: "none" }),
+          mutateStep({ via: "action", optimistic: "throwing updater" }),
+          mutateStep({ via: "action", optimistic: "none" }),
+          { kind: "settle", which: "oldest", result: "failure" },
+          { kind: "settle", which: "oldest", result: "failure" },
+          succeed,
+        ],
+      };
+    },
+  },
+  {
+    name: "a mutation invalidates entries in the order they entered the cache, and a refetch removes another",
+    enters: ["a mutation waits for refetches"],
+    build: (): History => {
+      return {
+        ...base,
+        slots: [slot({ mounted: false }), slot({ input: 2 })],
+        actions: [
+          { kind: "clear" },
+          mutateStep({
+            via: "mounting",
+            definition: 2,
+            invalidates: "named",
+            optimistic: "none",
+            otherRefetchWritesTarget: "remove",
+          }),
+          succeed,
+          answer(2),
+          answer(2),
+        ],
+      };
+    },
+  },
+  {
+    name: "in StrictMode, a useQueries component shows again after the refetch of one of its entries failed",
+    enters: ["in StrictMode, invalidated data is fetched as a component shows again"],
+    build: (): History => {
+      return {
+        ...base,
+        strict: true,
+        slots: [slot(), slot({ kind: "queries" })],
+        actions: [
+          { kind: "clear" },
+          answer(1),
+          { kind: "invalidate", input: 1 },
+          answer(1, "failure"),
+          answer(2),
+          answer(1),
+        ],
+      };
+    },
+  },
   {
     name: "a component in its fallback shows again as another mounts, before its data is delivered",
     enters: [
@@ -3597,11 +3983,11 @@ oracleProperty({
   id: "optimistic/predicted",
   law: {
     statement:
-      "For every history, while an Action runs, a component shows as data the data it showed when the Action started, or when it first committed during it, with the updaters it received applied in the order their mutations started, skipping an updater that throws, and as confirmed that data without them; a component that mounts while an Action runs applies a prediction only to data from before that mutation's refetch.",
+      "For every history, while an Action runs, a component shows as data the data it showed when the Action started, or when it first committed during it, with the updaters it received applied in the order their mutations started, skipping an updater that throws, and as confirmed that data without them; a component that mounts while an Action runs applies a prediction only to data from before that mutation's refetch. Once a call queued by useActionState starts while no other Action runs, a component may instead show the data from that moment, and may leave out the updaters of the mutations that had ended; it never applies an updater to data from after its mutation ended.",
     authority:
-      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: useOptimistic holds the predictions inside useQuery, each updater receives the value that earlier mutations predict, and confirmed is the value without them. A component that mounts during the mutation applies them too. Decision by nkfr26 (GitHub nkfr26), 2026-12-29: it applies them only to data from before the mutation's refetch, because the refetched data already holds the change.",
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: useOptimistic holds the predictions inside useQuery, each updater receives the value that earlier mutations predict, and confirmed is the value without them. A component that mounts during the mutation applies them too. Decision by nkfr26 (GitHub nkfr26), 2026-12-29: it applies them only to data from before the mutation's refetch, because the refetched data already holds the change. Decision by nkfr26 (GitHub nkfr26), 2026-12-30: when a call waited in the queue of useActionState, the results of the Actions before it may show from when it starts, at the latest when every Action ends.",
     limits:
-      "Time does not pass; components read data and confirmed; no render throws to an Error Boundary but the caller's (no failed fetch without data while mounted, no mutation after escalation, no queued action behind an escalating mutation); a component cleared during an Action does not restart a fetch removed by updates while in its fallback; an entry that clear() empties again during an Action, while a component in its fallback waits for it, is not fetched again, written, or answered, and the component is not unmounted, before the Action ends; after clear() while an Action runs, affected components are not checked until the Action ends; after a mutation escalates while an Action runs, no component is checked again.",
+      "Time does not pass; components read data and confirmed; no render throws to an Error Boundary but the caller's (no failed fetch without data while mounted, no mutation after escalation, no queued action behind an escalating mutation); a component cleared during an Action does not restart a fetch removed by updates while in its fallback; an entry that clear() empties again during an Action, while a component in its fallback waits for it, is not fetched again, written, or answered, and the component is not unmounted, before the Action ends; after a queued call splits the Actions, no component in its fallback needs a new fetch before or as they end; in StrictMode, no component that waits in its fallback during an Action shows an entry whose refetch failed before the Action ends; after clear() while an Action runs, affected components are not checked until the Action ends; after a mutation escalates while an Action runs, no component is checked again.",
   },
   histories: historiesFor(),
   model,
@@ -3609,6 +3995,50 @@ oracleProperty({
   driver: drive,
   check: compareViews(PREDICTED, true),
   calibrations: [
+    {
+      name: "a running mutation's prediction disappears as the queued action before it ends",
+      law: PREDICTED,
+      history: {
+        constructed:
+          "a queued action ends while an Action that started after it runs, with a prediction before both",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 5, (value) => {
+          return {
+            ...value,
+            views: [
+              ...value.views.slice(0, 1),
+              {
+                status: "shown",
+                results: [{ data: { id: 2, value: 20 }, confirmed: { id: 2, value: 20 } }],
+              },
+            ],
+          };
+        });
+      },
+    },
+    {
+      name: "a failed prediction applies to data that the queued action after it wrote",
+      law: PREDICTED,
+      history: {
+        constructed:
+          "the first of three queued actions predicts a value and fails, and the second writes the entry",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 5, (value) => {
+          return {
+            ...value,
+            views: [
+              {
+                status: "shown",
+                results: [{ data: { id: 1, value: 12 }, confirmed: { id: 1, value: 11 } }],
+              },
+              ...value.views.slice(1, 2),
+            ],
+          };
+        });
+      },
+    },
     {
       name: "a mounted component commits its mount's data again after the later updater",
       law: PREDICTED,
@@ -3685,7 +4115,7 @@ oracleProperty({
     authority:
       "Decision by nkfr26 (GitHub nkfr26), 2026-12-04: predictions are never written to the cache, so the last value on the screen is the server's and no rollback is needed. When the refetch of a predicted entry fails, the component shows the value from before the prediction.",
     limits:
-      "Time does not pass; components read data and confirmed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; an entry that clear() empties again during an Action, while a component in its fallback waits for it, is not fetched again, written, or answered, and the component is not unmounted, before the Action ends; after a mutation escalates while an Action runs, no component is checked again.",
+      "Time does not pass; components read data and confirmed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; an entry that clear() empties again during an Action, while a component in its fallback waits for it, is not fetched again, written, or answered, and the component is not unmounted, before the Action ends; after a queued call splits the Actions, no component in its fallback needs a new fetch before or as they end; in StrictMode, no component that waits in its fallback during an Action shows an entry whose refetch failed before the Action ends; after a mutation escalates while an Action runs, no component is checked again.",
   },
   histories: historiesFor(),
   model,
@@ -3756,7 +4186,7 @@ oracleProperty({
     authority:
       "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: a predicted entry is always invalidated and awaited, whatever invalidates and awaits say, because the screen would otherwise return to the old value after a successful mutation. Entries that updates wrote or removed need no refetch. When toError throws, the hook throws the error during render, because React does not pass errors of event handlers to the Error Boundary.",
     limits:
-      "No failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; an entry that clear() empties again during an Action, while a component in its fallback waits for it, is not fetched again, written, or answered, and the component is not unmounted, before the Action ends; fetches are counted per entry, except while an Action runs for an entry that a component shows whose renders React decides after clear(); after a mutation escalates while an Action runs, only the mutations' promises right after it and the caller once every mutation has settled are checked; a mutation's promise is seen settled or pending after each action.",
+      "No failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; an entry that clear() empties again during an Action, while a component in its fallback waits for it, is not fetched again, written, or answered, and the component is not unmounted, before the Action ends; after a queued call splits the Actions, no component in its fallback needs a new fetch before or as they end; in StrictMode, no component that waits in its fallback during an Action shows an entry whose refetch failed before the Action ends; fetches are counted per entry, except while an Action runs for an entry that a component shows whose renders React decides after clear(); after a mutation escalates while an Action runs, only the mutations' promises right after it and the caller once every mutation has settled are checked; a mutation's promise is seen settled or pending after each action.",
   },
   histories: historiesFor(),
   model,
@@ -3764,6 +4194,19 @@ oracleProperty({
   driver: drive,
   check: checkRefetches,
   calibrations: [
+    {
+      name: "in StrictMode, a component that shows again starts no fetch for its invalidated data",
+      law: REFETCHES,
+      history: {
+        constructed:
+          "in StrictMode, a useQueries component shows again after the refetch of one of its entries failed",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 5, (value) => {
+          return { ...value, asked: [2, 1] };
+        });
+      },
+    },
     {
       name: "the mutation ends before the target's refetch",
       law: REFETCHES,
@@ -3819,7 +4262,7 @@ oracleProperty({
     authority:
       "Decision by nkfr26 (GitHub nkfr26), 2026-12-07: when a function of the app throws, reportError receives the error. An updater runs on each render, so its error is reported only the first time.",
     limits:
-      "No failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; an entry that clear() empties again during an Action, while a component in its fallback waits for it, is not fetched again, written, or answered, and the component is not unmounted, before the Action ends; reports are not checked after any clear(), or after a mutation escalates while an Action runs.",
+      "No failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; an entry that clear() empties again during an Action, while a component in its fallback waits for it, is not fetched again, written, or answered, and the component is not unmounted, before the Action ends; after a queued call splits the Actions, no component in its fallback needs a new fetch before or as they end; in StrictMode, no component that waits in its fallback during an Action shows an entry whose refetch failed before the Action ends; reports are not checked after any clear(), or after a mutation escalates while an Action runs.",
   },
   histories: historiesFor(),
   model,
@@ -3855,11 +4298,11 @@ oracleProperty({
   id: "optimistic/renders",
   law: {
     statement:
-      "For every history, a useQuery/useQueries component commits a new render only when data or confirmed changes by Object.is, when it shows again after its fallback, when it receives an updater that leaves its data as it was, when every Action ends after such an updater or a change of its data, or when it renders for a reason of its own.",
+      "For every history, a useQuery/useQueries component commits a new render only when data or confirmed changes by Object.is, when it shows again after its fallback, when it receives an updater that leaves its data as it was, when every Action ends, or a call queued by useActionState starts while no other Action runs, or such a call ends or another component unmounts after that, after such an updater or a change of its data, or when it renders for a reason of its own.",
     authority:
-      "Decision by nkfr26 (GitHub nkfr26), 2026-12-18: equal data notifies nobody. React applies the updates that an Action held when it ends, so a component whose data changed and changed back renders then.",
+      "Decision by nkfr26 (GitHub nkfr26), 2026-12-18: equal data notifies nobody. React applies the updates that an Action held when it ends, so a component whose data changed and changed back renders then. Decision by nkfr26 (GitHub nkfr26), 2026-12-30: when a call waited in the queue of useActionState, the results of the Actions before it may show from when it starts, at the latest when every Action ends.",
     limits:
-      "Renders are observed through commits, so a render React discards without committing is not observed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; an entry that clear() empties again during an Action, while a component in its fallback waits for it, is not fetched again, written, or answered, and the component is not unmounted, before the Action ends; after clear() while an Action runs, affected components are not checked until the Action ends; after a mutation escalates while an Action runs, no component is checked again.",
+      "Renders are observed through commits, so a render React discards without committing is not observed; no failed fetch without data while mounted, no mutation after escalation, and no queued action behind an escalating mutation; a component cleared during an Action does not restart a fetch removed by updates while in its fallback; an entry that clear() empties again during an Action, while a component in its fallback waits for it, is not fetched again, written, or answered, and the component is not unmounted, before the Action ends; after a queued call splits the Actions, no component in its fallback needs a new fetch before or as they end; in StrictMode, no component that waits in its fallback during an Action shows an entry whose refetch failed before the Action ends; after clear() while an Action runs, affected components are not checked until the Action ends; after a mutation escalates while an Action runs, no component is checked again.",
   },
   histories: historiesFor(),
   model,
@@ -3867,6 +4310,24 @@ oracleProperty({
   driver: drive,
   check: checkRenders,
   calibrations: [
+    {
+      name: "a component renders twice with nothing changed when the queued action ends",
+      law: RENDERS,
+      history: {
+        constructed:
+          "a queued action ends while an Action that started after it runs, with an updater that throws before both",
+      },
+      corrupt: (trace) => {
+        return corruptStep(trace, 5, (value) => {
+          return {
+            ...value,
+            events: value.events.flatMap((event) => {
+              return event.slot === 0 ? [event, { ...event, resultCode: "#again" }] : [event];
+            }),
+          };
+        });
+      },
+    },
     {
       name: "a component renders again when the refetch of its entry starts",
       law: RENDERS,

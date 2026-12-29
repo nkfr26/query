@@ -14,6 +14,7 @@ export interface OptimisticLayer {
   readonly clears_: number;
   readonly done_: Promise<undefined>;
   keys_?: Set<string>;
+  dataUpdateCountAtEnd_?: number;
 }
 
 export interface Prediction {
@@ -70,7 +71,7 @@ function createOptimisticHook(): OptimisticHook {
 }
 
 export function hold(client: QueryClient, call: OptimisticLayer): () => void {
-  const { queries_, hooks_ } = client[INTERNAL];
+  const { queries_, hooks_, dataUpdateCount_ } = client[INTERNAL];
   hooks_.optimistic_ ??= createOptimisticHook();
   const { layers_ } = hooks_.optimistic_;
   layers_.add(call);
@@ -92,6 +93,7 @@ export function hold(client: QueryClient, call: OptimisticLayer): () => void {
   }
 
   return () => {
+    call.dataUpdateCountAtEnd_ = dataUpdateCount_();
     layers_.delete(call);
   };
 }

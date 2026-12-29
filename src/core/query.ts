@@ -21,6 +21,7 @@ export type Settled<T> =
       readonly kind_: typeof SETTLED_DATA;
       readonly data_: T;
       readonly dataUpdatedAt_: number;
+      readonly dataUpdateCount_?: number | undefined;
       readonly promise_?: Promise<unknown>;
       readonly error_?: unknown;
       readonly dataStatus_?: typeof DATA_INVALIDATED | typeof DATA_REMOVED;
