@@ -129,6 +129,10 @@ describe("the client and mutation examples", () => {
     const result = await client.mutate(addTodo, { input: { title: "Do Laundry" } });
 
     await client.mutate(clearCompletedTodos);
+
+    client.remove(todoQueries.detail(1));
+
+    client.clear();
     // #endregion methods
 
     expectTypeOf(client.get(todoQueries.detail(1))).toEqualTypeOf<Todo | undefined>();
@@ -139,16 +143,31 @@ describe("the client and mutation examples", () => {
       result: { success: true, data: { id: 3, title: "Do Laundry", done: false } },
       requests: ["/api/todos?filters=all", "POST /api/todos", "DELETE /api/todos?done=true"],
     });
+    expect(client.get(todoQueries.detail)).toStrictEqual([]);
+    await expect(client.query(todoQueries.detail(1))).resolves.toStrictEqual(serverTodos[0]);
+  });
+
+  it("keeps what set wrote after invalidate and mutate, until remove", async () => {
+    serve([]);
+
+    const client = createTestClient();
+    const todo: Todo = { id: 1, title: "Do Laundry", done: true };
+    await client.query(todoQueries.list("all"));
+
+    client.set(todoQueries.detail(1), todo);
+    client.set(todoQueries.list, (old) => old.filter((item) => item.id !== 2));
+    await client.invalidate();
+    await client.mutate(clearCompletedTodos);
+
     expect(client.get(todoQueries.detail)).toStrictEqual([
       [todoQueries.detail(1), todo],
       [todoQueries.detail(2), serverTodos[1]],
     ]);
-    expect(client.get(todoQueries.list(filters))).toStrictEqual([serverTodos[0]]);
+    expect(client.get(todoQueries.list("all"))).toStrictEqual([serverTodos[0]]);
 
-    client.clear();
+    client.remove(todoQueries.detail(1));
 
-    expect(client.get(todoQueries.detail)).toStrictEqual([]);
-    await expect(client.query(todoQueries.detail(1))).resolves.toStrictEqual(serverTodos[0]);
+    expect(client.get(todoQueries.detail)).toStrictEqual([[todoQueries.detail(2), serverTodos[1]]]);
   });
 
   it("writes the response of updateTodo and refetches only the lists", async () => {
