@@ -31,7 +31,7 @@ title: TanStack Query からの移行
 | `refetch`、`refetchQueries`、`resetQueries`、`invalidateQueries` | `client.invalidate` |
 | `query`、`fetchQuery` | `client.query(entry)` |
 | `infiniteQuery`、`fetchInfiniteQuery` | 定義を `infinite` で包み、`client.query(entry)` を呼ぶ |
-| `prefetchQuery` | `client.query(entry).catch(noop)` |
+| `prefetchQuery` | `client.query(entry)` に `.catch(noop)` を付ける |
 | `usePrefetchQuery` | loader で呼ぶ `client.query(entry)` |
 | `ensureQueryData` | `client.query({ ...entry, staleTime: Infinity })` |
 | `refetchInterval`（ポーリング） | `client.invalidate(entry)` の再取得が終わってから、次のタイマーを始める |

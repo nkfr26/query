@@ -8,7 +8,7 @@ title: ミューテーション
 
 オプションが `fn` だけなら、関数をそのまま渡せます。
 
-成功すると、すべてのエントリを invalidate します。画面に表示中か取得中のエントリはすぐに再取得し、ほかのエントリは次に表示されるときに再取得します。`staleTime: Infinity` で定義したクエリは対象になりません。
+成功すると、すべてのエントリを invalidate します。画面に表示中か取得中のエントリはすぐに再取得し、ほかのエントリは次に表示されるときに再取得します。`staleTime: Infinity` で定義したクエリは対象になりません。ミューテーションは、始めた再取得がすべて終わるまで続きます。待つ再取得は [`awaits`](#choose-what-to-refetch) で絞れます。
 
 ## ミューテーションを呼ぶ [#call-a-mutation]
 
@@ -48,7 +48,7 @@ title: ミューテーション
 
 <OptimisticTimeline />
 
-<include meta='title="clear-completed-button.tsx"'>
+<include meta='title="clear-completed-button.tsx" predicted'>
   ../../examples/todos/clear-completed-button.tsx
 </include>
 

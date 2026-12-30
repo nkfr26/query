@@ -22,6 +22,8 @@ title: クエリ
 | 定義     | `todoQueries.detail`    |
 | エントリ | `todoQueries.detail(1)` |
 
+<ScopeTree />
+
 エントリを作っても取得は始まりません。`describeScope(scope)` は、ログに出すための名前と `input` を返します。
 
 ## データを読む [#read-data]
@@ -39,6 +41,8 @@ title: クエリ
 ## 複数のエントリを読む [#read-several-entries]
 
 `useQueries` は並列に取得します。1つのコンポーネントで `useQuery` を何度か呼ぶと、1つずつ順に取得します。親と子のコンポーネントでそれぞれ呼んだときも同じです。兄弟のコンポーネントに分けると、並列に取得します。
+
+<FetchOrder />
 
 <include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#todo-labels-page</include>
 

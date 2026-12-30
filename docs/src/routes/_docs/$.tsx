@@ -10,8 +10,10 @@ import {
 import defaultMdxComponents from "fumadocs-ui/mdx";
 import { Suspense, use } from "react";
 
+import { FetchOrder } from "../../components/fetch-order.tsx";
 import { NotFound } from "../../components/not-found.tsx";
 import { OptimisticTimeline } from "../../components/optimistic-timeline.tsx";
+import { ScopeTree } from "../../components/scope-tree.tsx";
 import { Table } from "../../components/table.tsx";
 import { parsePath } from "../../lib/i18n.ts";
 import { docsClient, source } from "../../lib/source.ts";
@@ -55,7 +57,15 @@ function Content({ path, title, markdownUrl }: PageData) {
         <MarkdownCopyButton type="button" markdownUrl={markdownUrl} />
       </div>
       <DocsBody>
-        <Mdx components={{ ...defaultMdxComponents, table: Table, OptimisticTimeline }} />
+        <Mdx
+          components={{
+            ...defaultMdxComponents,
+            table: Table,
+            FetchOrder,
+            OptimisticTimeline,
+            ScopeTree,
+          }}
+        />
       </DocsBody>
     </DocsPage>
   );

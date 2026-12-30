@@ -7,11 +7,10 @@ import { format } from "vite-plus/fmt";
 import { calls, descriptions } from "../api/descriptions.ts";
 import type { CallText, Text } from "../api/descriptions.ts";
 import { codeComments } from "./code-comments.ts";
-import { timelineTexts, toTimelineMarkdown } from "./timeline-texts.ts";
+import { figures } from "./figures.ts";
+import type { Locale } from "./i18n.ts";
 
 const HEADERS = { en: ["Name", "Type", "Description"], ja: ["名前", "型", "説明"] };
-
-type Locale = keyof typeof HEADERS;
 
 type File = Parameters<typeof replaceSource>[0];
 
@@ -89,26 +88,52 @@ function remarkCodeComments() {
   };
 }
 
+const PREDICTED = " predicted";
+
+function markPredictedLines(code: string): string {
+  const marked = code.replace(/^(?<indent> *)optimistic: .+?^\k<indent>\},$/msu, (lines) => {
+    return `// [!code highlight:${lines.split("\n").length}]\n${lines}`;
+  });
+
+  if (marked === code) {
+    throw new Error(`no optimistic callback in the example:\n${code}`);
+  }
+
+  return marked;
+}
+
 function remarkCodeSource() {
   return (tree: Root, file: File) => {
     for (const node of tree.children) {
       if (node.type === "code") {
-        const info = [node.lang, node.meta].filter(Boolean).join(" ");
+        const meta = node.meta?.replace(PREDICTED, "");
+        const info = [node.lang, meta].filter(Boolean).join(" ");
         replaceSource(file, node, `\`\`\`${info}\n${node.value}\n\`\`\``, "markdown");
+
+        if (node.meta?.includes(PREDICTED) === true) {
+          node.meta = meta;
+          node.value = markPredictedLines(node.value);
+        }
       }
     }
   };
 }
 
-function remarkTimelineSource() {
+function remarkFigureSource() {
   return (tree: Root, file: File) => {
-    for (const node of tree.children) {
-      if (node.type === "mdxJsxFlowElement" && node.name === "OptimisticTimeline") {
-        const locale = toLocale(file);
-        replaceSource(file, node, toTimelineMarkdown(locale), "markdown");
+    const locale = toLocale(file);
 
-        const contents = [{ heading: undefined, content: timelineTexts[locale].caption }];
-        node.data = { ...node.data, structuredData: { contents } };
+    for (const node of tree.children) {
+      if (node.type === "mdxJsxFlowElement") {
+        const figure = figures.get(node.name ?? "");
+
+        if (figure !== undefined) {
+          replaceSource(file, node, figure.toMarkdown(locale), "markdown");
+
+          const content = figure.toSearchText?.(locale);
+          const contents = content === undefined ? [] : [{ heading: undefined, content }];
+          node.data = { ...node.data, structuredData: { contents } };
+        }
       }
     }
   };
@@ -282,7 +307,7 @@ export const remarkPlugins = [
   remarkImportPaths,
   remarkCodeComments,
   remarkCodeSource,
-  remarkTimelineSource,
+  remarkFigureSource,
   remarkApi,
   remarkNoBreakSpaces,
 ];

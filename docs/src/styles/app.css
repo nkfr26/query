@@ -119,6 +119,14 @@ figure.shiki > .fd-scroll-container::after {
   }
 }
 
+figure.shiki .line.highlighted {
+  background: var(--color-predicted-soft);
+}
+
+figure.shiki .line.highlighted::after {
+  border-left: 3px solid var(--color-predicted);
+}
+
 @media (pointer: coarse) {
   figure.shiki button {
     position: relative;
@@ -160,9 +168,56 @@ figure.shiki > .fd-scroll-container::after {
   white-space: nowrap;
 }
 
+.prose table:has(th:first-child:nth-last-child(2)) td > code {
+  white-space: normal;
+}
+
+.prose .api-table,
+.prose .api-table tbody {
+  display: block;
+}
+
+.prose .api-table thead {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+.prose .api-table tr {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  align-items: baseline;
+  padding: 0.625rem;
+  border-bottom: 1px solid var(--color-fd-border);
+}
+
+.prose .api-table tr:last-child {
+  border-bottom: 0;
+}
+
+.prose .api-table td {
+  display: block;
+  padding: 0;
+  border: 0;
+}
+
+.prose .api-table td:last-child {
+  flex-basis: 100%;
+}
+
+.prose .api-table td:is(:first-child, :nth-child(2)) > code {
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.prose .api-table td:first-child > code {
+  font-weight: 600;
+}
+
 .prose .api-table td:nth-child(2) > code {
   display: inline-block;
-  vertical-align: middle;
+  color: var(--color-fd-muted-foreground);
   line-height: 1.4;
   white-space: normal;
 }
@@ -179,6 +234,37 @@ figure.shiki > .fd-scroll-container::after {
   overflow-wrap: anywhere;
 }
 
-.api-table td:last-child {
-  min-width: 12rem;
+@property --scroll-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.prose div:has(> table),
+.scroll-fade {
+  mask-image: linear-gradient(to left, transparent, #000 var(--scroll-fade));
+  animation: fade-scroll-end linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: calc(100% - 3rem) 100%;
+}
+
+@keyframes fade-scroll-end {
+  from {
+    --scroll-fade: 3rem;
+  }
+
+  to {
+    --scroll-fade: 0px;
+  }
+}
+
+@container (width < 36rem) {
+  .prose table:has(th:first-child:nth-last-child(2)) {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .prose table:has(th:first-child:nth-last-child(2)) td {
+    max-width: 14.5rem;
+  }
 }

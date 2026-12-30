@@ -8,7 +8,7 @@ title: Mutations
 
 When `fn` is the only option, pass the function itself.
 
-A success invalidates every entry. Entries that are on the screen or loading refetch now, and the others refetch when they are shown next. Queries defined with `staleTime: Infinity` are left out.
+A success invalidates every entry. Entries that are on the screen or loading refetch now, and the others refetch when they are shown next. Queries defined with `staleTime: Infinity` are left out. The mutation ends when every refetch that it started has ended. To wait for fewer, use [`awaits`](#choose-what-to-refetch).
 
 ## Call a mutation
 
@@ -48,7 +48,7 @@ Write `invalidates: []` when nothing on the server changes.
 
 <OptimisticTimeline />
 
-<include meta='title="clear-completed-button.tsx"'>
+<include meta='title="clear-completed-button.tsx" predicted'>
   ../../examples/todos/clear-completed-button.tsx
 </include>
 

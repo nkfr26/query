@@ -11,6 +11,8 @@ const initialItems: Item[] = [
   { id: 3, name: "Deploy to production" },
 ];
 
+export const rejectedId = 3;
+
 let serverItems = initialItems;
 
 async function wait() {
@@ -31,7 +33,7 @@ export const itemQueries = defineQueries("items", {
 export const deleteItem = defineMutation(async (id: number) => {
   await wait();
 
-  if (id === 3) {
+  if (id === rejectedId) {
     throw new Error("Cannot delete. Permission denied.");
   }
 

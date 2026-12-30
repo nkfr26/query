@@ -31,7 +31,7 @@ title: Coming from TanStack Query
 | `refetch`, `refetchQueries`, `resetQueries`, `invalidateQueries` | `client.invalidate` |
 | `query`, `fetchQuery` | `client.query(entry)` |
 | `infiniteQuery`, `fetchInfiniteQuery` | Wrap the definition in `infinite`, and call `client.query(entry)` |
-| `prefetchQuery` | `client.query(entry).catch(noop)` |
+| `prefetchQuery` | `client.query(entry)` with `.catch(noop)` |
 | `usePrefetchQuery` | `client.query(entry)` in a loader |
 | `ensureQueryData` | `client.query({ ...entry, staleTime: Infinity })` |
 | `refetchInterval` (polling) | Call `client.invalidate(entry)`, and start the next timer after the refetch ends |

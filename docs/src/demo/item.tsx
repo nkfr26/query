@@ -1,6 +1,7 @@
 import { useI18n } from "fumadocs-ui/contexts/i18n";
 import { Trash2 } from "lucide-react";
 
+import { rejectedId } from "./items.ts";
 import type { Item as ItemData } from "./items.ts";
 
 const rowStyle = "flex h-10 items-center justify-between gap-2 text-sm";
@@ -13,7 +14,14 @@ export function Item({ item, onDelete }: { item: ItemData; onDelete: (id: number
 
   return (
     <li className={rowStyle}>
-      {item.name}
+      <span>
+        {item.name}
+        {item.id === rejectedId ? (
+          <span className="text-fd-muted-foreground ms-2 text-xs">
+            {isJapanese ? "サーバーが拒否" : "Server rejects"}
+          </span>
+        ) : null}
+      </span>
       <button
         type="button"
         aria-label={isJapanese ? `${item.name} を削除` : `Delete ${item.name}`}

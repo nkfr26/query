@@ -4,6 +4,7 @@ import type { Dispatch, SetStateAction } from "react";
 
 import { QueryProvider, useIsFetching, useQuery } from "../../../src/index.ts";
 import type { Locale } from "../lib/i18n.ts";
+import { CacheRows, EmptyCacheRows } from "./cache-rows.tsx";
 import { CodePanel } from "./code-panel.tsx";
 import type { Phase } from "./code-panel.tsx";
 import type { CodeLine } from "./code.ts";
@@ -118,6 +119,9 @@ export function Demo({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
           >
             {text[phase]}
           </p>
+          <Suspense fallback={<EmptyCacheRows locale={locale} />}>
+            <CacheRows locale={locale} />
+          </Suspense>
         </div>
         <CodePanel lines={lines} phase={phase} locale={locale} />
       </div>
