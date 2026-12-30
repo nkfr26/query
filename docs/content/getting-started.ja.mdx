@@ -19,10 +19,10 @@ npm install @nkfr26/query
 
 ## クライアントを作る [#create-a-client]
 
-<include meta='title="api.ts"'>../../examples/todos/api.ts#make-query-client</include>
-
 ```tsx
-const client = makeQueryClient();
+import { createQueryClient, QueryProvider } from "@nkfr26/query";
+
+const client = createQueryClient();
 
 <QueryProvider client={client}>
   <App />
@@ -31,9 +31,32 @@ const client = makeQueryClient();
 
 ブラウザではエントリポイントで1つ作り、サーバーではリクエストごとに1つ作ります。コンポーネントの中では作らないでください。`useQueryClient()` がこのクライアントを返します。
 
+## クエリを定義する [#define-a-query]
+
+```ts title="queries.ts"
+import { defineQueries } from "@nkfr26/query";
+
+interface Todo {
+  id: number;
+  title: string;
+}
+
+export const todoQueries = defineQueries("todos", {
+  detail: async (id: number, { signal }): Promise<Todo> => {
+    const response = await fetch(`/api/todos/${id}`, { signal });
+    if (!response.ok) {
+      throw new Error("Network response was not ok");
+    }
+    return await response.json();
+  },
+});
+```
+
+`todoQueries.detail(1)` は `id` が 1 の todo のエントリを作ります。データを取得する関数は、リクエストが失敗したら必ず reject させます。`fetch` は HTTP エラーでは reject しないので、`response.ok` を確認してください。ほかの決まりは[クエリのページ](/ja/queries#define-queries)にあります。
+
 ## データを表示する [#show-data]
 
-[定義したクエリ](/ja/queries#define-queries)のエントリを `useQuery` に渡します。
+エントリを `useQuery` に渡します。
 
 <include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#todo-page</include>
 

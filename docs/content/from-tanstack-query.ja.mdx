@@ -2,40 +2,63 @@
 title: TanStack Query からの移行
 ---
 
+## データを読む [#read-data]
+
 | TanStack Query | @nkfr26/query |
 | --- | --- |
 | `useSuspenseQuery`、`useSuspenseQueries` | `useQuery`、`useQueries` |
 | `useSuspenseInfiniteQuery` | `infinite` と `useQuery` |
+| クエリの `isPending`、`isLoading` | `Suspense` の `fallback` |
 | `isFetching` | `useIsFetching(entry)` |
 | `isFetchingNextPage` | `useTransition` の `isPending` |
-| クエリの `error` | Error Boundary、`queries.onError` |
 | `enabled`、`skipToken` | 条件付きの描画 |
 | `select`、`combine` | 描画の中で値を計算する |
 | `initialData` | 一覧の `fn` で呼ぶ `client.set` |
 | `placeholderData` | `useDeferredValue`、または fallback で呼ぶ `client.get` |
+
+## エラー [#errors]
+
+| TanStack Query               | @nkfr26/query                          |
+| ---------------------------- | -------------------------------------- |
+| クエリの `error`             | Error Boundary、`queries.onError`      |
+| `useQueryErrorResetBoundary` | `onReset` で呼ぶ `client.invalidate()` |
+| `retry`                      | HTTP クライアントの再試行              |
+
+## 取得と再取得 [#fetch-and-refetch]
+
+| TanStack Query | @nkfr26/query |
+| --- | --- |
 | `refetch`、`refetchQueries`、`resetQueries`、`invalidateQueries` | `client.invalidate` |
 | `query`、`fetchQuery` | `client.query(entry)` |
 | `infiniteQuery`、`fetchInfiniteQuery` | 定義を `infinite` で包み、`client.query(entry)` を呼ぶ |
 | `prefetchQuery` | `client.query(entry).catch(noop)` |
 | `usePrefetchQuery` | loader で呼ぶ `client.query(entry)` |
 | `ensureQueryData` | `client.query({ ...entry, staleTime: Infinity })` |
-| `refetchInterval` | `client.invalidate(entry)` の再取得が終わってから、次のタイマーを始める |
-| `exact` | 不要。[名前空間、定義、エントリ](/ja/queries#scopes)のどれかを渡す |
+| `refetchInterval`（ポーリング） | `client.invalidate(entry)` の再取得が終わってから、次のタイマーを始める |
+
+## キャッシュと SSR [#cache-and-ssr]
+
+| TanStack Query | @nkfr26/query |
+| --- | --- |
 | `getQueryData`、`getQueriesData` | `client.get` |
 | `setQueryData`、`setQueriesData` | `client.set` |
 | `removeQueries` | `client.remove(entry)` |
+| `exact` | 不要。[名前空間、定義、エントリ](/ja/queries#scopes)のどれかを渡す |
 | コンポーネントごとの `gcTime` | 定義の `gcTime` |
-| `useQueryErrorResetBoundary` | `onReset` で呼ぶ `client.invalidate()` |
 | `dehydrate`、`HydrationBoundary` | `injectQueryData`、`receiveQueryData` |
+
+## ミューテーション [#mutations]
+
+| TanStack Query | @nkfr26/query |
+| --- | --- |
 | `mutateAsync` | `mutate` |
 | ミューテーションの `isPending`、`data`、`error`、`reset` | `useTransition`、`useActionState` |
 | `onSuccess` での `invalidateQueries` | 既定の動作。対象は `invalidates` で絞る |
 | `onMutate` での `cancelQueries` と、`onError` でのロールバック | `optimistic` |
 | 楽観的な値を読む `useMutationState` | `useQuery` の `data`。楽観的な値も入る |
-| `retry` | HTTP クライアントの再試行 |
 | ミューテーションを順番に実行する `scope` | `fn` を `pLimit(1)` で包む |
 
-次の機能にはまだ対応していません。
+## まだ対応していない機能 [#not-supported-yet]
 
 - 届いた分からデータを表示するクエリ（`streamedQuery`）
 - オフライン中の一時停止（`networkMode`）、キャッシュの保存（`persistQueryClient`）

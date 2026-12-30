@@ -11,7 +11,7 @@ Streaming SSR works with any framework that lets you edit both entry points. Rea
 
 ## Server
 
-Create a client per request, and pipe the HTML through `injectQueryData`.
+Create a client per request, for example with [`makeQueryClient`](/errors#queries). Pipe the HTML through `injectQueryData`.
 
 <include meta='title="server.tsx"'>../../examples/todos/server.tsx</include>
 

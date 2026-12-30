@@ -12,6 +12,8 @@ title: エラー
 
 再取得が失敗したときは、古いデータが画面に残り、`queries.onError` がエラーを `hasData: true` とともに受け取ります。
 
+<include meta='title="api.ts"'>../../examples/todos/api.ts#make-query-client</include>
+
 ライブラリは自動で再試行しません。再試行は HTTP クライアントで設定してください。
 
 ## ミューテーション [#mutations]

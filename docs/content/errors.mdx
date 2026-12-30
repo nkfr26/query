@@ -12,6 +12,8 @@ An error reaches the Error Boundary only when the entry has no data. Retry with 
 
 When a refetch fails, the old data stays on the screen, and `queries.onError` receives the error with `hasData: true`.
 
+<include meta='title="api.ts"'>../../examples/todos/api.ts#make-query-client</include>
+
 The library does not retry. Set retries in your HTTP client.
 
 ## Mutations

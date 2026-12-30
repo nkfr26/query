@@ -17,10 +17,10 @@ npm install @nkfr26/query
 
 ## Create a client
 
-<include meta='title="api.ts"'>../../examples/todos/api.ts#make-query-client</include>
-
 ```tsx
-const client = makeQueryClient();
+import { createQueryClient, QueryProvider } from "@nkfr26/query";
+
+const client = createQueryClient();
 
 <QueryProvider client={client}>
   <App />
@@ -29,9 +29,32 @@ const client = makeQueryClient();
 
 In the browser, create one client in the entry point. On a server, create one per request. Do not create the client inside a component. `useQueryClient()` returns it.
 
+## Define a query
+
+```ts title="queries.ts"
+import { defineQueries } from "@nkfr26/query";
+
+interface Todo {
+  id: number;
+  title: string;
+}
+
+export const todoQueries = defineQueries("todos", {
+  detail: async (id: number, { signal }): Promise<Todo> => {
+    const response = await fetch(`/api/todos/${id}`, { signal });
+    if (!response.ok) {
+      throw new Error("Network response was not ok");
+    }
+    return await response.json();
+  },
+});
+```
+
+`todoQueries.detail(1)` creates the entry for the todo whose `id` is 1. The function that fetches the data must reject when the request fails. `fetch` does not reject on an HTTP error, so check `response.ok`. The other rules are on the [Queries page](/queries#define-queries).
+
 ## Show data
 
-Pass an entry of a [query that you defined](/queries#define-queries) to `useQuery`.
+Pass an entry to `useQuery`.
 
 <include meta='title="todo-page.tsx"'>../../examples/todos/todo-page.tsx#todo-page</include>
 

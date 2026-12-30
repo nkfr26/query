@@ -2,40 +2,63 @@
 title: Coming from TanStack Query
 ---
 
+## Read data
+
+| TanStack Query                           | @nkfr26/query                                       |
+| ---------------------------------------- | --------------------------------------------------- |
+| `useSuspenseQuery`, `useSuspenseQueries` | `useQuery`, `useQueries`                            |
+| `useSuspenseInfiniteQuery`               | `infinite` and `useQuery`                           |
+| `isPending`, `isLoading` of a query      | The `fallback` of `Suspense`                        |
+| `isFetching`                             | `useIsFetching(entry)`                              |
+| `isFetchingNextPage`                     | `isPending` of `useTransition`                      |
+| `enabled`, `skipToken`                   | Conditional rendering                               |
+| `select`, `combine`                      | Derive values during render                         |
+| `initialData`                            | `client.set` in the `fn` of the list                |
+| `placeholderData`                        | `useDeferredValue`, or `client.get` in the fallback |
+
+## Errors
+
+| TanStack Query               | @nkfr26/query                      |
+| ---------------------------- | ---------------------------------- |
+| `error` of a query           | Error Boundary, `queries.onError`  |
+| `useQueryErrorResetBoundary` | `client.invalidate()` in `onReset` |
+| `retry`                      | Retries of the HTTP client         |
+
+## Fetch and refetch
+
 | TanStack Query | @nkfr26/query |
 | --- | --- |
-| `useSuspenseQuery`, `useSuspenseQueries` | `useQuery`, `useQueries` |
-| `useSuspenseInfiniteQuery` | `infinite` and `useQuery` |
-| `isFetching` | `useIsFetching(entry)` |
-| `isFetchingNextPage` | `isPending` of `useTransition` |
-| `error` of a query | Error Boundary, `queries.onError` |
-| `enabled`, `skipToken` | Conditional rendering |
-| `select`, `combine` | Derive values during render |
-| `initialData` | `client.set` in the `fn` of the list |
-| `placeholderData` | `useDeferredValue`, or `client.get` in the fallback |
 | `refetch`, `refetchQueries`, `resetQueries`, `invalidateQueries` | `client.invalidate` |
 | `query`, `fetchQuery` | `client.query(entry)` |
 | `infiniteQuery`, `fetchInfiniteQuery` | Wrap the definition in `infinite`, and call `client.query(entry)` |
 | `prefetchQuery` | `client.query(entry).catch(noop)` |
 | `usePrefetchQuery` | `client.query(entry)` in a loader |
 | `ensureQueryData` | `client.query({ ...entry, staleTime: Infinity })` |
-| `refetchInterval` | Call `client.invalidate(entry)`, and start the next timer after the refetch ends |
-| `exact` | Not needed. Pass a [namespace, a definition, or an entry](/queries#scopes) |
+| `refetchInterval` (polling) | Call `client.invalidate(entry)`, and start the next timer after the refetch ends |
+
+## Cache and SSR
+
+| TanStack Query | @nkfr26/query |
+| --- | --- |
 | `getQueryData`, `getQueriesData` | `client.get` |
 | `setQueryData`, `setQueriesData` | `client.set` |
 | `removeQueries` | `client.remove(entry)` |
+| `exact` | Not needed. Pass a [namespace, a definition, or an entry](/queries#scopes) |
 | `gcTime` of a component | `gcTime` of the definition |
-| `useQueryErrorResetBoundary` | `client.invalidate()` in `onReset` |
 | `dehydrate`, `HydrationBoundary` | `injectQueryData`, `receiveQueryData` |
+
+## Mutations
+
+| TanStack Query | @nkfr26/query |
+| --- | --- |
 | `mutateAsync` | `mutate` |
 | `isPending`, `data`, `error`, `reset` of a mutation | `useTransition`, `useActionState` |
 | `onSuccess` with `invalidateQueries` | The default. Narrow it with `invalidates` |
 | `cancelQueries` in `onMutate`, and a rollback in `onError` | `optimistic` |
 | `useMutationState` for optimistic values | `data` of `useQuery`. It includes them |
-| `retry` | Retries of the HTTP client |
 | `scope`, which runs mutations in order | `pLimit(1)` around `fn` |
 
-These are not supported yet:
+## Not supported yet
 
 - Queries that show data as it streams (`streamedQuery`)
 - Pausing while offline (`networkMode`) and saving the cache (`persistQueryClient`)

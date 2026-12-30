@@ -150,6 +150,10 @@ figure.shiki > .fd-scroll-container::after {
   white-space: nowrap;
 }
 
+.prose th:first-child:nth-last-child(2) {
+  width: 50%;
+}
+
 .prose td :not(pre) > code,
 .prose td > code {
   padding-block: 1px;
