@@ -7,7 +7,7 @@ import { format } from "vite-plus/fmt";
 import { calls, descriptions } from "../api/descriptions.ts";
 import type { CallText, Text } from "../api/descriptions.ts";
 import { codeComments } from "./code-comments.ts";
-import { toTimelineMarkdown } from "./timeline-texts.ts";
+import { timelineTexts, toTimelineMarkdown } from "./timeline-texts.ts";
 
 const HEADERS = { en: ["Name", "Type", "Description"], ja: ["名前", "型", "説明"] };
 
@@ -104,7 +104,11 @@ function remarkTimelineSource() {
   return (tree: Root, file: File) => {
     for (const node of tree.children) {
       if (node.type === "mdxJsxFlowElement" && node.name === "OptimisticTimeline") {
-        replaceSource(file, node, toTimelineMarkdown(toLocale(file)), "markdown");
+        const locale = toLocale(file);
+        replaceSource(file, node, toTimelineMarkdown(locale), "markdown");
+
+        const contents = [{ heading: undefined, content: timelineTexts[locale].caption }];
+        node.data = { ...node.data, structuredData: { contents } };
       }
     }
   };

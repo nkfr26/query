@@ -1,6 +1,6 @@
 import { Link } from "fumadocs-core/link";
-import { useCopyButton } from "fumadocs-ui/utils/use-copy-button";
 import { Check, Copy } from "lucide-react";
+import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import type { CodeLine } from "../demo/code.ts";
@@ -24,6 +24,7 @@ const texts = {
     tagline: <>Data fetching for {asyncReact}</>,
     start: "Get started",
     copy: "Copy",
+    copied: "Copied",
     status: "This library is experimental. Its API may change in future releases.",
   },
   ja: {
@@ -34,36 +35,60 @@ const texts = {
     ),
     start: "はじめに",
     copy: "コピー",
+    copied: "コピーしました",
     status:
       "このライブラリはまだ実験的なものです。今後のリリースで API\u{A0}が変わることがあります。",
   },
-} satisfies Record<Locale, Record<"start" | "copy" | "status", string> & { tagline: ReactNode }>;
+} satisfies Record<
+  Locale,
+  Record<"start" | "copy" | "copied" | "status", string> & { tagline: ReactNode }
+>;
 
 const installCommand = "npm install @nkfr26/query";
 
-function InstallCommand({ copyLabel }: { copyLabel: string }) {
-  const [isCopied, copy] = useCopyButton(async () => {
-    await navigator.clipboard.writeText(installCommand);
-  });
+function InstallCommand({ copy, copied }: { copy: string; copied: string }) {
+  const [isCopied, setIsCopied] = useState(false);
+  const commandRef = useRef<HTMLElement>(null);
+  const label = isCopied ? copied : copy;
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(installCommand);
+      setIsCopied(true);
+
+      setTimeout(() => {
+        setIsCopied(false);
+      }, 1500);
+    } catch {
+      if (commandRef.current !== null) {
+        getSelection()?.selectAllChildren(commandRef.current);
+      }
+    }
+  };
 
   return (
     <div className="bg-fd-card flex h-9 items-center gap-2 rounded-md border ps-4 pe-1">
-      <code className="whitespace-nowrap">{installCommand}</code>
+      <code ref={commandRef} className="whitespace-nowrap">
+        {installCommand}
+      </code>
       <button
         type="button"
-        aria-label={copyLabel}
-        title={copyLabel}
-        className="text-fd-muted-foreground hover:bg-fd-accent hover:text-fd-accent-foreground grid size-7.5 cursor-pointer place-items-center rounded-md transition-colors"
-        onClick={copy}
+        aria-live="polite"
+        title={label}
+        className="text-fd-muted-foreground hover:bg-fd-accent hover:text-fd-accent-foreground relative grid size-7.5 cursor-pointer place-items-center rounded-md transition-colors pointer-coarse:before:absolute pointer-coarse:before:-inset-1.5"
+        onClick={() => {
+          void handleCopy();
+        }}
       >
         {isCopied ? <Check className="size-4" /> : <Copy className="size-4" />}
+        <span className="sr-only">{label}</span>
       </button>
     </div>
   );
 }
 
 export function Home({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
-  const { tagline, start, copy, status } = texts[locale];
+  const { tagline, start, copy, copied, status } = texts[locale];
 
   return (
     <>
@@ -83,9 +108,9 @@ export function Home({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
               >
                 {start}
               </Link>
-              <InstallCommand copyLabel={copy} />
+              <InstallCommand copy={copy} copied={copied} />
             </div>
-            <p className="text-fd-muted-foreground text-xs/relaxed">{status}</p>
+            <p className="text-fd-muted-foreground text-xs/relaxed text-pretty">{status}</p>
           </div>
           <Logo className="size-48 justify-self-center max-lg:hidden" />
         </div>

@@ -1,4 +1,5 @@
 import { useLocation } from "@tanstack/react-router";
+import { useRouter } from "fumadocs-core/framework";
 import { Link } from "fumadocs-core/link";
 import { useSearchContext } from "fumadocs-ui/contexts/search";
 import { useTheme } from "fumadocs-ui/provider/base";
@@ -31,7 +32,15 @@ function linkStyle(isCurrent: boolean) {
 }
 
 export const iconButtonStyle =
-  "grid size-8 sm:size-9 cursor-pointer place-items-center rounded-md text-fd-muted-foreground transition-colors hover:bg-fd-accent hover:text-fd-accent-foreground [&_svg]:size-4.75";
+  "relative grid size-8 sm:size-9 cursor-pointer place-items-center rounded-md text-fd-muted-foreground transition-colors hover:bg-fd-accent hover:text-fd-accent-foreground [&_svg]:size-4.75 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-3";
+
+function findCurrentHeading() {
+  const headings = document.querySelectorAll("#nd-page :is(h2, h3, h4)[id]");
+
+  return [...headings].findLast((heading) => {
+    return heading.getBoundingClientRect().top < 120;
+  });
+}
 
 function GitHubIcon() {
   return (
@@ -45,11 +54,13 @@ export function Header({ children, className = "" }: { children?: ReactNode; cla
   const { pathname } = useLocation();
   const { locale, slugs } = parsePath(pathname);
   const { setOpenSearch } = useSearchContext();
-  const { resolvedTheme, setTheme } = useTheme();
+  const { resolvedTheme, systemTheme, setTheme } = useTheme();
+  const router = useRouter();
   const text = texts[locale];
   const isApi = slugs[0] === "api";
   const isGuide = slugs.length > 0 && !isApi;
   const otherLocale = locale === "en" ? "ja" : "en";
+  const otherPath = toPath(otherLocale, `/${slugs.join("/")}`);
 
   return (
     <header className={`bg-fd-background/80 sticky z-20 border-b backdrop-blur-sm ${className}`}>
@@ -73,7 +84,8 @@ export function Header({ children, className = "" }: { children?: ReactNode; cla
           <button
             type="button"
             aria-label={text.search}
-            title={text.search}
+            aria-keyshortcuts="Control+K Meta+K"
+            title={`${text.search} (Ctrl K / ⌘K)`}
             className={iconButtonStyle}
             onClick={() => {
               setOpenSearch(true);
@@ -82,12 +94,21 @@ export function Header({ children, className = "" }: { children?: ReactNode; cla
             <Search />
           </button>
           <Link
-            href={toPath(otherLocale, `/${slugs.join("/")}`)}
+            href={otherPath}
             hrefLang={otherLocale}
             lang={otherLocale}
             aria-label={text.language}
             title={text.language}
             className={iconButtonStyle}
+            onClick={(event) => {
+              const heading = findCurrentHeading();
+              const isNewTab = event.ctrlKey || event.metaKey || event.shiftKey;
+
+              if (heading !== undefined && !isNewTab) {
+                event.preventDefault();
+                void router.push(`${otherPath}#${heading.id}`);
+              }
+            }}
           >
             <Languages />
           </Link>
@@ -97,7 +118,8 @@ export function Header({ children, className = "" }: { children?: ReactNode; cla
             title={text.theme}
             className={iconButtonStyle}
             onClick={() => {
-              setTheme(resolvedTheme === "dark" ? "light" : "dark");
+              const theme = resolvedTheme === "dark" ? "light" : "dark";
+              setTheme(theme === systemTheme ? "system" : theme);
             }}
           >
             <Sun className="dark:hidden" />
