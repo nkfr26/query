@@ -222,13 +222,6 @@ figure.shiki .line.highlighted::after {
   white-space: normal;
 }
 
-@media (width >= 360px) {
-  .prose :is(p, li) :not(pre) > code,
-  .prose :is(p, li) > code {
-    white-space: nowrap;
-  }
-}
-
 .prose :is(h2, h3, h4) > a {
   min-width: 0;
   overflow-wrap: anywhere;

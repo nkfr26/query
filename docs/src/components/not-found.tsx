@@ -15,7 +15,7 @@ const texts = {
   },
   ja: {
     title: "ページが見つかりません",
-    description: "この URL のページはありません。URL を確認するか、検索してください。",
+    description: "この URL\u{A0}のページはありません。URL\u{A0}を確認するか、検索してください。",
     start: "はじめに",
     search: "検索",
   },

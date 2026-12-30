@@ -14,10 +14,10 @@ export function Item({ item, onDelete }: { item: ItemData; onDelete: (id: number
 
   return (
     <li className={rowStyle}>
-      <span>
+      <span className="flex flex-wrap items-baseline gap-x-2 whitespace-nowrap">
         {item.name}
         {item.id === rejectedId ? (
-          <span className="text-fd-muted-foreground ms-2 text-xs">
+          <span className="text-fd-muted-foreground text-xs">
             {isJapanese ? "サーバーが拒否" : "Server rejects"}
           </span>
         ) : null}

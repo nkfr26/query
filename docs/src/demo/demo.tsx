@@ -23,12 +23,12 @@ const texts = {
   },
   ja: {
     reload: "最初から読み込む",
-    loading: "データが届くまで Suspense の fallback を表示します。",
-    loaded: "ItemList が描画されるとき、data には必ず値があります。",
+    loading: "データが届くまで Suspense\u{A0}の fallback\u{A0}を表示します。",
+    loaded: "ItemList\u{A0}が描画されるとき、data\u{A0}には必ず値があります。",
     predicted: "サーバーの返事を待たずに項目が画面から消えます。",
     refetching: "サーバーが項目を削除したので、一覧を再取得しています。",
     reverted:
-      "サーバーが削除を拒否したので、項目が元に戻りました。項目を戻す処理は ItemList に書いていません。",
+      "サーバーが削除を拒否したので、項目が元に戻りました。項目を戻す処理は ItemList\u{A0}に書いていません。",
   },
 } satisfies Record<Locale, Record<Phase | "reload", string>>;
 

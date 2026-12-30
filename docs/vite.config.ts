@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react";
 import { fumadocsMdx } from "fumadocs-mdx/vite";
 import { defineConfig } from "vite-plus";
 
+import { rehypePlugins } from "./src/lib/rehype-plugins.ts";
 import { remarkPlugins } from "./src/lib/remark-plugins.ts";
 
 const markdownPages = globSync("*.mdx", { cwd: "content" }).map((file) => {
@@ -16,7 +17,7 @@ const markdownPages = globSync("*.mdx", { cwd: "content" }).map((file) => {
 
 export default defineConfig({
   plugins: [
-    fumadocsMdx({ globalOptions: { mdxOptions: { remarkPlugins } } }),
+    fumadocsMdx({ globalOptions: { mdxOptions: { remarkPlugins, rehypePlugins } } }),
     tailwindcss(),
     tanstackStart({
       pages: [
