@@ -15,9 +15,9 @@ export const translations = i18n
     en: { displayName: "English" },
     ja: {
       displayName: "日本語",
-      "Back to Home(404 not found page)": "ホームに戻る",
       "Choose a language(language switcher)": "言語を選ぶ",
-      "Close Sidebar(aria-label)": "サイドバーを閉じる",
+      "Close Search(search dialog)(aria-label)": "検索を閉じる",
+      "Close Sidebar(sidebar)(aria-label)": "サイドバーを閉じる",
       "Collapse Sidebar(sidebar)(aria-label)": "サイドバーを折りたたむ",
       "Copied Anchor Link(heading anchor)(aria-label)": "見出しのリンクをコピーしました",
       "Copied Text(code block)(aria-label)": "コードをコピーしました",
@@ -27,13 +27,12 @@ export const translations = i18n
       "Copy Text(code block)(aria-label)": "コードをコピー",
       "Language(language switcher)": "言語",
       "Next Page(pagination)": "次のページ",
+      "No results found(search dialog)": "見つかりませんでした",
       "On this page(table of contents)": "このページの内容",
-      "Open Sidebar(aria-label)": "サイドバーを開く",
-      "Page Not Found(404 not found page)": "ページが見つかりません",
+      "Open Sidebar(sidebar)(aria-label)": "サイドバーを開く",
       "Previous Page(pagination)": "前のページ",
+      "Search(search dialog)": "検索",
       "Skip to Content(skip link)": "本文に移動",
-      "The page you are looking for might have been removed, had its name changed, or is temporarily unavailable.(404 not found page)":
-        "削除されたか、名前が変わったか、一時的に表示できない可能性があります。",
       "Toggle Theme(theme switcher)(aria-label)": "テーマを切り替える",
     },
   });

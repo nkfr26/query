@@ -10,6 +10,7 @@ import {
 import defaultMdxComponents from "fumadocs-ui/mdx";
 import { Suspense, use } from "react";
 
+import { NotFound } from "../../components/not-found.tsx";
 import { OptimisticTimeline } from "../../components/optimistic-timeline.tsx";
 import { Table } from "../../components/table.tsx";
 import { parsePath } from "../../lib/i18n.ts";
@@ -25,9 +26,7 @@ const loadPage = createServerFn({ method: "GET" })
     const page = source.getPage(slugs, locale);
 
     if (page === undefined) {
-      // TanStack Router documents `throw notFound()`, and notFound() returns a plain object.
-      // oxlint-disable-next-line typescript/only-throw-error
-      throw notFound();
+      throw new Error(`unknown page: ${data}`);
     }
 
     return { path: page.path, title: page.data.title, markdownUrl: `${page.url}.md` };
@@ -74,9 +73,19 @@ function Page() {
 
 export const Route = createFileRoute("/_docs/$")({
   component: Page,
+  notFoundComponent: NotFound,
   loader: async ({ params }) => {
-    const data = await loadPage({ data: params._splat ?? "" });
-    await docsClient.getPage(data.path)?.preload();
+    const path = params._splat ?? "";
+    const { locale, slugs } = parsePath(path);
+    const page = docsClient.getPage(`${slugs.join("/")}${locale === "ja" ? ".ja" : ""}.mdx`);
+
+    if (page === undefined) {
+      // TanStack Router documents `throw notFound()`, and notFound() returns a plain object.
+      // oxlint-disable-next-line typescript/only-throw-error
+      throw notFound();
+    }
+
+    const [data] = await Promise.all([loadPage({ data: path }), page.preload()]);
 
     return data;
   },
