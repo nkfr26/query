@@ -26,6 +26,8 @@ export default defineConfig({
         { path: "/search.json" },
         { path: "/llms.txt" },
         { path: "/llms-full.txt" },
+        { path: "/404", prerender: { outputPath: "/404.html" } },
+        { path: "/ja/404", prerender: { outputPath: "/ja/404.html" } },
         ...markdownPages,
       ],
       prerender: { enabled: true, crawlLinks: true, failOnError: true },

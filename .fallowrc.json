@@ -4,7 +4,8 @@
     "scripts/**/*.ts",
     "tests/tla/**/*.tla.ts",
     "examples/todos/main.tsx",
-    "docs/content/**/*.mdx"
+    "docs/content/**/*.mdx",
+    "docs/cloudflare.config.ts"
   ],
   "ignoreDependencies": ["oxlint-plugin-react-doctor"]
 }

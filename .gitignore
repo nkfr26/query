@@ -4,6 +4,7 @@ dist
 .DS_Store
 .fallow
 .vitest
+.cloudflare
 
 # dotenv environment variable files
 .env

@@ -5,8 +5,10 @@ import { useFumadocsLoader } from "fumadocs-core/source/client";
 import { DocsLayout } from "fumadocs-ui/layouts/notebook";
 import { SidebarTrigger } from "fumadocs-ui/layouts/notebook/slots/sidebar";
 import { PanelLeft } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Header, iconButtonStyle } from "../components/header.tsx";
+import { NotFound } from "../components/not-found.tsx";
 import { parsePath } from "../lib/i18n.ts";
 import { source } from "../lib/source.ts";
 
@@ -31,7 +33,7 @@ function DocsHeader() {
   );
 }
 
-function Docs() {
+function Docs({ children }: { children: ReactNode }) {
   const { locale } = useLocation({
     select: ({ pathname }) => {
       return parsePath(pathname);
@@ -47,13 +49,26 @@ function Docs() {
       sidebar={{ collapsible: false }}
       slots={{ header: DocsHeader, languageSelect: false, themeSwitch: false }}
     >
-      <Outlet />
+      {children}
     </DocsLayout>
   );
 }
 
 export const Route = createFileRoute("/_docs")({
-  component: Docs,
+  component: () => {
+    return (
+      <Docs>
+        <Outlet />
+      </Docs>
+    );
+  },
+  notFoundComponent: () => {
+    return (
+      <Docs>
+        <NotFound />
+      </Docs>
+    );
+  },
   loader: async () => {
     return await loadPageTrees();
   },

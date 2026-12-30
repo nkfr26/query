@@ -11,7 +11,6 @@ import defaultMdxComponents from "fumadocs-ui/mdx";
 import { Suspense, use } from "react";
 
 import { FetchOrder } from "../../components/fetch-order.tsx";
-import { NotFound } from "../../components/not-found.tsx";
 import { OptimisticTimeline } from "../../components/optimistic-timeline.tsx";
 import { ScopeTree } from "../../components/scope-tree.tsx";
 import { Table } from "../../components/table.tsx";
@@ -83,7 +82,6 @@ function Page() {
 
 export const Route = createFileRoute("/_docs/$")({
   component: Page,
-  notFoundComponent: NotFound,
   loader: async ({ params }) => {
     const path = params._splat ?? "";
     const { locale, slugs } = parsePath(path);

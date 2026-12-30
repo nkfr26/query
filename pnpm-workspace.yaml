@@ -6,3 +6,6 @@ catalog:
   vite-plus: 1.11.1
 overrides:
   vite@*: "catalog:"
+allowBuilds:
+  # The deploy uploads files and does not run workerd.
+  workerd: false
