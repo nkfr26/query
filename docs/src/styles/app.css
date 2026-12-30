@@ -15,7 +15,7 @@
   --color-confirmed-text: #0369a5;
   --color-predicted: #e56b00;
   --color-predicted-soft: #ffeedd;
-  --color-predicted-text: #b95000;
+  --color-predicted-text: #b04c00;
   --color-reverted: var(--color-red-700);
 
   --color-fd-background: #fff;
@@ -77,8 +77,73 @@ html {
   }
 }
 
+/* These colors of the GitHub themes have less than WCAG AA's 4.5:1 contrast on the code background. */
+.shiki span[style*="#d73a49" i] {
+  --shiki-light: #cf222e !important;
+}
+
+.shiki span[style*="#22863a" i] {
+  --shiki-light: #116329 !important;
+}
+
+.shiki span[style*="#6a737d" i] {
+  --shiki-dark: #8b949e !important;
+}
+
 figure.shiki > .fd-scroll-container {
   max-height: 650px;
+}
+
+figure.shiki > .fd-scroll-container::after {
+  content: "";
+  position: sticky;
+  inset: auto 0 -0.875rem;
+  display: block;
+  height: 3rem;
+  margin-top: -3rem;
+  pointer-events: none;
+  background: linear-gradient(transparent, var(--color-fd-card));
+  opacity: 0;
+  animation: fade-code-end linear both;
+  animation-timeline: scroll(nearest);
+  animation-range: calc(100% - 3rem) 100%;
+}
+
+@keyframes fade-code-end {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  figure.shiki button {
+    position: relative;
+  }
+
+  figure.shiki button::before {
+    content: "";
+    position: absolute;
+    inset: -0.5rem;
+  }
+}
+
+.prose :is(p, li) {
+  text-wrap: pretty;
+}
+
+.prose > h2:first-child {
+  margin-top: 1.5rem;
+}
+
+:is(.prose :is(h2, h3, h4), #nd-toc, [data-toc-popover]) code {
+  padding: 0;
+  font-weight: inherit;
+  background: none;
+  border: 0;
 }
 
 .prose th {

@@ -100,7 +100,7 @@ export function Demo({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
               type="button"
               aria-label={text.reload}
               title={text.reload}
-              className="text-fd-muted-foreground hover:bg-fd-accent hover:text-fd-accent-foreground grid size-8 cursor-pointer place-items-center rounded-md transition-colors"
+              className="text-fd-muted-foreground hover:bg-fd-accent hover:text-fd-accent-foreground relative grid size-8 cursor-pointer place-items-center rounded-md transition-colors pointer-coarse:before:absolute pointer-coarse:before:-inset-1"
               onClick={restart}
             >
               <RotateCcw className="size-4.25" />
@@ -114,7 +114,7 @@ export function Demo({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
           </Suspense>
           <p
             aria-live="polite"
-            className={`mt-4 flex min-h-23 items-center border-s-3 ps-3 text-sm/relaxed lg:min-h-18 ${noteStyles[phase]}`}
+            className={`mt-4 flex min-h-23 items-center border-s-3 ps-3 text-sm/relaxed text-pretty lg:min-h-18 ${noteStyles[phase]}`}
           >
             {text[phase]}
           </p>

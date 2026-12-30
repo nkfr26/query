@@ -6,12 +6,6 @@ type HastNode = Awaited<ReturnType<typeof highlightHast>>["children"][number];
 
 const region = "// #region item-list\n";
 
-// GitHub Light's red and green have less than WCAG AA's 4.5:1 contrast on a marked line.
-const darkerColors = new Map([
-  ["#d73a49", "#cf222e"],
-  ["#22863a", "#116329"],
-]);
-
 function getElements(node: HastNode | undefined) {
   if (node?.type !== "element") {
     return [];
@@ -28,12 +22,7 @@ function toToken(node: HastNode, id: number) {
   const light = /--shiki-light:(?<color>#\w+)/u.exec(style)?.groups?.["color"] ?? "";
   const dark = /--shiki-dark:(?<color>#\w+)/u.exec(style)?.groups?.["color"] ?? "";
 
-  return {
-    id,
-    text: child?.type === "text" ? child.value : "",
-    light: darkerColors.get(light) ?? light,
-    dark,
-  };
+  return { id, text: child?.type === "text" ? child.value : "", light, dark };
 }
 
 export const loadCode = createServerFn({ method: "GET" })

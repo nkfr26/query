@@ -18,7 +18,7 @@ export function Item({ item, onDelete }: { item: ItemData; onDelete: (id: number
         type="button"
         aria-label={isJapanese ? `${item.name} を削除` : `Delete ${item.name}`}
         title={isJapanese ? "削除" : "Delete"}
-        className="text-fd-muted-foreground hover:bg-predicted-soft hover:text-predicted-text grid size-8 shrink-0 cursor-pointer place-items-center rounded-md transition-colors"
+        className="text-fd-muted-foreground hover:bg-predicted-soft hover:text-predicted-text relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-md transition-colors pointer-coarse:before:absolute pointer-coarse:before:-inset-1"
         onClick={() => {
           onDelete(item.id);
         }}
