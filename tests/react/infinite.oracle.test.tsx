@@ -83,7 +83,6 @@ import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 
 import { INBOX } from "../../src/core/transfer.ts";
-import { ENTRY } from "../../src/core/types.ts";
 import {
   defineQueries,
   infinite,
@@ -782,7 +781,8 @@ async function render(
     return followUpsLeft < 0 ? undefined : pageAt(param);
   };
 
-  const projects = projectsOf(calls, `oracle-infinite-${runs}`, answerFollowUp);
+  const namespace = `oracle-infinite-${runs}`;
+  const projects = projectsOf(calls, namespace, answerFollowUp);
   const entry = projects.list();
   const thrown = new Set<Error>();
   const reported: ReportedError[] = [];
@@ -854,7 +854,8 @@ async function render(
     });
 
     const at = age === "newest" ? Date.now() : 0;
-    const batch = [{ key: entry[ENTRY].queryHash_, data: { pages, pageParams }, at }];
+    const key = JSON.stringify([namespace, "list"]);
+    const batch = [{ key, data: { pages, pageParams }, at }];
     Reflect.set(globalThis, INBOX, [batch]);
     receiveQueryData(client);
   };
