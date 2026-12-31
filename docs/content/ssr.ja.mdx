@@ -4,10 +4,12 @@ title: SSR
 
 ストリーミング SSR はサーバーとブラウザの両方のエントリポイントを編集できるフレームワークなら、どれでも使えます。React Server Components には対応していません。
 
-| フレームワーク | サーバー        | ブラウザ         |
-| -------------- | --------------- | ---------------- |
-| React Router   | `entry.server`  | `entry.client`   |
-| TanStack Start | `src/server.ts` | `src/client.tsx` |
+| フレームワーク | サーバー               | ブラウザ               |
+| -------------- | ---------------------- | ---------------------- |
+| React Router   | `app/entry.server.tsx` | `app/entry.client.tsx` |
+| TanStack Start | `src/server.tsx`       | `src/client.tsx`       |
+
+[React Router](https://github.com/nkfr26/query/tree/main/examples/react-router)、[TanStack Start](https://github.com/nkfr26/query/tree/main/examples/tanstack-start)、[Hono](https://github.com/nkfr26/query/tree/main/examples/hono) の最小限の例があります。
 
 ## サーバー [#server]
 

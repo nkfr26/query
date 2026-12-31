@@ -21,7 +21,7 @@ vp run docs:dev
 
 The site is at `http://localhost:5173`. The Japanese pages are under `/ja`.
 
-Most of the code in the documentation is from [`examples/todos`](examples/todos), which the tests import.
+Most of the code in the documentation is from [`examples/todos`](examples/todos), which the tests import. [`examples`](examples) also has minimal SSR apps for React Router, TanStack Start, and Hono. To run one, use its folder name, such as `vp run example-hono#dev`.
 
 ## Development
 

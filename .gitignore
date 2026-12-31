@@ -5,6 +5,7 @@ dist
 .fallow
 .vitest
 .cloudflare
+.react-router
 
 # dotenv environment variable files
 .env

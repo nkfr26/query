@@ -4,6 +4,7 @@
     "scripts/**/*.ts",
     "tests/tla/**/*.tla.ts",
     "examples/todos/main.tsx",
+    "examples/hono/src/{client,server}.tsx",
     "docs/content/**/*.mdx",
     "docs/cloudflare.config.ts"
   ],

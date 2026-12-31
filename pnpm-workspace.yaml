@@ -1,5 +1,8 @@
 packages:
   - docs
+  - examples/hono
+  - examples/react-router
+  - examples/tanstack-start
 catalog:
   # fallow-ignore-next-line unused-catalog-entry
   vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
