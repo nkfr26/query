@@ -1,40 +1,9 @@
-import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
-import { build } from "vite-plus";
 import { describe, expect, it } from "vite-plus/test";
 
 import { INBOX } from "../../src/core/transfer.ts";
-
-async function bundle(fixture: string, mangleProperties = false): Promise<string> {
-  const result = await build({
-    configFile: false,
-    logLevel: "silent",
-    define: { "process.env.NODE_ENV": JSON.stringify("production") },
-    build: {
-      write: false,
-      minify: !mangleProperties,
-      rolldownOptions: {
-        input: fileURLToPath(new URL(`fixtures/${fixture}`, import.meta.url)),
-        external: ["react", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime"],
-        output: mangleProperties
-          ? { minify: { mangleProps: { include: /_$/u, quoted: true } } }
-          : {},
-      },
-    },
-  });
-
-  const outputs = Array.isArray(result) ? result : [result];
-
-  return outputs
-    .flatMap((output) => {
-      return "output" in output ? output.output : [];
-    })
-    .flatMap((file) => {
-      return file.type === "chunk" ? [file.code] : [];
-    })
-    .join("");
-}
+import { bundle } from "../support/bundle.ts";
 
 const MUTATION_MARKER = "invalidates";
 
@@ -56,7 +25,7 @@ function presentMarkers(code: string, markers: readonly string[]): string[] {
   });
 }
 
-describe("bundle", () => {
+describe(bundle, () => {
   it("measures an app that uses only defineQueries and createQueryClient", async () => {
     const code = await bundle("query-only.ts");
     const bytes = gzipSync(code).length;
@@ -138,7 +107,7 @@ describe("bundle", () => {
 
   it("mangles every trailing-underscore internal property and shrinks the bundle", async () => {
     const unmangled = await bundle("render-use-query.tsx");
-    const mangled = await bundle("render-use-query.tsx", true);
+    const mangled = await bundle("render-use-query.tsx", { mangleProperties: true });
 
     console.log(`render-use-query.tsx (mangled): ${gzipSync(mangled).length} bytes min+gzip`);
     expect(mangled).not.toMatch(/\.[A-Za-z]\w*_\b|"[A-Za-z]\w*_"/u);

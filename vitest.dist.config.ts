@@ -1,30 +1,11 @@
-import path from "node:path";
-
 import { defineConfig } from "vite-plus/test/config";
 
-const srcIndex = path.resolve(import.meta.dirname, "src/index.ts");
-const distIndex = path.resolve(import.meta.dirname, "dist/index.mjs");
+import { aliasSrcToDist } from "./tests/support/alias-src-to-dist.ts";
 
 export default defineConfig({
-  plugins: [
-    {
-      name: "alias-src-to-dist",
-      enforce: "pre",
-      resolveId(source, importer) {
-        if (
-          importer !== undefined &&
-          source.startsWith(".") &&
-          path.resolve(path.dirname(importer), source) === srcIndex
-        ) {
-          return distIndex;
-        }
-
-        return null;
-      },
-    },
-  ],
+  plugins: [aliasSrcToDist()],
   test: {
-    include: ["tests/**/*.oracle.test.{ts,tsx}"],
+    include: ["tests/**/*.oracle.test.{ts,tsx}", "tests/package/**/*.test.ts"],
     environment: "node",
     setupFiles: ["tests/support/setup.ts"],
   },
