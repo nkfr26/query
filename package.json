@@ -33,6 +33,7 @@
     "check": "vp check",
     "docs:dev": "vp run docs#dev",
     "docs:build": "vp run docs#build",
+    "docs:share-image": "vpx scripts/share-image.ts",
     "prepublishOnly": "vp run build",
     "prepare": "vp config",
     "fallow": "fallow",

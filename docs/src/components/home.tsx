@@ -13,7 +13,7 @@ import { Logo } from "./logo.tsx";
 const asyncReact = (
   <Link
     href="https://github.com/reactwg/async-react"
-    className="decoration-fd-primary underline decoration-2 underline-offset-5 transition-opacity hover:opacity-80"
+    className="decoration-fd-primary underline decoration-2 underline-offset-5 transition-opacity hover:opacity-80 md:underline-offset-7"
   >
     Async React
   </Link>
