@@ -2,7 +2,7 @@ import { useLocation } from "@tanstack/react-router";
 import { useRouter } from "fumadocs-core/framework";
 import { Link } from "fumadocs-core/link";
 import { useSearchContext } from "fumadocs-ui/contexts/search";
-import { useTheme } from "fumadocs-ui/provider/base";
+import { RootProvider, useTheme } from "fumadocs-ui/provider/base";
 import { Languages, Moon, Search, Sun } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -50,11 +50,30 @@ function GitHubIcon() {
   );
 }
 
+function ThemeButton({ label }: { label: string }) {
+  const { resolvedTheme, systemTheme, setTheme } = useTheme();
+
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      className={iconButtonStyle}
+      onClick={() => {
+        const theme = resolvedTheme === "dark" ? "light" : "dark";
+        setTheme(theme === systemTheme ? "system" : theme);
+      }}
+    >
+      <Sun className="dark:hidden" />
+      <Moon className="hidden dark:block" />
+    </button>
+  );
+}
+
 export function Header({ children, className = "" }: { children?: ReactNode; className?: string }) {
   const { pathname } = useLocation();
   const { locale, slugs } = parsePath(pathname);
   const { setOpenSearch } = useSearchContext();
-  const { resolvedTheme, systemTheme, setTheme } = useTheme();
   const router = useRouter();
   const text = texts[locale];
   const isApi = slugs[0] === "api";
@@ -112,19 +131,18 @@ export function Header({ children, className = "" }: { children?: ReactNode; cla
           >
             <Languages />
           </Link>
-          <button
-            type="button"
-            aria-label={text.theme}
-            title={text.theme}
-            className={iconButtonStyle}
-            onClick={() => {
-              const theme = resolvedTheme === "dark" ? "light" : "dark";
-              setTheme(theme === systemTheme ? "system" : theme);
-            }}
+          {/*
+            If the saved theme differs from the OS theme, next-themes updates its context right after
+            hydration. If the provider contained the page, React would replace a page body that is
+            still loading with an empty fallback.
+            The script type stops React's warning about a script tag that it creates in the browser.
+          */}
+          <RootProvider
+            search={{ enabled: false }}
+            theme={{ scriptProps: { type: "application/json" } }}
           >
-            <Sun className="dark:hidden" />
-            <Moon className="hidden dark:block" />
-          </button>
+            <ThemeButton label={text.theme} />
+          </RootProvider>
           <Link
             href="https://github.com/nkfr26/query"
             aria-label="GitHub"

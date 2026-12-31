@@ -1,4 +1,11 @@
-import { createRootRoute, HeadContent, Outlet, Scripts, useLocation } from "@tanstack/react-router";
+import {
+  ClientOnly,
+  createRootRoute,
+  HeadContent,
+  Outlet,
+  Scripts,
+  useLocation,
+} from "@tanstack/react-router";
 import { i18nProvider } from "fumadocs-ui/i18n";
 import { RootProvider } from "fumadocs-ui/provider/tanstack";
 
@@ -25,12 +32,22 @@ function RootComponent() {
     <html lang={locale} suppressHydrationWarning>
       <head>
         <HeadContent />
+        {/* This provider only renders the next-themes script, which must run before the first paint. */}
+        <ClientOnly
+          fallback={<RootProvider search={{ enabled: false }} theme={{ hotKey: false }} />}
+        >
+          {null}
+        </ClientOnly>
         {locale === "ja" ? (
           <link rel="stylesheet" href={japaneseFontCss} precedence="default" />
         ) : null}
       </head>
       <body className="flex min-h-screen flex-col">
-        <RootProvider i18n={i18nProvider(translations, locale)} search={{ SearchDialog }}>
+        <RootProvider
+          i18n={i18nProvider(translations, locale)}
+          search={{ SearchDialog }}
+          theme={{ enabled: false }}
+        >
           <Outlet />
         </RootProvider>
         <Scripts />
