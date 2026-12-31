@@ -6,6 +6,8 @@ type Element = Extract<Root["children"][number], { type: "element" }>;
 
 type Node = Element["children"][number];
 
+const INLINE_TAGS = new Set(["a", "em", "strong"]);
+
 const OPENING_MARKS = /[\p{Ps}\p{Pi}]+$/u;
 
 const NEXT_WORD_AND_MARKS =
@@ -14,7 +16,8 @@ const NEXT_WORD_AND_MARKS =
 function isCode(node: Node | undefined): boolean {
   return (
     node?.type === "element" &&
-    (node.tagName === "code" || (node.children.length === 1 && isCode(node.children[0])))
+    (node.tagName === "code" ||
+      (INLINE_TAGS.has(node.tagName) && node.children.length === 1 && isCode(node.children[0])))
   );
 }
 
