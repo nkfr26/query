@@ -38,7 +38,9 @@ function findCurrentHeading() {
   const headings = document.querySelectorAll("#nd-page :is(h2, h3, h4)[id]");
 
   return [...headings].findLast((heading) => {
-    return heading.getBoundingClientRect().top < 120;
+    const scrollMargin = Number(getComputedStyle(heading).scrollMarginTop.replace("px", ""));
+
+    return Math.floor(heading.getBoundingClientRect().top) <= scrollMargin;
   });
 }
 
