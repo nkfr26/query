@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 
 import type { Locale } from "../lib/i18n.ts";
 import { useLocale } from "../lib/use-locale.ts";
-import type { CodeLine } from "./code.ts";
+import type { CodeLine, Mark } from "./code.ts";
 
 export type Phase = "loading" | "loaded" | "predicted" | "refetching" | "reverted";
 
@@ -13,15 +13,15 @@ const texts = {
 
 const excerptLength = 7;
 
-const optimistic = { excerpt: "await mutate(", mark: "optimistic:", markLength: 5 };
+const linesBeforeMark = 2;
 
-const targets = {
-  loading: { excerpt: "function Items(", mark: "<Suspense", markLength: 3 },
-  loaded: { excerpt: "function ItemList(", mark: "useQuery(", markLength: 1 },
-  predicted: optimistic,
-  refetching: optimistic,
-  reverted: optimistic,
-} satisfies Record<Phase, { excerpt: string; mark: string; markLength: number }>;
+const marks = {
+  loading: "loading",
+  loaded: "loaded",
+  predicted: "optimistic",
+  refetching: "optimistic",
+  reverted: "optimistic",
+} satisfies Record<Phase, Mark>;
 
 const markStyles = {
   loading: "border-confirmed bg-confirmed-soft",
@@ -31,19 +31,16 @@ const markStyles = {
   reverted: "border-transparent",
 } satisfies Record<Phase, string>;
 
-function findLine(lines: CodeLine[], target: string) {
-  return lines.findIndex(({ text }) => {
-    return text.includes(target);
-  });
-}
-
 export function CodePanel({ lines, phase }: { lines: CodeLine[]; phase: Phase }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const id = useId();
   const { expand, collapse } = texts[useLocale()];
-  const { excerpt, mark, markLength } = targets[phase];
-  const excerptStart = findLine(lines, excerpt);
-  const markStart = findLine(lines, mark);
+
+  const markStart = lines.findIndex(({ mark }) => {
+    return mark === marks[phase];
+  });
+
+  const excerptStart = Math.max(markStart - linesBeforeMark, 0);
   const indent = isExpanded ? 0 : (lines[excerptStart]?.text.search(/\S/u) ?? 0);
 
   return (
@@ -57,7 +54,7 @@ export function CodePanel({ lines, phase }: { lines: CodeLine[]; phase: Phase })
             const isHidden =
               !isExpanded && (line.id < excerptStart || line.id >= excerptStart + excerptLength);
 
-            const isMarked = line.id >= markStart && line.id < markStart + markLength;
+            const isMarked = line.mark === marks[phase];
 
             return (
               <span

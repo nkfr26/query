@@ -4,7 +4,42 @@ import { highlightHast } from "fumadocs-core/highlight";
 
 type HastNode = Awaited<ReturnType<typeof highlightHast>>["children"][number];
 
-const region = "// #region item-list\n";
+const marks = ["loading", "loaded", "optimistic"] as const;
+
+export type Mark = (typeof marks)[number];
+
+function readSource(source: string) {
+  const region = /\/\/ #region item-list\n(?<code>.+)\n\/\/ #endregion item-list/su.exec(source);
+  const lines: string[] = [];
+  const lineMarks: (Mark | undefined)[] = [];
+  const closed = new Set<Mark>();
+  let current: Mark | undefined;
+
+  for (const line of region?.groups?.["code"]?.split("\n") ?? []) {
+    if (/\/\/ #(?:end)?region /u.test(line)) {
+      if (current !== undefined && line.includes(`#endregion ${current}`)) {
+        closed.add(current);
+      }
+
+      current = marks.find((mark) => {
+        return line.includes(`#region ${mark}`);
+      });
+    } else {
+      lines.push(line);
+      lineMarks.push(current);
+    }
+  }
+
+  const missing = marks.filter((mark) => {
+    return !closed.has(mark);
+  });
+
+  if (missing.length > 0) {
+    throw new Error(`item-list.tsx has no complete #region for ${missing.join(", ")}`);
+  }
+
+  return { code: lines.join("\n"), lineMarks };
+}
 
 function getElements(node: HastNode | undefined) {
   if (node?.type !== "element") {
@@ -28,12 +63,8 @@ function toToken(node: HastNode, id: number) {
 export const loadCode = createServerFn({ method: "GET" })
   .middleware([staticFunctionMiddleware])
   .handler(async () => {
-    const [source = ""] = Object.values(
-      import.meta.glob<string>("./item-list.tsx", { query: "?raw", import: "default", eager: true })
-    );
-
-    const start = source.indexOf(region) + region.length;
-    const code = source.slice(start, source.indexOf("// #endregion")).trim();
+    const { default: source } = await import("./item-list.tsx?raw");
+    const { code, lineMarks } = readSource(source);
     const root = await highlightHast(code, { lang: "tsx" });
 
     const pre = root.children.find((node) => {
@@ -49,7 +80,7 @@ export const loadCode = createServerFn({ method: "GET" })
         })
         .join("");
 
-      return { id, text, tokens };
+      return { id, text, tokens, mark: lineMarks[id] };
     });
   });
 

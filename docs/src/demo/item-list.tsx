@@ -6,7 +6,9 @@ import { deleteItem, itemQueries } from "./items.ts";
 
 // #region item-list
 function ItemList() {
+  // #region loaded
   const { data } = useQuery(itemQueries.list());
+  // #endregion loaded
   const { mutate } = useMutation(deleteItem);
   const [, startTransition] = useTransition();
 
@@ -14,11 +16,13 @@ function ItemList() {
     startTransition(async () => {
       await mutate({
         input: id,
+        // #region optimistic
         optimistic: ({ set }) => {
           set(itemQueries.list, (old) => {
             return old.filter((item) => item.id !== id);
           });
         },
+        // #endregion optimistic
       });
     });
   };
@@ -30,9 +34,11 @@ function ItemList() {
 
 export function Items() {
   return (
+    // #region loading
     <Suspense fallback={<Loading />}>
       <ItemList />
     </Suspense>
+    // #endregion loading
   );
 }
 // #endregion item-list
