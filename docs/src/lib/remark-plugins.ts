@@ -167,8 +167,9 @@ async function toTypeRows(
   const [doc] = await generator.generateTypeTable({
     path: "src/api/tables.ts",
     name: "Table",
-    type: `type Of<Input, Data, Page, PageParam> = Tables<Input, Data, Page, PageParam>["${name}"];
-export type Table<Input, Data, Page, PageParam> = Of<Input, Data, Page, PageParam>;`,
+    type: `
+export type Table<Input, Data, Page, PageParam> = Tables<Input, Data, Page, PageParam>["${name}"];
+`,
   });
 
   return toTable(
