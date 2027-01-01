@@ -116,7 +116,7 @@ export function Demo({ lines }: { lines: CodeLine[] }) {
           </Suspense>
           <p
             aria-live="polite"
-            className={`mt-4 flex min-h-23 items-center border-s-3 ps-3 text-sm/relaxed text-pretty lg:min-h-18 ${noteStyles[phase]}`}
+            className={`mt-4 flex min-h-23 items-center border-s-3 ps-3 text-sm/relaxed lg:min-h-18 ${noteStyles[phase]}`}
           >
             {text[phase]}
           </p>

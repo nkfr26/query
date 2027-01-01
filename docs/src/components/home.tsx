@@ -112,7 +112,7 @@ export function Home({ lines }: { lines: CodeLine[] }) {
               </Link>
               <InstallCommand copy={copy} copied={copied} />
             </div>
-            <p className="text-fd-muted-foreground text-xs/relaxed text-pretty">{status}</p>
+            <p className="text-fd-muted-foreground text-xs/relaxed">{status}</p>
           </div>
           <Logo className="size-48 justify-self-center max-lg:hidden" />
         </div>

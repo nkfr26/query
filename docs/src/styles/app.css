@@ -67,6 +67,10 @@ html {
   overflow-y: scroll;
 }
 
+[lang="en"] :is(p, li) {
+  text-wrap: pretty;
+}
+
 [lang="ja"] {
   word-break: auto-phrase;
 }
@@ -137,10 +141,6 @@ figure.shiki .line.highlighted::after {
     position: absolute;
     inset: -0.5rem;
   }
-}
-
-.prose :is(p, li) {
-  text-wrap: pretty;
 }
 
 .prose > h2:first-child {
