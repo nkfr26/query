@@ -4,7 +4,7 @@ import { Home } from "../../components/home.tsx";
 import { loadCode } from "../../demo/code.ts";
 
 function Page() {
-  return <Home lines={Route.useLoaderData()} locale="ja" />;
+  return <Home lines={Route.useLoaderData()} />;
 }
 
 export const Route = createFileRoute("/ja/")({

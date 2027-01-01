@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 
 import type { Locale } from "../lib/i18n.ts";
+import { useLocale } from "../lib/use-locale.ts";
 import type { CodeLine } from "./code.ts";
 
 export type Phase = "loading" | "loaded" | "predicted" | "refetching" | "reverted";
@@ -36,17 +37,10 @@ function findLine(lines: CodeLine[], target: string) {
   });
 }
 
-export function CodePanel({
-  lines,
-  phase,
-  locale,
-}: {
-  lines: CodeLine[];
-  phase: Phase;
-  locale: Locale;
-}) {
+export function CodePanel({ lines, phase }: { lines: CodeLine[]; phase: Phase }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const id = useId();
+  const { expand, collapse } = texts[useLocale()];
   const { excerpt, mark, markLength } = targets[phase];
   const excerptStart = findLine(lines, excerpt);
   const markStart = findLine(lines, mark);
@@ -93,7 +87,7 @@ export function CodePanel({
           setIsExpanded(!isExpanded);
         }}
       >
-        {isExpanded ? texts[locale].collapse : texts[locale].expand}
+        {isExpanded ? collapse : expand}
       </button>
     </div>
   );

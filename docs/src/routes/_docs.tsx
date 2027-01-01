@@ -1,4 +1,4 @@
-import { createFileRoute, Outlet, useLocation } from "@tanstack/react-router";
+import { createFileRoute, Outlet } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { staticFunctionMiddleware } from "@tanstack/start-static-server-functions";
 import { useFumadocsLoader } from "fumadocs-core/source/client";
@@ -9,8 +9,8 @@ import type { ReactNode } from "react";
 
 import { Header, iconButtonStyle } from "../components/header.tsx";
 import { NotFound } from "../components/not-found.tsx";
-import { parsePath } from "../lib/i18n.ts";
 import { source } from "../lib/source.ts";
+import { useLocale } from "../lib/use-locale.ts";
 
 const loadPageTrees = createServerFn({ method: "GET" })
   .middleware([staticFunctionMiddleware])
@@ -34,12 +34,7 @@ function DocsHeader() {
 }
 
 function Docs({ children }: { children: ReactNode }) {
-  const { locale } = useLocation({
-    select: ({ pathname }) => {
-      return parsePath(pathname);
-    },
-  });
-
+  const locale = useLocale();
   const pageTree = useFumadocsLoader(Route.useLoaderData())[locale];
 
   return (

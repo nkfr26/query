@@ -1,6 +1,6 @@
-import { useI18n } from "fumadocs-ui/contexts/i18n";
 import { Trash2 } from "lucide-react";
 
+import { useLocale } from "../lib/use-locale.ts";
 import { rejectedId } from "./items.ts";
 import type { Item as ItemData } from "./items.ts";
 
@@ -9,8 +9,7 @@ const rowStyle = "flex h-10 items-center justify-between gap-2 text-sm";
 const skeletonIds = [1, 2, 3];
 
 export function Item({ item, onDelete }: { item: ItemData; onDelete: (id: number) => void }) {
-  const { locale } = useI18n();
-  const isJapanese = locale === "ja";
+  const isJapanese = useLocale() === "ja";
 
   return (
     <li className={rowStyle}>

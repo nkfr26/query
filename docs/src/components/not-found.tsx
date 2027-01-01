@@ -1,10 +1,10 @@
 import { Link } from "fumadocs-core/link";
-import { useI18n } from "fumadocs-ui/contexts/i18n";
 import { useSearchContext } from "fumadocs-ui/contexts/search";
 import { DocsBody, DocsPage, DocsTitle } from "fumadocs-ui/layouts/notebook/page";
 
 import { toPath } from "../lib/i18n.ts";
 import type { Locale } from "../lib/i18n.ts";
+import { useLocale } from "../lib/use-locale.ts";
 
 const texts = {
   en: {
@@ -22,7 +22,7 @@ const texts = {
 } satisfies Record<Locale, Record<"title" | "description" | "start" | "search", string>>;
 
 export function NotFound() {
-  const locale = useI18n().locale === "ja" ? "ja" : "en";
+  const locale = useLocale();
   const { setOpenSearch } = useSearchContext();
   const text = texts[locale];
 

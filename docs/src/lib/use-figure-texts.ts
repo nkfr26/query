@@ -1,9 +1,6 @@
-import { useI18n } from "fumadocs-ui/contexts/i18n";
-
 import { figureTexts } from "./figures.ts";
+import { useLocale } from "./use-locale.ts";
 
 export function useFigureTexts() {
-  const { locale } = useI18n();
-
-  return locale === "ja" ? figureTexts.ja : figureTexts.en;
+  return figureTexts[useLocale()];
 }

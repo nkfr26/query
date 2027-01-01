@@ -7,6 +7,7 @@ import type { CodeLine } from "../demo/code.ts";
 import { Demo } from "../demo/demo.tsx";
 import { toPath } from "../lib/i18n.ts";
 import type { Locale } from "../lib/i18n.ts";
+import { useLocale } from "../lib/use-locale.ts";
 import { Header } from "./header.tsx";
 import { Logo } from "./logo.tsx";
 
@@ -87,7 +88,8 @@ function InstallCommand({ copy, copied }: { copy: string; copied: string }) {
   );
 }
 
-export function Home({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
+export function Home({ lines }: { lines: CodeLine[] }) {
+  const locale = useLocale();
   const { tagline, start, copy, copied, status } = texts[locale];
 
   return (
@@ -114,7 +116,7 @@ export function Home({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
           </div>
           <Logo className="size-48 justify-self-center max-lg:hidden" />
         </div>
-        <Demo lines={lines} locale={locale} />
+        <Demo lines={lines} />
         <p
           lang="en"
           className="text-fd-muted-foreground [&_a]:hover:text-fd-foreground mt-2 text-xs/relaxed [&_a]:underline [&_a]:underline-offset-3"

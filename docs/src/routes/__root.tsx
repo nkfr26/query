@@ -1,17 +1,11 @@
-import {
-  ClientOnly,
-  createRootRoute,
-  HeadContent,
-  Outlet,
-  Scripts,
-  useLocation,
-} from "@tanstack/react-router";
+import { ClientOnly, createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { i18nProvider } from "fumadocs-ui/i18n";
 import { RootProvider } from "fumadocs-ui/provider/tanstack";
 
 import { SearchDialog } from "../components/search-dialog.tsx";
 import { parsePath, translations } from "../lib/i18n.ts";
 import type { Locale } from "../lib/i18n.ts";
+import { useLocale } from "../lib/use-locale.ts";
 
 import appCss from "../styles/app.css?url";
 import japaneseFontCss from "../styles/japanese-font.css?url";
@@ -22,11 +16,7 @@ const descriptions: Record<Locale, string> = {
 };
 
 function RootComponent() {
-  const { locale } = useLocation({
-    select: ({ pathname }) => {
-      return parsePath(pathname);
-    },
-  });
+  const locale = useLocale();
 
   return (
     <html lang={locale} suppressHydrationWarning>

@@ -4,6 +4,7 @@ import type { Dispatch, SetStateAction } from "react";
 
 import { QueryProvider, useIsFetching, useQuery } from "../../../src/index.ts";
 import type { Locale } from "../lib/i18n.ts";
+import { useLocale } from "../lib/use-locale.ts";
 import { CacheRows, EmptyCacheRows } from "./cache-rows.tsx";
 import { CodePanel } from "./code-panel.tsx";
 import type { Phase } from "./code-panel.tsx";
@@ -87,9 +88,9 @@ function WatchItems({ onChange }: { onChange: OnChange }) {
   return null;
 }
 
-export function Demo({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
+export function Demo({ lines }: { lines: CodeLine[] }) {
   const [phase, setPhase] = useState<Phase>("loaded");
-  const text = texts[locale];
+  const text = texts[useLocale()];
 
   return (
     <QueryProvider client={client}>
@@ -119,11 +120,11 @@ export function Demo({ lines, locale }: { lines: CodeLine[]; locale: Locale }) {
           >
             {text[phase]}
           </p>
-          <Suspense fallback={<EmptyCacheRows locale={locale} />}>
-            <CacheRows locale={locale} />
+          <Suspense fallback={<EmptyCacheRows />}>
+            <CacheRows />
           </Suspense>
         </div>
-        <CodePanel lines={lines} phase={phase} locale={locale} />
+        <CodePanel lines={lines} phase={phase} />
       </div>
     </QueryProvider>
   );
